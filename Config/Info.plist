@@ -13,6 +13,14 @@
 	<!-- カレンダーを使う理由(許可を求める画面に表示される) -->
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>勉強の予定を「MyStudy」カレンダーに書き出し、学校などの予定をアプリに表示するために使います。</string>
+	<!-- アラーム(朝起きる・TAC に行く)を使う理由 -->
+	<key>NSAlarmKitUsageDescription</key>
+	<string>予定の「起きる」「家を出る」時刻に、マナーモードでも鳴るアラームを鳴らすために使います。</string>
+	<!-- 位置情報を使う理由(自宅のまわりの円の中にいるかだけを見ます。場所はサーバーに送りません) -->
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>自宅を登録するときに、今いる場所を1回だけ調べます。場所はこの端末の中にだけ保存します。</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>家を出る時刻を過ぎても自宅のまわりにいるときだけアラームを鳴らすため、自宅の円に出入りしたことを見張ります。場所はサーバーに送りません。</string>
 	<!-- ライブアクティビティ(ロック画面・ダイナミックアイランドの表示)を使う -->
 	<key>NSSupportsLiveActivities</key>
 	<true/>

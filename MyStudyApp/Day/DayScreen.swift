@@ -45,6 +45,8 @@ struct DayScreen: View {
     /// 仮眠アラーム(イヤホンだけで鳴らす)
     @State private var nap = NapAlarm()
     @State private var showsNap = false
+    /// アラーム(朝起きる・TAC)の設定
+    @State private var showsAlarm = false
     /// 表示している日の夜の睡眠(ほかの予定と同じように一覧に出す)
     @State private var daySleeps: [SleepPlan] = []
     /// 上の帯(試験まで○日・次の答練・累計時間)
@@ -118,6 +120,9 @@ struct DayScreen: View {
                 rescheduleFocus()
                 exportToCalendar()
                 checkAutoTimer()
+                // 起きる・家を出るアラームを、新しい予定に合わせる
+                await AlarmCoordinator.shared.refreshSleeps()
+                await AlarmCoordinator.shared.reschedule()
             }
             // 表示する日が変わったら、その日のカレンダーの予定を読む
             .task(id: "\(store.selectedDate)|\(calendarSyncEnabled)") {
@@ -151,6 +156,9 @@ struct DayScreen: View {
             }
             .sheet(isPresented: $showsNap) {
                 NapAlarmView(nap: nap)
+            }
+            .sheet(isPresented: $showsAlarm) {
+                AlarmSettingsView()
             }
             .sheet(isPresented: $showsFocusSettings, onDismiss: rescheduleFocus) {
                 FocusSettingsView(screenTime: screenTime)
@@ -423,6 +431,9 @@ struct DayScreen: View {
                 }
                 Toggle(isOn: $calendarSyncEnabled) {
                     Label("カレンダーと連携", systemImage: "calendar.badge.clock")
+                }
+                Button("アラーム(起きる・TAC)…", systemImage: "alarm") {
+                    showsAlarm = true
                 }
                 Button("仮眠アラーム(イヤホン)…", systemImage: "bed.double") {
                     showsNap = true

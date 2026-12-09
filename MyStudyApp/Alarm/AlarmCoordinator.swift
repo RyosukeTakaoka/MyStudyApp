@@ -1,0 +1,231 @@
+import Foundation
+import Observation
+#if canImport(AlarmKit)
+import AlarmKit
+import AppIntents
+import SwiftUI
+#endif
+
+// アラームを iPhone に予約する係。
+//
+// ・予定(端末に保存してある今日・明日の分)と設定から、鳴らす時刻を決めて(AlarmPlanner)、
+//   iPhone の「アラーム」の仕組み(AlarmKit。iOS 26 から)に予約します。
+//   AlarmKit のアラームは、マナーモードや集中モードのときも鳴ります。
+// ・「止める」を押しても、パスワードを入れるまでは、少したつとまた鳴ります
+//   (はじめから何回分かを予約しておき、パスワードを入れたら残りを全部消す)。
+// ・予約は、アプリを開いたとき・同期が終わったとき・家の円を出入りしたときに、毎回やり直します。
+@MainActor
+@Observable
+final class AlarmCoordinator {
+    static let shared = AlarmCoordinator()
+
+    /// 今日・明日の、これから鳴る回(パスワードで止めた回はふくまない)
+    private(set) var sessions: [AlarmSession] = []
+    /// 予約できなかったときの説明
+    private(set) var problem: String?
+
+    private var isApplying = false
+    private var applyAgain = false
+
+    /// この iPhone でアラームが使えるか(iOS 26 から)
+    static var isSupported: Bool {
+        #if canImport(AlarmKit)
+        if #available(iOS 26.0, *) { return true }
+        #endif
+        return false
+    }
+
+    /// 予約し直す(何度呼んでもよい。変わっていないアラームはそのまま残す)
+    func reschedule() async {
+        if isApplying {
+            applyAgain = true
+            return
+        }
+        isApplying = true
+        repeat {
+            applyAgain = false
+            await applyOnce(now: Date())
+        } while applyAgain
+        isApplying = false
+    }
+
+    private func applyOnce(now: Date) async {
+        let today = DayKey.today(now: now)
+        let days = [today, DayKey.adding(1, to: today)]
+        AlarmPrefs.pruneDismissed(today: today)
+        let items = SwiftDataStore.shared.items(on: days).map(\.item)
+        let sleeps = SleepCache.load() ?? []
+        sessions = AlarmPlanner.sessions(days: days, items: items, sleeps: sleeps,
+                                         settings: AlarmPrefs.snapshot(), now: now)
+        let planned = AlarmPlanner.alarms(for: sessions, now: now)
+        #if canImport(AlarmKit)
+        if #available(iOS 26.0, *) {
+            do {
+                try await AlarmKitBridge.apply(planned)
+                problem = nil
+            } catch {
+                problem = "アラームを予約できませんでした(\(error.localizedDescription))。設定アプリ → MyStudyApp で「アラーム」がオンか確かめてください。"
+            }
+        }
+        #endif
+    }
+
+    /// 睡眠の予定(起きる時刻の予備)を、サーバーから読み直して端末に取っておく
+    func refreshSleeps() async {
+        let today = DayKey.today()
+        let from = DayKey.adding(-1, to: today)
+        let to = DayKey.adding(1, to: today)
+        guard let fresh = try? await RemoteAPI().fetchSleeps(fromNight: from, toNight: to) else { return }
+        let nights = Set(DayKey.keys(from: from, to: to))
+        let kept = (SleepCache.load() ?? []).filter { !nights.contains($0.night) }
+        SleepCache.save(kept + fresh)
+    }
+
+    /// 今パスワードの画面を出すべき回
+    func activeSession(now: Date = Date()) -> AlarmSession? {
+        AlarmPlanner.activeSession(sessions, now: now)
+    }
+
+    /// パスワードが合っていたら、その回のアラームを全部止める
+    func dismiss(sessionId: String, password: String) async -> Bool {
+        guard AlarmPassword.verify(password) else { return false }
+        AlarmPrefs.addDismissed(sessionId)
+        await reschedule()
+        return true
+    }
+
+    /// アラームの許可を求める(iOS 26 より前は false)
+    func requestAuthorization() async -> Bool {
+        #if canImport(AlarmKit)
+        if #available(iOS 26.0, *) {
+            return await AlarmKitBridge.requestAuthorization()
+        }
+        #endif
+        return false
+    }
+
+    /// アラームの許可が「許可しない」になっているか
+    var isDenied: Bool {
+        #if canImport(AlarmKit)
+        if #available(iOS 26.0, *) {
+            return AlarmKitBridge.isDenied
+        }
+        #endif
+        return false
+    }
+}
+
+#if canImport(AlarmKit)
+/// アラームにつけておく情報(AlarmKit の決まりで必要)
+@available(iOS 26.0, *)
+struct MyStudyAlarmData: AlarmMetadata {
+    var kind: String
+}
+
+/// AlarmKit を直接さわる部分(iOS 26 から)
+@available(iOS 26.0, *)
+@MainActor
+enum AlarmKitBridge {
+    static var isDenied: Bool {
+        AlarmManager.shared.authorizationState == .denied
+    }
+
+    static func requestAuthorization() async -> Bool {
+        switch AlarmManager.shared.authorizationState {
+        case .authorized: return true
+        case .denied: return false
+        default:
+            return ((try? await AlarmManager.shared.requestAuthorization()) ?? .denied) == .authorized
+        }
+    }
+
+    /// 予約を、決めた一覧と同じにする(いらないものは消し、足りないものは足す)
+    static func apply(_ planned: [PlannedAlarm]) async throws {
+        let manager = AlarmManager.shared
+        let existing = Set(((try? manager.alarms) ?? []).map(\.id))
+        let wanted = Set(planned.map(\.id))
+        for id in existing where !wanted.contains(id) {
+            try? manager.stop(id: id)
+            try? manager.cancel(id: id)
+        }
+        let soon = Date().addingTimeInterval(5)
+        var firstError: Error?
+        for alarm in planned where !existing.contains(alarm.id) && alarm.fire > soon {
+            do {
+                _ = try await manager.schedule(id: alarm.id, configuration: configuration(for: alarm))
+            } catch {
+                if firstError == nil { firstError = error }
+            }
+        }
+        if let firstError { throw firstError }
+    }
+
+    private static func configuration(for alarm: PlannedAlarm) -> AlarmManager.AlarmConfiguration<MyStudyAlarmData> {
+        let title: LocalizedStringResource = alarm.kind == .wake ? "起きる時間です" : "家を出る時間です(TAC)"
+        let alert = AlarmPresentation.Alert(
+            title: title,
+            stopButton: AlarmButton(text: "止める", textColor: .white, systemImageName: "stop.circle"),
+            secondaryButton: AlarmButton(text: "パスワード", textColor: .white, systemImageName: "key.fill"),
+            secondaryButtonBehavior: .custom
+        )
+        let attributes = AlarmAttributes<MyStudyAlarmData>(
+            presentation: AlarmPresentation(alert: alert),
+            metadata: MyStudyAlarmData(kind: alarm.kind.rawValue),
+            tintColor: alarm.kind == .wake ? .orange : .blue
+        )
+        return AlarmManager.AlarmConfiguration<MyStudyAlarmData>(
+            countdownDuration: nil,
+            schedule: .fixed(alarm.fire),
+            attributes: attributes,
+            stopIntent: AlarmStoppedIntent(alarmID: alarm.id),
+            secondaryIntent: OpenAlarmPasswordIntent(alarmID: alarm.id)
+        )
+    }
+}
+
+/// アラームの「止める」を押したとき(アプリの中で動く)。
+/// 予約を確かめ直す(次の回がちゃんと残っているように)
+@available(iOS 26.0, *)
+struct AlarmStoppedIntent: LiveActivityIntent {
+    static var title: LocalizedStringResource = "アラームを止めた"
+    static var isDiscoverable: Bool = false
+
+    @Parameter(title: "アラームのID")
+    var alarmID: String
+
+    init() {}
+
+    init(alarmID: UUID) {
+        self.alarmID = alarmID.uuidString
+    }
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        await AlarmCoordinator.shared.reschedule()
+        return .result()
+    }
+}
+
+/// アラームの「パスワード」を押したとき。アプリを開いて、パスワードの画面を出す
+@available(iOS 26.0, *)
+struct OpenAlarmPasswordIntent: LiveActivityIntent {
+    static var title: LocalizedStringResource = "アラームのパスワードを入れる"
+    static var isDiscoverable: Bool = false
+    static var openAppWhenRun: Bool = true
+
+    @Parameter(title: "アラームのID")
+    var alarmID: String
+
+    init() {}
+
+    init(alarmID: UUID) {
+        self.alarmID = alarmID.uuidString
+    }
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        await AlarmCoordinator.shared.reschedule()
+        return .result()
+    }
+}
+#endif

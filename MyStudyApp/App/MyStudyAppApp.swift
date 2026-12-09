@@ -8,6 +8,13 @@ struct MyStudyAppApp: App {
         // 自動タイマーはオフ・予定の時間は自動で集中モード、に1回だけ切りかえる(ユーザーの希望)
         AppSettings.applyFocusAutoDefaultsOnce()
 
+        // 家の円の見張りを始め、アラームを予約し直す
+        // (アプリが閉じていて、円の出入りで裏で起こされたときも、ここから始まる)
+        Task { @MainActor in
+            await HomeMonitor.shared.startIfNeeded()
+            await AlarmCoordinator.shared.reschedule()
+        }
+
         // ウィジェットのボタンでタイマーが変わったとき(アプリの中で動く)に、
         // ロック画面のライブアクティビティを直し、画面に「読み直して」と知らせる
         TimerWidgetActions.onChange = { event in

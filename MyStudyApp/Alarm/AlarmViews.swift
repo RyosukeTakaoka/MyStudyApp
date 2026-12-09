@@ -1,0 +1,464 @@
+import SwiftUI
+import UIKit
+
+// アラームの画面: ① 鳴っているときのパスワード画面 ② 設定の画面(右上の … メニューから開く)
+
+// MARK: - パスワードの画面
+
+/// パスワードを入れないと閉じられない画面(アラームが鳴り始めてから出る)。
+/// 設定の画面から「先に止める」ときは、やめるボタンも出す
+struct AlarmLockView: View {
+    let session: AlarmSession
+    var allowsCancel = false
+    var onUnlocked: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var password = ""
+    @State private var isWrong = false
+    @State private var isChecking = false
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        VStack(spacing: 20) {
+            Spacer()
+            Image(systemName: session.kind == .wake ? "sun.horizon.fill" : "figure.walk.departure")
+                .font(.system(size: 64))
+                .foregroundStyle(session.kind == .wake ? .orange : .blue)
+            Text(session.kind == .wake ? "起きる時間です" : "家を出る時間です")
+                .font(.largeTitle.bold())
+            Text("\(DayKey.shortText(session.day)) \(session.start.formatted(date: .omitted, time: .shortened))")
+                .font(.title3.monospacedDigit())
+                .foregroundStyle(.secondary)
+            Text(session.kind == .wake
+                 ? "パスワードを入れるまで、2分ごとに鳴ります。"
+                 : "家にいるあいだは、パスワードを入れるまで5分ごとに鳴ります。家の外に出ると止まります。")
+                .font(.subheadline)
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.secondary)
+
+            SecureField("パスワード", text: $password)
+                .textContentType(.password)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .focused($focused)
+                .padding(12)
+                .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
+                .onSubmit(check)
+            if isWrong {
+                Text("パスワードがちがいます")
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+            }
+            Button(action: check) {
+                Label("止める", systemImage: "alarm.waves.left.and.right")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .disabled(password.isEmpty || isChecking)
+
+            if allowsCancel {
+                Button("やめる") { dismiss() }
+            }
+            Spacer()
+        }
+        .padding(24)
+        .frame(maxWidth: 480)
+        .onAppear { focused = true }
+    }
+
+    private func check() {
+        guard !password.isEmpty, !isChecking else { return }
+        isChecking = true
+        Task {
+            let ok = await AlarmCoordinator.shared.dismiss(sessionId: session.id, password: password)
+            isChecking = false
+            if ok {
+                onUnlocked()
+            } else {
+                isWrong = true
+                password = ""
+            }
+        }
+    }
+}
+
+// MARK: - 設定の画面
+
+struct AlarmSettingsView: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+
+    @AppStorage(AlarmPrefs.wakeEnabledKey) private var wakeEnabled = false
+    @AppStorage(AlarmPrefs.leaveEnabledKey) private var leaveEnabled = false
+    @AppStorage(AlarmPrefs.fallbackOnKey) private var fallbackOn = false
+    @AppStorage(AlarmPrefs.fallbackMinutesKey) private var fallbackMinutes = 6 * 60 + 30
+
+    @State private var passwordMode: PasswordEditor.Mode?
+    /// オフにする前に、パスワードを聞いている種類
+    @State private var turningOff: AlarmKind?
+    /// 「先に止める」回
+    @State private var stopping: AlarmSession?
+    @State private var message: String?
+
+    private var coordinator: AlarmCoordinator { .shared }
+    private var home: HomeMonitor { .shared }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if !AlarmCoordinator.isSupported {
+                    Section {
+                        Label("アラームは iOS 26 以上で使えます。iPhone をアップデートしてください。", systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(.orange)
+                    }
+                }
+                if let message {
+                    Section {
+                        Text(message).font(.footnote).foregroundStyle(.red)
+                    }
+                }
+                if let problem = coordinator.problem {
+                    Section {
+                        Text(problem).font(.footnote).foregroundStyle(.red)
+                    }
+                }
+                passwordSection
+                wakeSection
+                leaveSection
+                upcomingSection
+            }
+            .navigationTitle("アラーム")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("閉じる") { dismiss() }
+                }
+            }
+            .sheet(item: $passwordMode) { mode in
+                PasswordEditor(mode: mode)
+            }
+            .sheet(item: $turningOff) { kind in
+                PasswordCheck(title: kind == .wake ? "朝のアラームをオフにする" : "TAC のアラームをオフにする") {
+                    Task { await turnOff(kind) }
+                }
+            }
+            .sheet(item: $stopping) { session in
+                AlarmLockView(session: session, allowsCancel: true) { stopping = nil }
+            }
+            .task {
+                await coordinator.reschedule()
+            }
+        }
+    }
+
+    // MARK: パスワード
+
+    private var passwordSection: some View {
+        Section {
+            if AlarmPassword.isSet {
+                Label("パスワードは決めてあります", systemImage: "checkmark.seal.fill")
+                    .foregroundStyle(.green)
+                Button("パスワードを変える") { passwordMode = .change }
+            } else {
+                Button("パスワードを決める") { passwordMode = .create }
+            }
+        } header: {
+            Text("パスワード")
+        } footer: {
+            Text("鳴っているアラームを止める・アラームをオフにするときに入れます。この端末の中にだけ保存します(サーバーには送りません)。")
+        }
+    }
+
+    // MARK: ① 朝起きる
+
+    private var wakeSection: some View {
+        Section {
+            Toggle("この端末で、起きるアラームを鳴らす", isOn: toggleBinding(.wake))
+            Toggle("「起きる」の予定が無い日も鳴らす", isOn: $fallbackOn)
+                .disabled(!wakeEnabled)
+                .onChange(of: fallbackOn) { _, _ in Task { await coordinator.reschedule() } }
+            if fallbackOn {
+                DatePicker("予定が無い日の時刻", selection: fallbackDate, displayedComponents: .hourAndMinute)
+                    .onChange(of: fallbackMinutes) { _, _ in Task { await coordinator.reschedule() } }
+            }
+        } header: {
+            Text("① 朝起きる(リビングに置く端末)")
+        } footer: {
+            Text("時刻は、予定の「起きる」に合わせます(無ければ睡眠の予定の起きる時刻)。マナーモードでも鳴り、パスワードを入れるまで2分ごとに30分鳴ります。リビングに置く端末でだけオンにしてください。")
+        }
+    }
+
+    // MARK: ② TAC
+
+    private var leaveSection: some View {
+        Section {
+            Toggle("家を出る時刻を過ぎても家にいたら鳴らす", isOn: toggleBinding(.leave))
+            if leaveEnabled {
+                if let place = home.home {
+                    LabeledContent("自宅", value: "登録ずみ(\(place.registeredAt.formatted(date: .numeric, time: .omitted)))")
+                    LabeledContent("今", value: presenceText)
+                }
+                Button(home.home == nil ? "今いる場所を自宅にする" : "今いる場所で自宅を登録し直す") {
+                    Task { await home.registerHere() }
+                }
+                .disabled(home.isLocating)
+                if home.isLocating {
+                    ProgressView("場所を調べています…")
+                }
+                if let problem = home.problem {
+                    Text(problem).font(.footnote).foregroundStyle(.red)
+                }
+                permissionRows
+            }
+        } header: {
+            Text("② 遅れても TAC に行く")
+        } footer: {
+            Text("自宅のまわり(半径 100m)を iPhone が見張ります。予定の「家→TAC」の時刻を過ぎても円の中にいたら鳴らし、止めてもまだ家にいれば5分後にまた鳴ります。円の外では鳴らしません。自宅の場所は、この端末の中にだけ保存します。")
+        }
+    }
+
+    @ViewBuilder
+    private var permissionRows: some View {
+        if !home.hasAlways {
+            VStack(alignment: .leading, spacing: 6) {
+                Label("位置情報を「常に」許可してください(アプリを閉じていても見張るため)", systemImage: "location.slash")
+                    .font(.footnote)
+                    .foregroundStyle(.orange)
+                HStack {
+                    if home.authorization == .notDetermined || home.authorization == .authorizedWhenInUse {
+                        Button("許可する") { home.requestPermission() }
+                            .buttonStyle(.bordered)
+                    }
+                    Button("設定アプリを開く") { openSettings() }
+                        .buttonStyle(.bordered)
+                }
+            }
+        }
+        if !home.isPrecise {
+            VStack(alignment: .leading, spacing: 6) {
+                Label("「正確な位置情報」をオンにしてください(オフだと見張れません)", systemImage: "scope")
+                    .font(.footnote)
+                    .foregroundStyle(.orange)
+                Button("設定アプリを開く") { openSettings() }
+                    .buttonStyle(.bordered)
+            }
+        }
+    }
+
+    private var presenceText: String {
+        switch home.presence {
+        case .inside: "家にいる"
+        case .outside: "家にいない"
+        case .unknown: "わからない(鳴らしません)"
+        }
+    }
+
+    // MARK: これから鳴るアラーム
+
+    private var upcomingSection: some View {
+        Section {
+            if coordinator.sessions.isEmpty {
+                Text("今日・明日に鳴るアラームはありません")
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(coordinator.sessions) { session in
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(session.kind == .wake ? "起きる" : "家を出る(TAC)")
+                        Text("\(DayKey.shortText(session.day)) \(session.start.formatted(date: .omitted, time: .shortened))〜 \(session.fireDates.count) 回")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("先に止める") { stopping = session }
+                        .buttonStyle(.borderless)
+                        .font(.subheadline)
+                }
+            }
+        } header: {
+            Text("これから鳴るアラーム")
+        } footer: {
+            Text("時刻は、アプリを開いたとき・予定を読みこんだときに合わせ直します。Claude が予定を変えたら、寝る前に一度アプリを開いてください。")
+        }
+    }
+
+    // MARK: 動き
+
+    /// オンにするときは、パスワード・許可を確かめる。オフにするときは、パスワードを聞く
+    private func toggleBinding(_ kind: AlarmKind) -> Binding<Bool> {
+        Binding(
+            get: { kind == .wake ? wakeEnabled : leaveEnabled },
+            set: { on in
+                if on {
+                    Task { await turnOn(kind) }
+                } else {
+                    turningOff = kind
+                }
+            }
+        )
+    }
+
+    private func turnOn(_ kind: AlarmKind) async {
+        message = nil
+        guard AlarmCoordinator.isSupported else { return }
+        guard AlarmPassword.isSet else {
+            message = "先にパスワードを決めてください。"
+            passwordMode = .create
+            return
+        }
+        guard await coordinator.requestAuthorization() else {
+            message = "アラームが許可されていません。設定アプリ → MyStudyApp →「アラーム」をオンにしてください。"
+            return
+        }
+        AlarmPrefs.setSince(kind)
+        if kind == .wake {
+            wakeEnabled = true
+        } else {
+            leaveEnabled = true
+            home.requestPermission()
+            await home.startIfNeeded()
+        }
+        await coordinator.reschedule()
+    }
+
+    private func turnOff(_ kind: AlarmKind) async {
+        if kind == .wake {
+            wakeEnabled = false
+        } else {
+            leaveEnabled = false
+            await home.stop()
+        }
+        await coordinator.reschedule()
+    }
+
+    private var fallbackDate: Binding<Date> {
+        Binding(
+            get: { DayKey.date(dayKey: DayKey.today(), minutes: fallbackMinutes) ?? Date() },
+            set: { fallbackMinutes = DayKey.minutesOfDay($0) }
+        )
+    }
+
+    private func openSettings() {
+        if let url = URL(string: UIApplication.openSettingsURLString) {
+            openURL(url)
+        }
+    }
+}
+
+extension AlarmKind: Identifiable {
+    var id: String { rawValue }
+}
+
+// MARK: - パスワードを決める・変える
+
+struct PasswordEditor: View {
+    enum Mode: String, Identifiable {
+        case create, change
+        var id: String { rawValue }
+    }
+
+    let mode: Mode
+    @Environment(\.dismiss) private var dismiss
+    @State private var current = ""
+    @State private var newPassword = ""
+    @State private var confirm = ""
+    @State private var problem: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if mode == .change {
+                    Section("今のパスワード") {
+                        SecureField("今のパスワード", text: $current)
+                    }
+                }
+                Section {
+                    SecureField("新しいパスワード(\(AlarmPassword.minimumLength)文字以上)", text: $newPassword)
+                    SecureField("もう一度", text: $confirm)
+                } header: {
+                    Text("新しいパスワード")
+                } footer: {
+                    Text("寝ぼけていると打ちにくい、少し長めのものがおすすめです。忘れたときは、アプリを消して入れ直すと消えます(予定はサーバーにあるので消えません)。")
+                }
+                if let problem {
+                    Text(problem).foregroundStyle(.red).font(.footnote)
+                }
+            }
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .navigationTitle(mode == .create ? "パスワードを決める" : "パスワードを変える")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("やめる") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存", action: save)
+                }
+            }
+        }
+    }
+
+    private func save() {
+        if mode == .change && !AlarmPassword.verify(current) {
+            problem = "今のパスワードがちがいます"
+            return
+        }
+        guard newPassword.count >= AlarmPassword.minimumLength else {
+            problem = "\(AlarmPassword.minimumLength)文字以上にしてください"
+            return
+        }
+        guard newPassword == confirm else {
+            problem = "2回入れたパスワードがちがいます"
+            return
+        }
+        AlarmPassword.set(newPassword)
+        dismiss()
+    }
+}
+
+/// パスワードを聞いて、合っていたら onSuccess を実行する
+struct PasswordCheck: View {
+    let title: String
+    let onSuccess: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var password = ""
+    @State private var isWrong = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    SecureField("パスワード", text: $password)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .onSubmit(check)
+                    if isWrong {
+                        Text("パスワードがちがいます").foregroundStyle(.red).font(.footnote)
+                    }
+                }
+            }
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("やめる") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("オフにする", action: check)
+                }
+            }
+        }
+    }
+
+    private func check() {
+        if AlarmPassword.verify(password) {
+            onSuccess()
+            dismiss()
+        } else {
+            isWrong = true
+            password = ""
+        }
+    }
+}

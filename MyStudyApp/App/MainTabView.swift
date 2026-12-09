@@ -9,6 +9,8 @@ struct MainTabView: View {
     /// 答練の成績
     @State private var examStore = ExamStore()
     @Environment(\.scenePhase) private var scenePhase
+    /// 鳴っているアラーム(パスワードを入れるまで、画面をふさぐ)
+    @State private var alarmLock: AlarmSession?
 
     var body: some View {
         TabView {
@@ -26,7 +28,33 @@ struct MainTabView: View {
         }
         .task { await planStore.sync() }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { Task { await planStore.sync() } }
+            if phase == .active {
+                Task { await planStore.sync() }
+                // アラームの予約を確かめ直し、鳴っていればパスワードの画面を出す
+                Task {
+                    await AlarmCoordinator.shared.reschedule()
+                    updateAlarmLock()
+                }
+            }
+        }
+        // 5秒ごとに、アラームが鳴り始めたか確かめる
+        .task {
+            while !Task.isCancelled {
+                updateAlarmLock()
+                try? await Task.sleep(for: .seconds(5))
+            }
+        }
+        .fullScreenCover(item: $alarmLock) { session in
+            AlarmLockView(session: session) {
+                alarmLock = nil
+            }
+        }
+    }
+
+    private func updateAlarmLock() {
+        let active = AlarmCoordinator.shared.activeSession()
+        if active?.id != alarmLock?.id {
+            alarmLock = active
         }
     }
 }
