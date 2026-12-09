@@ -1,0 +1,181 @@
+import Foundation
+
+// 「今日どのカードを、どの順で出すか」を決める(Anki の v3 スケジューラと同じ考え方)。
+//
+// ・デッキを選ぶと、そのデッキと子デッキのカードが出る
+// ・新規の上限: 選んだデッキの上限と、カードが入っているデッキ(とそのあいだのデッキ)それぞれの上限の両方を守る
+//   (鑑定評価基準: デッキだけの上限 5、プリセットは 10 → 1 日 5 枚まで)
+// ・今日すでに出した新規・復習の数は、今日の答えの記録から数える(取り消したものは数えない)
+// ・出す順: 時刻が来た学習中のカード → 復習(期日の古い順) → 新規(位置の小さい順) → 少し先の学習中のカード
+struct AnkiQueue {
+    var decks: [AnkiDeck]
+    var presets: [UUID: AnkiPreset]
+    var cards: [AnkiCard]
+    var todayReviews: [AnkiTodayReview]
+    var now: Date
+
+    /// 学習中のカードを、何秒前倒しで出してよいか(Anki の初期設定 20 分)
+    static let learnAheadSeconds: TimeInterval = 20 * 60
+
+    struct Counts: Equatable, Sendable {
+        var new = 0
+        var learning = 0
+        var review = 0
+        var total: Int { new + learning + review }
+    }
+
+    private var todayKey: String { AnkiDay.key(of: now) }
+
+    func preset(for deck: AnkiDeck) -> AnkiPreset {
+        deck.presetId.flatMap { presets[$0] } ?? .fallback
+    }
+
+    private func newLimit(_ deck: AnkiDeck) -> Int { deck.newLimit ?? preset(for: deck).newPerDay }
+    private func reviewLimit(_ deck: AnkiDeck) -> Int { deck.reviewLimit ?? preset(for: deck).reviewsPerDay }
+
+    /// 取り消していない、今日の答え
+    private var validToday: [AnkiTodayReview] {
+        let undone = Set(todayReviews.compactMap(\.undoesReviewId))
+        return todayReviews.filter { $0.kind != "undo" && !undone.contains($0.id) && $0.rating > 0 }
+    }
+
+    private func isAvailable(_ card: AnkiCard) -> Bool {
+        if card.state.suspended { return false }
+        if let buried = card.state.buriedUntil, buried >= todayKey { return false }
+        return true
+    }
+
+    /// selected の中で、カードのデッキまでの道のり(selected 自身もふくむ)
+    private func path(from selected: AnkiDeck, to deckId: UUID, byId: [UUID: AnkiDeck]) -> [AnkiDeck] {
+        guard let deck = byId[deckId] else { return [selected] }
+        return decks.filter { $0.contains(deck) && selected.contains($0) }
+    }
+
+    // MARK: 種類ごとのカード
+
+    /// 時刻で決まる学習中のカード(時刻の早い順)。until までに時刻が来るもの
+    private func intradayLearning(in ids: Set<UUID>, until: Date) -> [AnkiCard] {
+        cards.filter {
+            ids.contains($0.deckId) && isAvailable($0)
+                && ($0.state.stage == .learning || $0.state.stage == .relearning)
+                && ($0.state.dueAt.map { $0 <= until } ?? false)
+        }
+        .sorted { ($0.state.dueAt ?? .distantPast) < ($1.state.dueAt ?? .distantPast) }
+    }
+
+    /// 今日出す復習(日で決まる学習中のカードもふくむ)。上限を守った分だけ
+    private func dueReviews(in selected: AnkiDeck, ids: Set<UUID>, byId: [UUID: AnkiDeck]) -> [AnkiCard] {
+        let today = todayKey
+        let candidates = cards.filter {
+            ids.contains($0.deckId) && isAvailable($0) && $0.state.dueAt == nil
+                && $0.state.stage != .new && ($0.state.dueDay.map { $0 <= today } ?? false)
+        }
+        .sorted {
+            let a = $0.state.dueDay ?? "", b = $1.state.dueDay ?? ""
+            if a != b { return a < b }
+            return shuffleKey($0.id) < shuffleKey($1.id)
+        }
+        let done = validToday.filter { $0.beforeStage == .review }
+        return takeWithinLimits(candidates, selected: selected, byId: byId, done: done, limit: reviewLimit)
+    }
+
+    /// 今日出す新規。上限を守った分だけ
+    private func newCards(in selected: AnkiDeck, ids: Set<UUID>, byId: [UUID: AnkiDeck]) -> [AnkiCard] {
+        let candidates = cards.filter { ids.contains($0.deckId) && isAvailable($0) && $0.state.stage == .new }
+        let byPosition = preset(for: selected).newGatherPriority == 1
+        let sorted = candidates.sorted {
+            if !byPosition {
+                let a = byId[$0.deckId]?.name ?? "", b = byId[$1.deckId]?.name ?? ""
+                if a != b { return a < b }
+            }
+            return ($0.newPosition ?? Int.max, $0.id.uuidString) < ($1.newPosition ?? Int.max, $1.id.uuidString)
+        }
+        let done = validToday.filter { $0.beforeStage == .new }
+        return takeWithinLimits(sorted, selected: selected, byId: byId, done: done, limit: newLimit)
+    }
+
+    /// 候補を前から見て、道のりのどのデッキも上限を超えない分だけ取る
+    private func takeWithinLimits(_ candidates: [AnkiCard], selected: AnkiDeck, byId: [UUID: AnkiDeck],
+                                  done: [AnkiTodayReview], limit: (AnkiDeck) -> Int) -> [AnkiCard] {
+        var remaining: [UUID: Int] = [:]
+        for deck in decks where selected.contains(deck) {
+            let used = done.filter { r in r.deckId.flatMap { byId[$0] }.map { deck.contains($0) } ?? false }.count
+            remaining[deck.id] = max(limit(deck) - used, 0)
+        }
+        var taken: [AnkiCard] = []
+        for card in candidates {
+            if (remaining[selected.id] ?? 0) <= 0 { break }
+            let way = path(from: selected, to: card.deckId, byId: byId)
+            guard way.allSatisfy({ (remaining[$0.id] ?? 0) > 0 }) else { continue }
+            for deck in way { remaining[deck.id, default: 0] -= 1 }
+            taken.append(card)
+        }
+        return taken
+    }
+
+    private func shuffleKey(_ id: UUID) -> UInt64 {
+        var rng = SeededRandom(card: id, reps: AnkiDay.number(of: now))
+        return rng.next()
+    }
+
+    // MARK: 外から使うもの
+
+    private func scope(_ selected: AnkiDeck) -> (Set<UUID>, [UUID: AnkiDeck]) {
+        let byId = Dictionary(uniqueKeysWithValues: decks.map { ($0.id, $0) })
+        return (Set(decks.filter { selected.contains($0) }.map(\.id)), byId)
+    }
+
+    /// デッキ一覧に出す数(新規・学習中・復習)
+    func counts(for selected: AnkiDeck) -> Counts {
+        let (ids, byId) = scope(selected)
+        let reviews = dueReviews(in: selected, ids: ids, byId: byId)
+        let interday = reviews.filter { $0.state.stage != .review }.count
+        return Counts(
+            new: newCards(in: selected, ids: ids, byId: byId).count,
+            learning: intradayLearning(in: ids, until: now.addingTimeInterval(AnkiQueue.learnAheadSeconds)).count + interday,
+            review: reviews.count - interday)
+    }
+
+    /// 次に出すカード。nil なら今日はおしまい
+    func nextCard(in selected: AnkiDeck, excluding skip: Set<UUID> = []) -> AnkiCard? {
+        let (ids, byId) = scope(selected)
+        if let card = intradayLearning(in: ids, until: now).first(where: { !skip.contains($0.id) }) { return card }
+        let reviews = dueReviews(in: selected, ids: ids, byId: byId).filter { !skip.contains($0.id) }
+        let news = newCards(in: selected, ids: ids, byId: byId).filter { !skip.contains($0.id) }
+        let mix = preset(for: selected).newMix
+        let main: AnkiCard? = {
+            switch mix {
+            case 1: return reviews.first ?? news.first           // 復習のあと
+            case 2: return news.first ?? reviews.first           // 復習の前
+            default:                                             // 混ぜる: 残りの多いほうから
+                if news.isEmpty { return reviews.first }
+                if reviews.isEmpty { return news.first }
+                return reviews.count >= news.count ? reviews.first : news.first
+            }
+        }()
+        if let main { return main }
+        return intradayLearning(in: ids, until: now.addingTimeInterval(AnkiQueue.learnAheadSeconds))
+            .first { !skip.contains($0.id) }
+    }
+
+    /// まだ時刻が来ていない学習中のカードのうち、いちばん早い時刻(「◯分後にまた出ます」用)
+    func nextLearningDue(in selected: AnkiDeck) -> Date? {
+        let (ids, _) = scope(selected)
+        let today = AnkiDay.number(of: now)
+        return cards.filter {
+            ids.contains($0.deckId) && isAvailable($0) && ($0.state.stage == .learning || $0.state.stage == .relearning)
+        }
+        .compactMap(\.state.dueAt)
+        .filter { $0 > now && AnkiDay.number(of: $0) == today }
+        .min()
+    }
+
+    /// 日ごとの復習の枚数(ロードバランサー用。Anki の日の番号 → 枚数)
+    static func dueCounts(cards: [AnkiCard]) -> [Int: Int] {
+        var counts: [Int: Int] = [:]
+        for card in cards where card.state.stage == .review && !card.state.suspended {
+            if let day = card.state.dueDay.flatMap(AnkiDay.number(of:)) { counts[day, default: 0] += 1 }
+        }
+        return counts
+    }
+}

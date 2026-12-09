@@ -1,0 +1,54 @@
+import Foundation
+import Supabase
+
+// Anki のテーブルを読む・答えを送る(Supabase との通信)。
+// 読むのは「自分の行だけ」(RLS)。書くのは anki_submit_reviews という関数だけで、テーブルに直接は書きません。
+extension RemoteAPI: AnkiAPI {
+    func fetchAnkiSnapshot(todayKey: String) async throws -> AnkiSnapshot {
+        async let presets: [AnkiPreset] = fetchAllRows("anki_presets")
+        async let decks: [AnkiDeck] = fetchAllRows("anki_decks", columns: "id, name, preset_id, new_limit, review_limit")
+        async let notes: [AnkiNote] = fetchAllRows("anki_notes", columns: "id, note_type, fields, tags", onlyAlive: true)
+        async let cards: [AnkiCard] = fetchAllRows("anki_cards")
+        async let keywords: [AnkiKeyword] = fetchAllRows("anki_card_keywords")
+        async let today: [AnkiTodayReview] = supabase
+            .from("anki_reviews")
+            .select("id, card_id, deck_id, kind, rating, reviewed_at, ms_total, undoes_review_id, before_stage:before->>stage")
+            .eq("anki_day", value: todayKey)
+            .execute()
+            .value
+        return try await AnkiSnapshot(presets: presets, decks: decks, notes: notes, cards: cards,
+                                      keywords: keywords, todayReviews: today)
+    }
+
+    func submitAnkiReviews(_ reviews: [AnkiReviewUpload]) async throws -> [AnkiSubmitResult] {
+        guard !reviews.isEmpty else { return [] }
+        return try await supabase
+            .rpc("anki_submit_reviews", params: SubmitParams(p_reviews: reviews))
+            .execute()
+            .value
+    }
+
+    private struct SubmitParams: Encodable, Sendable {
+        let p_reviews: [AnkiReviewUpload]
+    }
+
+    /// 1 回で読めるのは 1000 行までなので、1000 行ずつ全部読む
+    private func fetchAllRows<T: Decodable & Sendable>(_ table: String, columns: String = "*",
+                                                       onlyAlive: Bool = false) async throws -> [T] {
+        var all: [T] = []
+        let size = 1000
+        var from = 0
+        while true {
+            var query = supabase.from(table).select(columns)
+            if onlyAlive { query = query.is("deleted_at", value: nil) }
+            let page: [T] = try await query
+                .order("id")
+                .range(from: from, to: from + size - 1)
+                .execute()
+                .value
+            all += page
+            if page.count < size { return all }
+            from += size
+        }
+    }
+}
