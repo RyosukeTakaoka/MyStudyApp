@@ -1,0 +1,238 @@
+# MyStudyApp の中の Anki — 設計書(案)
+
+> 2026-12-09 作成。**まだ案です。** ユーザーの OK をもらってから作り始めます(依頼書 11 章の 2 番目の段階)。
+> 依頼書: 「Claude Code へのお願い: MyStudyApp の中に『Anki』を作る」
+
+---
+
+## 1. Mac の Anki を調べてわかったこと(2026-12-09 19:00 ごろ)
+
+Mac の Anki(版 **26.9.4**)を、AnkiConnect と `collection.anki2` の**コピー**で読みました(本物には何も書いていません)。
+対象はプロファイル「ユーザー 1」です。
+
+### 1.1 全体の数
+
+| もの | 数 | メモ |
+|---|---|---|
+| ノート | 873 | |
+| カード | 877 | 新規 413 / 学習中・再学習 7 / 復習 457(一時停止をふくむ) |
+| 復習の記録(revlog) | 11,372 行 | 2026-06-05 〜 2026-12-09。うち **1,604 行は、もう消したカードの記録** |
+| デッキ | 76 | カードが入っているのは 50 くらい |
+| 一時停止 | 37 枚 | 埋めた(bury) 0 枚、旗 0 枚 |
+| タグ | 50 種類 | `rank::A` 348、`rank::B` 152、`rank::C` 76、`分割` 131、`間違いメモ` 96、`leech` 63 など |
+| 数式(MathJax)を使うノート | 80 | ほぼ経済 |
+| 写真を使うノート | 3 | 3 枚とも同じ図(`keizai_mini07_fig.png` 73KB、経済)。**鑑定評価基準は写真なし** |
+| メディアのフォルダ | 35 ファイル・55MB | **使われているのは上の 1 ファイルだけ**(残りはどのカードからも使われていない) |
+
+### 1.2 移す予定のデッキ
+
+| デッキ | ノート=カード | revlog |
+|---|---|---|
+| `鑑定評価基準`(子デッキ全部) | **576** | 8,135 |
+| `論点`・`論点::経済` | 37 | 178 |
+| `経済`・`経済::答練直し` | 235(カード 239) | 1,244 |
+| `民法::論証例 AA,Aランク`(子をふくむ) | 25 | 211 |
+
+### 1.3 依頼書の 3 章と違ったところ(大事)
+
+| 項目 | 依頼書(11/14 時点) | **今の Anki** | 影響 |
+|---|---|---|---|
+| 目標の想起率 | 0.96 | **0.94**(2 つのプリセットとも) | FSRS の計算はこの値を使う |
+| FSRS のパラメータ | 最適化した 21 個 | **空っぽ**(最適化していない。Anki の**既定の値**で計算している) | アプリも Anki 26.9.4 の既定の値(FSRS-6)を使う。`decay` 0.154 はその既定の値と合う |
+| 回答時間の上限 | 60 秒 | **20 秒** | 復習 7,939 回のうち **3,800 回(48%)が 20 秒で切られている**。アプリでは切らずに記録する |
+| リーチ | 8 回で | **5 回**で、タグを付けるだけ(一時停止はしない) | 同じにする |
+| 新規/日 | 20 | `Default` 9999、`鑑定評価基準(ランク順)` 10 | 同じにする |
+| デッキだけの新規の上限 | — | `鑑定評価基準` 5、`民法` 2、`経済` 1、`経済::答練直し` 5、`論点` 5 | 同じにする |
+| 新規の集め方 | — | ランク順のプリセットは「位置の小さい順」 | 同じにする |
+| 学習ステップ | 1 分・10 分、再学習 10 分 | 同じ | |
+| 負荷の分散(load balancer) | — | **オン** | 同じにする |
+| FSRS の短い間隔(ステップ中も FSRS で計算) | — | **オフ** | ステップは Anki の決まった間隔(1 分・10 分)で出す |
+| 親デッキの上限をすべてかける | — | オフ | Anki の v3 と同じ |
+| 1 日の区切り | 4:00 | 4:00(`rollover = 4`)、日本時間 | 同じ |
+| ノートタイプ | 6 種類 | 9 種類あるが、**使っているのは 2 つだけ**: `Basic+++`(869 件)と `Basic (and reversed card)`(4 件・8 枚)。穴埋め・画像隠し・打ちこみ型は **0 件** | 4 章の「やる順番」に反映 |
+| `マスター問題集論点` の 8 枚 | 写真の答え・一時停止 | **今はデッキごと無い** | 移すものは無い |
+
+### 1.4 ボタンの押し方と時間(全部の revlog)
+
+| 段階 | もう一度 | 難しい | 正解 | 簡単 | 平均の時間 |
+|---|---|---|---|---|---|
+| 学習 | 62 | 260 | 1,443 | 75 | 6.2 秒 |
+| 復習 | 1,038 | **5,400(68%)** | 1,478 | 23 | 11.9 秒(20 秒で切られている) |
+| 再学習 | 36 | 44 | 1,002 | 28 | 7.8 秒 |
+
+- 復習では「難しい」がいちばん多い(68%)。自動で「正解」にすると、**今までより間隔が早くのびます**(依頼書 5.1 のメモのとおり)
+- `Basic+++` には、すでに**自作の「打ちこんで見比べる」しくみ**(JavaScript。抜けた文字を黄色、余分な文字を赤の波線)が入っている。
+  アプリではこの JavaScript は動かさず、同じことを Swift で行う(5 章)
+
+---
+
+## 2. ユーザーに決めてほしいこと
+
+| # | 決めること | おすすめ |
+|---|---|---|
+| ① | **作る順番**(全部を作るには何週間もかかる) | 4 章の「第 1 弾」を冬休み(12/18〜)までに。残りは第 2 弾 |
+| ② | 穴埋め(Cloze)・画像隠し(Image Occlusion) | **今は作らない**(使っているカードが 0 枚)。表とテーブルは対応できる形にしておき、カードができたら作る |
+| ③ | 消したカードの記録 1,604 行 | **移す**(カードは無いが「答えた記録」として残す。統計の日ごとの時間が Anki と同じになる) |
+| ④ | 使われていないメディア 34 ファイル(55MB) | **移さない**(使われている 1 ファイルだけ移す) |
+| ⑤ | 自動判定で全部そろったときのボタン | 依頼書どおり「正解」。「いつもの 1.5 倍以上かかったら『難しい』をすすめる」はオフで作る |
+
+---
+
+## 3. 全体の作り
+
+```
+Mac の Anki ──(移行スクリプト scripts/anki_migrate/)──▶ Supabase
+                                                       ├ anki_ のテーブル(13 個)・関数
+                                                       └ Storage: anki-media(非公開)
+                                                             ▲            ▲
+          iPhone / iPad「Anki」タブ ──────────────────────────┘            │
+          ・カード・状態は端末に全部持つ(877 枚なので軽い)              チャットの Claude
+          ・FSRS も判定も端末で計算(電車でもできる)                     (SQL の関数だけ)
+          ・答えた記録は端末にためて、つながったら送る
+```
+
+- **アプリはサーバーにカードの状態を「書きこむ」のではなく、「答えた記録」を送る。**
+  サーバーの関数 `anki_apply_review` が記録を受け取り、`version` を見てカードの状態を更新する(2 台で同時に答えても、古い状態で上書きしない。9 章)
+- チャットの Claude が変えたもの(足す・直す・出題日)は `updated_at` で、アプリが次に開いたときに取りこむ
+
+---
+
+## 4. 作る順番(おすすめ)
+
+### 第 1 弾(冬休み 12/18 までに)— 鑑定評価基準をアプリで回せるところまで
+
+1. データベース(5 章のテーブル・RLS・Storage・関数のうち ★ のもの)
+2. 移行スクリプト(`--dry-run` → 鑑定評価基準だけ本番 → 照合レポートが全部一致)
+3. アプリ「Anki」タブ: デッキ一覧(今日の新規・学習中・復習の枚数)、学習画面(打ちこみ → キーワード判定 → 4 つのボタン)、
+   FSRS・学習ステップ・上限・出す順番・負荷の分散・リーチ・元に戻す、表示(HTML・MathJax)、オフライン
+4. チャットの Claude の関数: 読む(デッキ・見通し・検索・毎朝の分析・抜けたキーワード・17:00 の 1 問)と、
+   書く(足す〔重複チェック〕・直す・間違いメモ・キーワード・一時停止・出題日・17:00 の結果)
+5. FSRS の照合(Anki の S・D と比べる)と、判定のテスト
+6. 説明書(`FOR_CLAUDE.md` 13 章)
+
+### 第 2 弾(並行運用しながら)
+
+ブラウザ(検索・まとめて操作)、カードの追加・編集画面(写真つき)、統計(ヒートマップ・よく抜けるキーワード)、
+プリセットの設定画面、旗・埋める、カードの分割関数、並び替え・デッキの移動、ウィジェット、`論点`→`経済`→`民法` の移行
+
+---
+
+## 5. Supabase のテーブル
+
+全部に RLS(`user_id = auth.uid()` の行だけ)と、今のテーブルと同じ GRANT を付けます。
+**今あるテーブルは一切変えません。**
+
+| テーブル | 主な列 |
+|---|---|
+| `anki_collections` | `id`, `user_id`, `name`(「鑑定士」), `anki_crt`, `rollover_hour`(4), `settings` jsonb(負荷の分散など、Anki の全体の設定をそのまま) |
+| `anki_presets` | `id`, `collection_id`, `anki_id`, `name`, `new_per_day`, `reviews_per_day`, `learn_steps` int[](分), `relearn_steps`, `desired_retention`, `fsrs_params` float8[](空なら既定の値), `max_interval`, `leech_threshold`, `leech_action`, `bury_new_siblings` / `bury_review_siblings` / `bury_interday`, `new_gather_priority`, `new_sort_order`, `review_order`, `new_mix`, `max_answer_seconds`, `raw` jsonb(AnkiConnect の全部) |
+| `anki_decks` | `id`, `collection_id`, `anki_id`, `name`(`::` 区切りの全部), `parent_id`, `preset_id`, `new_limit` / `review_limit`(このデッキだけ。null = プリセットどおり), `raw` |
+| `anki_note_types` | `id`, `collection_id`, `anki_id`, `name`, `kind`(normal/cloze/image), `fields` text[], `templates` jsonb(`[{name, front, back}]`), `css` |
+| `anki_notes` | `id`, `collection_id`, `anki_id`, `guid`, `note_type_id`, `fields` jsonb, `tags` text[], `sort_field`, `check_key`(重複チェック用: 先頭のフィールドを HTML なし・ならした文字), `created_at`, `updated_at`, `deleted_at` |
+| `anki_cards` | `id`, `note_id`, `anki_id`, `ord`, `deck_id`, `stage`(new/learning/review/relearning), `suspended`, `buried_until`(Anki の日), `flag`, `new_position`, `due_at`(学習中の時刻), `due_day`(復習の日。日本時間の日付), `interval_days`, `stability`, `difficulty`, `desired_retention`, `decay`, `last_review_at`, `reps`, `lapses`, `learning_step`, `version`, `updated_at` |
+| `anki_card_keywords` | `id`, `card_id`, `text`, `aliases` text[], `match`(normal/exact), `required`, `sort_order`, `source`, `updated_at` |
+| `anki_keyword_history` | `id`, `card_id`, `changed_at`, `changed_by`(claude/app), `before` jsonb, `after` jsonb |
+| `anki_reviews` | 7.2 の全部(下)。主キーは**端末で作る UUID**(同じものを 2 回送っても 1 行) |
+| `anki_media` | `id`, `collection_id`, `name`, `storage_path`(`<user_id>/<名前>`), `bytes`, `sha1` |
+| `anki_study_sessions` | `id`, `started_at`, `ended_at`, `cards`, `background_ms`, `device` |
+| `anki_change_log` | `id`, `at`, `actor`(claude/migrate/app), `function`, `args` jsonb, `before` jsonb, `after` jsonb |
+
+### `anki_reviews` の列(1 回答えるごとに 1 行。消さない・書きかえない)
+
+- いつ: `reviewed_at`、`anki_day`(日本時間で 4:00 区切りの日付)
+- どれ: `card_id`(消したカードの昔の記録は null)、`anki_card_id`、`deck_id`、`front_snapshot`、`back_snapshot`
+- 答え: `typed_text`(全部)、`keyword_results` jsonb(`[{keyword, found, method, evidence}]`)、`missing_keywords` text[]、`used_ai`
+- ボタン: `auto_rating`(1〜4、判定しなかったら null)、`rating`(確定したボタン。手で日付を変えたら 0)、`overridden`
+- 時間(ミリ秒・**上限で切らない**): `ms_to_first_input`、`ms_to_check`、`ms_answer_shown`、`ms_total`、`ms_background`
+- サボりの手がかり: `paste_count`、`typed_chars`、`final_chars`、`deleted_chars`
+- 状態: `kind`(learn/review/relearn/filtered/manual/reschedule/undo)、`before` jsonb、`after` jsonb(段階・間隔・S・D・R・次の日)
+- そのほか: `device`、`offline`、`app_version`、`origin`(app/anki/claude_quiz/claude)、`undoes_review_id`
+
+---
+
+## 6. チャットの Claude が使う関数
+
+今の `replace_plan` と同じく、**`select * from public.関数名('<user_id>', …)` で呼ぶだけ**。
+引数のまちがいは日本語のエラーにする。書く関数は全部 `anki_change_log` に残す。テーブルには直接書かない(`FOR_CLAUDE.md` に書く)。
+
+| 関数 | 弾 | すること |
+|---|---|---|
+| `anki_decks(user)` | ★1 | デッキの木と今日の枚数(上限ありと、上限なし) |
+| `anki_forecast(user, from, days)` | ★1 | 日ごと・デッキごとの出る予定の枚数と予想時間(分) |
+| `anki_search(user, query, limit)` | ★1 | Anki の検索の書き方(`deck:` `tag:` `is:` `prop:` `rated:` `added:` `"文字"` `-` `or`) |
+| `anki_card_detail(user, card_id)` | ★1 | 1 枚の全部(中身・状態・キーワード・答えの履歴) |
+| `anki_reviews_between(user, from, to)` | ★1 | 期間の答えの記録 |
+| `anki_daily_report(user, anki_day)` | ★1 | 毎朝 3:59 の分析用(枚数・時間・正解率・抜けたキーワード・サボりの手がかり) |
+| `anki_weak_keywords(user, days, limit)` | ★1 | よく抜けるキーワード |
+| `anki_stale_cards(user, min_days, limit, random)` | ★1 | 長くあいたカード(17:00 の 1 問) |
+| `anki_leeches(user)` | ★1 | リーチのカード |
+| `anki_add_notes(user, notes, options)` | ★1 | カードを足す(重複・似ているは止める。下の決まり) |
+| `anki_find_similar(user, text, deck, limit)` | ★1 | 足す前に被りを探す |
+| `anki_update_note(user, note_id, fields, tags_add, tags_remove)` | ★1 | 中身・タグを直す |
+| `anki_append_memo(user, note_id, memo)` | ★1 | 間違いメモを足す |
+| `anki_set_keywords(user, card_id, keywords)` / `_bulk` | ★1 | キーワードを入れる |
+| `anki_set_suspended(user, card_ids, bool)` | ★1 | 一時停止・解除 |
+| `anki_set_due(user, card_ids, spec)` | ★1 | 出題日を変える(`0` `1` `3-7` `!`) |
+| `anki_record_quiz(user, card_id, answer, result, note)` | ★1 | 17:00 の 1 問の結果。間違い・△は翌日に出す |
+| `anki_split_note(user, note_id, parts)` | 2 | 長いカードを分ける |
+| `anki_reposition_new(user, card_ids, start, step, shift)` | 2 | 新規の並び替え |
+| `anki_move_cards(user, card_ids, deck_name)` | 2 | デッキを移す |
+| `anki_delete_notes(user, note_ids)` | 2 | 消した印だけ付ける |
+| `anki_apply_review(...)` | ★1 | **アプリ専用**。答えた記録を受け取り、カードの状態を更新 |
+
+**重複チェック**(ユーザーのいちばん大事なルール): 同じノートタイプで `check_key` が同じ → 止める。
+表か裏が `pg_trgm` の `similarity` でしきい値(既定 0.5、引数で変えられる)以上 → 止めて、似ているカードを返す。
+`options.allow_duplicate = true` のときだけ入れる。
+
+---
+
+## 7. 合否の判定(端末の中)
+
+1. **ならす**: NFKC(全角/半角)・空白と記号を消す・カタカナ → ひらがな・英字を小文字に
+2. **そのまま含むか**
+3. **読みで比べる**: `CFStringTokenizer` で読み(ローマ字 → ひらがな)に直して比べる(`exact` のキーワードはしない)
+4. **言いかえ**(`aliases`)を 1〜3 で
+5. **Apple Intelligence**(iOS 26 以上・オンのとき): 見つからなかったものだけまとめて 1 回。3 秒で打ち切り。使えないときは「AI 未確認」の印
+6. 見つかった方法(`exact` / `reading` / `alias` / `ai` / `override`)を記録
+
+- 必須のキーワードが 1 つでも抜けた → 「もう一度」。全部あった → 「正解」(難しい・簡単に変えられる)
+- キーワードがまだ無いカードは判定せず、Anki と同じく 4 つのボタンを自分で押す
+- 赤のキーワードを長押し →「これは合っている」(`override`)
+- テスト: かなと漢字、句読点、全角半角、音声入力の変換ちがい、`exact` の数字、言いかえ
+
+---
+
+## 8. FSRS(Swift)
+
+- **FSRS-6**(21 個のパラメータ)を Swift で書く。手本は `fsrs-rs`(Anki の中身)と `py-fsrs`。
+  `swift-fsrs` は FSRS-6 と Anki の細かいところ(ステップ・負荷の分散)に合わない可能性が高いので、**自分で書いてテストで確かめる**
+- パラメータはプリセットの値。空なら **Anki 26.9.4 の既定の値**(FSRS-6 の既定。`decay` 0.1542)
+- Anki と同じにする: 学習・再学習ステップ(短い間隔の FSRS はオフ)、ゆらぎ(fuzz)、最大間隔、**負荷の分散**、4:00 の区切り、難しい/正解/簡単の最低の差
+- **照合**: 移した revlog を最初から FSRS にかけ、Anki が今持っている S・D(464 枚)とくらべる。結果を照合レポートに入れる
+
+---
+
+## 9. オフラインと 2 台
+
+- カード・状態・キーワードは SwiftData に持つ。答えた記録は端末のファイルにためて、つながったら送る(今の `ItemEditQueue` と同じ考え方)
+- 2 台で同じカードをオフラインで答えたとき: 記録は両方残す。サーバーの `anki_apply_review` が**答えた時刻の順に FSRS をやり直して**状態を決める
+  (そのため、FSRS の計算は SQL にも同じものを書く。Swift と SQL で同じ答えになるかをテストする)
+
+---
+
+## 10. 移行スクリプト(`scripts/anki_migrate/`、Mac で実行)
+
+- Python 3(標準ライブラリだけ)。AnkiConnect と、`collection.anki2` の**コピー**を読む
+- 書きこみは、**アプリと同じ「ユーザーでログイン」して RLS を通す**(秘密の鍵は使わない・リポジトリに入れない)。
+  メール・パスワードは実行のときに聞く(ファイルに保存しない)
+- Anki の id で upsert するので、何回実行しても同じ結果。`--deck "鑑定評価基準"`、`--dry-run`
+- 照合レポート: デッキごとのノート・カード・revlog、段階ごとの枚数、**今日から 30 日分の出題予定**、一時停止・埋めた・旗、メディア、FSRS の照合
+
+---
+
+## 11. やらないこと
+
+- 今あるテーブルを変える・消す
+- Mac の Anki の本物に書きこむ・カードを消す・一時停止する
+- 秘密の鍵をリポジトリに入れる
+- `anki_reviews` を消す・書きかえる(取り消しは「取り消し」の行を足す)
