@@ -4,7 +4,12 @@
 使いかた(Mac のターミナルで):
     cd ~/Desktop/MyStudyApp
     python3 scripts/anki_migrate/migrate.py --dry-run     # 送らずに、数だけ確かめる
-    python3 scripts/anki_migrate/migrate.py               # 本当に送る(メールとパスワードを聞かれます)
+    python3 scripts/anki_migrate/migrate.py               # 本当に送る(移行用のコードを聞かれます)
+
+本当に送る前に、Supabase の SQL Editor で
+    select anki_new_import_code();
+を実行して、「ABCD-EF12-3456」のような移行用のコードを出しておいてください(24 時間有効)。
+(MyStudyApp のログインは「Apple でサインイン」だけでパスワードが無いので、メールとパスワードの代わりにこのコードを使います)
 
 安全のための決まり:
   ・Anki のデータ(collection.anki2)は「読むだけ」で開き、一時フォルダにコピーしてから読みます。
@@ -12,15 +17,14 @@
   ・Anki の設定(プリセット)は AnkiConnect から「読むだけ」の命令(getDeckConfig)で取ります。
     そのため、Anki を開いたまま実行してください。
   ・Supabase へは、アプリと同じ「公開してよい鍵」(Config/Secrets.xcconfig の SUPABASE_KEY)と、
-    あなたのログイン(メールとパスワード)で送ります。秘密の鍵(service role)は使いません。
-    パスワードは画面に出ず、どこにも保存しません。
+    移行用のコードで送ります。秘密の鍵(service role)は使いません。
+    コードでできるのは「Anki のデータを入れる」ことと数の照らし合わせだけで、24 時間で使えなくなります。
   ・何回実行しても、同じ結果になります(2 回目は、まだアプリでさわっていないカードだけ Anki の状態に合わせます)。
 外部のライブラリは使いません(Python 3 の標準だけ)。
 """
 
 import argparse
 import datetime as dt
-import getpass
 import json
 import os
 import shutil
@@ -397,30 +401,31 @@ def post(url, headers, body):
         fail(f"サーバーにつながりませんでした: {e.reason}")
 
 
-def login(host, key):
-    say("MyStudyApp と同じアカウントでログインします(パスワードは画面に出ません)。")
-    email = input("  メールアドレス: ").strip()
-    password = getpass.getpass("  パスワード: ")
-    res = post(f"https://{host}/auth/v1/token?grant_type=password", {"apikey": key},
-               {"email": email, "password": password})
-    token = (res or {}).get("access_token")
-    if not token:
-        fail("ログインできませんでした。")
-    return token
+def ask_code(host, key, deck_name):
+    say("SQL Editor で  select anki_new_import_code();  を実行して出たコードを入れてください。")
+    code = input("  移行用のコード: ").strip().upper()
+    if not code:
+        fail("コードが空です。")
+    # 先に、コードが使えるかだけ確かめる(まちがっていれば、ここで止まる)
+    post(f"https://{host}/rest/v1/rpc/anki_import_summary_with_code", {"apikey": key},
+         {"p_code": code, "p_prefix": deck_name})
+    return code
 
 
-def upload(host, key, token, data):
-    headers = {"apikey": key, "Authorization": f"Bearer {token}"}
-    url = f"https://{host}/rest/v1/rpc/anki_import"
+def upload(host, key, code, data):
+    headers = {"apikey": key}
+    url = f"https://{host}/rest/v1/rpc/anki_import_with_code"
     sizes = {"presets": 50, "decks": 100, "notes": 200, "cards": 300, "reviews": 1000}
     for kind in ("presets", "decks", "notes", "cards", "reviews"):
         rows = data[kind]
         written = 0
         for start in range(0, len(rows), sizes[kind]):
-            written += post(url, headers, {"p_kind": kind, "p_rows": rows[start:start + sizes[kind]]}) or 0
+            written += post(url, headers, {"p_code": code, "p_kind": kind,
+                                           "p_rows": rows[start:start + sizes[kind]]}) or 0
             say(f"  {kind}: {min(start + sizes[kind], len(rows))}/{len(rows)} 送信")
         say(f"  → {kind}: {written} 行を書きこみ(すでにあって変わらない行は 0 と数えます)")
-    return post(f"https://{host}/rest/v1/rpc/anki_import_summary", headers, {"p_prefix": data["deck_name"]})
+    return post(f"https://{host}/rest/v1/rpc/anki_import_summary_with_code", headers,
+                {"p_code": code, "p_prefix": data["deck_name"]})
 
 
 def compare(local, remote):
@@ -495,9 +500,9 @@ def main():
 
     host, key = read_secrets(repo)
     say("")
-    token = login(host, key)
+    code = ask_code(host, key, args.deck)
     say("送っています…")
-    remote = upload(host, key, token, data)
+    remote = upload(host, key, code, data)
     compare(local, remote)
 
 

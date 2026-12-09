@@ -899,18 +899,28 @@ iOS 27 で、iPhone のホーム画面1ページ分の **特大(たて長)** ウ
 
 アプリの「Anki」タブで使うカードを、Mac の Anki から移します。**1 回やれば OK** です(何回やっても同じ結果になります)。
 
-1. Supabase の SQL Editor で、`supabase/migrations/20261209000000_anki.sql` の中身を全部はりつけて実行する(**アプリを上げる前に**)
+1. Supabase の SQL Editor で、次の 2 つのファイルの中身を、**この順に 1 つずつ**はりつけて実行する(**アプリを上げる前に**)
+   - `supabase/migrations/20261209000000_anki.sql`(表と関数。長いです)
+   - `supabase/migrations/20261209010000_anki_import_code.sql`(移行用のコードのしくみ)
+
+   「Potential issues detected」と出たら **Run and enable RLS** を押して OK です
+   (`drop trigger if exists` は付け直すための文で、データは消えません。RLS はファイルの中でかけています)
 2. Mac で **Anki を開いたまま**(AnkiConnect を使うため)、ターミナルで:
    ```
    cd ~/Desktop/MyStudyApp
    python3 scripts/anki_migrate/migrate.py --dry-run
    ```
    「ノート 576 / カード 576」のように、移すものの数が出ます(まだ何も送っていません)
-3. 数がよければ、本番:
+3. 数がよければ、SQL Editor で次を実行して、**移行用のコード**を出す(24 時間有効):
+   ```sql
+   select anki_new_import_code();
+   ```
+   MyStudyApp のログインは「Apple でサインイン」だけでパスワードが無いので、パスワードの代わりにこのコードを使います。
+   続けて Mac で本番:
    ```
    python3 scripts/anki_migrate/migrate.py
    ```
-   MyStudyApp と同じメールアドレスとパスワードを聞かれます(パスワードは画面に出ません・保存しません)。
+   「移行用のコード」を聞かれるので、さっきのコード(`ABCD-EF12-3456` の形)を入れる。
    最後に「照らし合わせ」が出て、全部 ✅ なら完了です
 4. アプリの「Anki」タブを開くと、デッキが出ます
 

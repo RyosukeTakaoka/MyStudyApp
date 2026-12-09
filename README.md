@@ -61,7 +61,7 @@ Claude(別のチャット)が立てた予定・週の計画・資料をアプリ
 - 表を見て答えを**打ちこむ** → 「答え合わせ」でキーワードを自動判定(読みがな・言いかえ・iOS 26 では端末の AI も使う)→
   自動判定のボタンが太い枠になる。ちがうボタンは長押しで選ぶ。右上の「取り消す」で 1 つ前に戻せる
 - 電波がなくても答えられる(つながったときに送る)。答えの記録は消さない(取り消しも記録として残す)
-- 移すとき: Mac で `python3 scripts/anki_migrate/migrate.py`(先に `--dry-run` で数を確かめる)
+- 移すとき: SQL Editor で `select anki_new_import_code();` → Mac で `python3 scripts/anki_migrate/migrate.py` にそのコードを入れる(先に `--dry-run` で数を確かめる)。くわしくは docs/SETUP_GUIDE.md
 
 ### 「資料」タブ
 
