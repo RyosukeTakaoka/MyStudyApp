@@ -895,6 +895,28 @@ iOS 27 で、iPhone のホーム画面1ページ分の **特大(たて長)** ウ
 
 ---
 
+## Anki を移す(鑑定評価基準デッキ)
+
+アプリの「Anki」タブで使うカードを、Mac の Anki から移します。**1 回やれば OK** です(何回やっても同じ結果になります)。
+
+1. Supabase の SQL Editor で、`supabase/migrations/20261209000000_anki.sql` の中身を全部はりつけて実行する(**アプリを上げる前に**)
+2. Mac で **Anki を開いたまま**(AnkiConnect を使うため)、ターミナルで:
+   ```
+   cd ~/Desktop/MyStudyApp
+   python3 scripts/anki_migrate/migrate.py --dry-run
+   ```
+   「ノート 576 / カード 576」のように、移すものの数が出ます(まだ何も送っていません)
+3. 数がよければ、本番:
+   ```
+   python3 scripts/anki_migrate/migrate.py
+   ```
+   MyStudyApp と同じメールアドレスとパスワードを聞かれます(パスワードは画面に出ません・保存しません)。
+   最後に「照らし合わせ」が出て、全部 ✅ なら完了です
+4. アプリの「Anki」タブを開くと、デッキが出ます
+
+- Anki のデータ(collection.anki2)は**読むだけ**です。Mac の Anki のカードは何も変わりません
+- 2 回目以降に実行すると、**アプリでまだ答えていないカードだけ** Anki の状態に合わせます(アプリで答えたカードは上書きしません)
+
 ## Xcode でエラーが出たとき(ビルドエラー)
 
 このアプリのコードは、Mac のない環境(Linux)で書いて検査しました。

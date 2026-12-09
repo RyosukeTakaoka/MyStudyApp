@@ -25,6 +25,7 @@ struct RootView: View {
                         _ = TimerWidgetActions.takeEvents()
                         SessionQueue.clearSaved()
                         NotesStore.clearSaved()
+                        AnkiStore.clearSaved()
                         ItemEditQueue.clearSaved()
                         SessionHistory.clearSaved()
                         Task { await NotificationScheduler.removeAll() }

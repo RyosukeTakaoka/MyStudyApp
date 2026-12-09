@@ -18,6 +18,7 @@
 | 期間の計画(そもそも終わる?・月の流れ) | `term_plans`(`replace_term_plan` 関数) | 「週・月」タブのいちばん上 | 6 |
 | 予定ではない読み物(ルール・方針・振り返り) | `notes`(`upsert_note` 関数) | 「資料」タブ | 8 |
 | 睡眠(寝る時刻・起きる時刻) | `sleep_plans`(`upsert_sleep` 関数) | 「今日」の予定の一覧に「睡眠」として出る(長押しのタイマーで実測)。カレンダーにも出る | 10 |
+| Anki のカード・キーワード・出題日・間違いメモ | `anki_*`(**`anki_set_keywords` などの関数だけ**。直接は書かない) | 「Anki」タブ。打ちこんだ答えをキーワードで自動判定 | 13 |
 | 1日の勉強の目標時間・Claude からのひとこと | `days.target_minutes` / `days.coach_note` | 「今日」タブの目標の下に「Claude より」、「予定と実績」の表の目標 | 11 |
 | 長期の目標(試験の日・3000時間) | `study_targets` | 「今日」タブのいちばん上の帯 | 11 |
 | 答練の予定・成績・振り返り | `exam_results` | 「答練」タブ(点数の推移のグラフ)、次の答練は「今日」の帯 | 11 |
@@ -706,3 +707,86 @@ select * from public.replace_plan('<user_id>', '2026-11-27', null, '[
 - アラームの時刻は、ユーザーがアプリを開いたときに合わせ直します。夜に翌日の予定を書いたら、
   「寝る前に一度アプリを開いてね」とひとこと添えてください
 - 自宅の場所や「家にいる / いない」はサーバーには保存されません(読めません)
+
+## 13. Anki(アプリの中の暗記カード)を読む・直す
+
+アプリの「Anki」タブで、ユーザーは Anki と同じしくみ(FSRS-6・学習ステップ・デッキの上限)でカードを勉強します。
+Mac の Anki から **「鑑定評価基準」デッキ(子デッキもふくむ)だけ** を移しました。ほかのデッキは Mac の Anki のままです。
+ユーザーは答えを**打ちこみ**、アプリが**キーワード**で自動判定します(キーワードが全部あれば「正解」、必須のものが抜けたら「もう一度」)。
+
+### いちばん大事な決まり
+
+- **Anki のテーブル(`anki_*`)に、直接 insert / update / delete しない**。読むのは自由。変えるときは**必ず下の関数**を使う
+  (関数は、本人のデータか・重複していないかを確かめ、`anki_change_log` に「前と後」を残します)
+- **答えの記録(`anki_reviews`)は消せない・書きかえられない**(データベースが止めます)。取り消しは「undo」の行を足す形です
+- Mac の Anki のカードを消す・一時停止することはできません(この関数は Supabase の中だけを変えます)
+- 関数の最初の引数 `p_user_id` には、ユーザーの id を入れる(`select id, email from auth.users;` で確かめる)
+- 「日」は **日本時間 4:00 で切りかわる**(Anki と同じ)。夜中 3:59 の答えは前の日。`anki_day(now())` が今日
+
+### テーブル(読むだけ)
+
+| テーブル | 中身 |
+|---|---|
+| `anki_decks` | デッキ(`name` は `鑑定評価基準::完璧に覚える系::総論5章` の形)。`new_limit` = このデッキだけの新規の上限 |
+| `anki_presets` | Anki のオプション(1 日の新規 10、学習ステップ 1分・10分、目標の想起率 0.94 など) |
+| `anki_notes` | ノート(`fields` に `{"Front":"…","Back":"…"}` の HTML、`tags`)。消したものは `deleted_at` が入る |
+| `anki_cards` | カード(`stage` = new / learning / review / relearning、`due_day` = 次の日、`stability`・`difficulty` = FSRS) |
+| `anki_card_keywords` | カードごとのキーワード(`text`、`aliases` = 言いかえ、`match`、`required`) |
+| `anki_reviews` | 答えた記録(打った文・判定・どのボタン・かかった時間・バックグラウンドの時間・貼り付けの量など) |
+| `anki_change_log` | 関数で変えた記録 |
+
+### 読むための関数
+
+```sql
+-- デッキの一覧と枚数・今日の数
+select * from anki_decks('ユーザーのid');
+-- Anki と同じ検索の書き方(deck: tag: is:due prop:ivl>10 rated:7:1 "文字" など)
+select * from anki_search('ユーザーのid', 'deck:鑑定評価基準::完璧に覚える系 is:due', 50);
+-- 昨日(または指定した日)の答えのふりかえり。早すぎる・短すぎる・貼り付け・前と同じ答え・夜中、の目印つき
+select anki_daily_report('ユーザーのid');                 -- 引数なし = 昨日
+select anki_daily_report('ユーザーのid', '2026-12-09');
+-- これからの日ごとの枚数と、かかりそうな分数
+select * from anki_forecast('ユーザーのid', null, 7);
+-- 1 枚の中身・キーワード・答えの歴史
+select anki_card_detail('ユーザーのid', 'カードのid');
+-- よく抜けるキーワード / 長く見ていないカード / リーチ(何度も忘れる)カード / 似ているカード
+select * from anki_weak_keywords('ユーザーのid', 14, 30);
+select * from anki_stale_cards('ユーザーのid', 14, 10, true);
+select * from anki_leeches('ユーザーのid');
+select * from anki_find_similar('ユーザーのid', '原価法の定義', '鑑定評価基準', 10);
+```
+
+### 直すための関数
+
+```sql
+-- キーワードを入れる・入れかえる(そのカードのキーワードは全部入れかわる)。文字だけでも、細かく指定しても OK
+select anki_set_keywords('ユーザーのid', 'カードのid',
+  '["再調達原価", {"text":"減価修正","aliases":["減価の修正"],"match":"normal","required":true}]');
+-- まとめて
+select anki_set_keywords_bulk('ユーザーのid', '[{"card_id":"…","keywords":["…","…"]}, …]');
+
+-- カードを足す(同じ表・よく似た表があれば止めて、似ているカードを返す)
+select * from anki_add_notes('ユーザーのid',
+  '[{"deck":"鑑定評価基準::完璧に覚える系::総論5章","fields":{"Front":"…","Back":"…"},
+     "tags":["rank::A"],"keywords":["…"]}]',
+  '{"allow_duplicate": false, "similarity": 0.5, "create_deck": false}');
+
+-- 表・裏・タグを直す(書いたフィールドだけ変わる)
+select anki_update_note('ユーザーのid', 'ノートのid', '{"Back":"…"}', '{rank::A}', '{rank::B}');
+-- 裏の最後に「間違いメモ」を足す(間違いメモ のタグもつく)
+select anki_append_memo('ユーザーのid', 'ノートのid', '12/09 「借地権が付着している宅地の所有権」と縮めた');
+-- 一時停止する / もどす
+select anki_set_suspended('ユーザーのid', array['カードのid']::uuid[], true);
+-- 出題日を変える("0" 今日、"1" 明日、"3-7" 3〜7 日後のどこか、"…!" で間隔もその日数に)
+select * from anki_set_due('ユーザーのid', array['カードのid']::uuid[], '1');
+-- チャットで出した 1 問の結果を残す('正解' / '△' / '間違い'。△・間違いは翌日に出す)
+select anki_record_quiz('ユーザーのid', 'カードのid', 'ユーザーの答え', '間違い', 'メモ');
+```
+
+### キーワードの決め方
+
+- キーワードは「これが書けていれば覚えている」と言える言葉にする(長い文の丸ごとはさける)。1 枚に 2〜5 個くらい
+- 読みや言いかえでも OK にしたい言葉は `match: "normal"`(初期設定)。字が同じでないとダメな言葉は `"exact"`
+- 抜けても「もう一度」にしたくない言葉は `required: false`
+- キーワードが無いカードは自動判定なし(ユーザーが自分でボタンを選ぶ)。`anki_weak_keywords` と `anki_daily_report` の
+  `missing` を見て、よく抜ける言葉を間違いメモや出題に生かしてください

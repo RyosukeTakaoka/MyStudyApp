@@ -121,3 +121,43 @@ enum AnkiHTML {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
+
+/// 裏の答え(HTML)の中のキーワードに色をつける(あった = 緑、抜けた = 赤)。タグの中は書きかえない
+enum AnkiHighlight {
+    static func html(_ html: String, found: [String], missing: [String]) -> String {
+        let marks = (found.map { ($0, "ok") } + missing.map { ($0, "ng") })
+            .filter { !$0.0.isEmpty }
+            .sorted { $0.0.count > $1.0.count }          // 長い言葉から(短い言葉が長い言葉の一部のとき用)
+        guard !marks.isEmpty else { return html }
+        var out = ""
+        var rest = Substring(html)
+        while !rest.isEmpty {
+            if let open = rest.firstIndex(of: "<") {
+                out += mark(String(rest[..<open]), marks)
+                let close = rest[open...].firstIndex(of: ">").map { rest.index(after: $0) } ?? rest.endIndex
+                out += rest[open..<close]
+                rest = rest[close...]
+            } else {
+                out += mark(String(rest), marks)
+                rest = ""
+            }
+        }
+        return out
+    }
+
+    private static func mark(_ text: String, _ marks: [(String, String)]) -> String {
+        guard !text.isEmpty else { return text }
+        // 一度つけた印の中を、もう一度さわらないように、目印に置きかえてから戻す
+        var result = text
+        var placeholders: [(String, String)] = []
+        for (i, (word, cls)) in marks.enumerated() where result.contains(word) {
+            let token = "\u{E000}\(i)\u{E001}"
+            result = result.replacingOccurrences(of: word, with: token)
+            placeholders.append((token, "<mark class=\"\(cls)\">\(word)</mark>"))
+        }
+        for (token, replacement) in placeholders {
+            result = result.replacingOccurrences(of: token, with: replacement)
+        }
+        return result
+    }
+}

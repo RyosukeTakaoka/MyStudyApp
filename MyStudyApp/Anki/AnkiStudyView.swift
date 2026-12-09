@@ -1,0 +1,332 @@
+import SwiftUI
+import UIKit
+
+// 勉強の画面: 表を見る → 答えを打つ → 答え合わせ(キーワードの自動判定)→ 4 つのボタンで評価。
+//
+// ・自動判定のボタンは太い枠で目立たせ、ふつうに押せば決まる
+// ・自動判定とちがうボタンは「長押し」で選ぶ(押しまちがいで判定を変えないため)
+// ・キーワードが無いカードは自動判定なし。どのボタンもふつうに押せる
+struct AnkiStudyView: View {
+    let store: AnkiStore
+    let deckId: UUID
+
+    private enum Phase { case question, checking, answer }
+
+    @State private var card: AnkiCard?
+    @State private var phase: Phase = .question
+    @State private var typed = ""
+    @State private var typing = AnkiTypingStats()
+    @State private var results: [AnkiKeywordResult] = []
+    @State private var usedAI = false
+    @State private var autoRating: Int?
+    @State private var outcomes: [AnkiOutcome] = []
+    @State private var shownAt = Date()
+    @State private var checkedAt: Date?
+    @State private var backgroundMs = 0
+    @State private var backgroundSince: Date?
+    @State private var hint: String?
+    @State private var finishedCheckTick = 0
+    @FocusState private var editorFocused: Bool
+    @Environment(\.scenePhase) private var scenePhase
+
+    private var deck: AnkiDeck? { store.deck(id: deckId) }
+
+    var body: some View {
+        Group {
+            if let card, let note = store.note(for: card) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        countsHeader
+                        AnkiCardHTML(html: note.front)
+                        Divider()
+                        if phase == .question {
+                            questionArea
+                        } else {
+                            answerArea(note: note)
+                        }
+                    }
+                    .padding()
+                }
+                .scrollDismissesKeyboard(.interactively)
+                .safeAreaInset(edge: .bottom) {
+                    if phase == .answer { buttons.padding(.horizontal).padding(.bottom, 6).background(.bar) }
+                }
+                .id(card.id)
+            } else {
+                finishedView
+            }
+        }
+        .navigationTitle(deck?.shortName ?? "Anki")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("取り消す", systemImage: "arrow.uturn.backward") { undo() }
+                    .disabled(store.undoStack.isEmpty)
+            }
+        }
+        .onAppear { if card == nil { loadNext() } }
+        .onChange(of: scenePhase) { _, newPhase in
+            if newPhase == .active, let since = backgroundSince {
+                backgroundMs += Int(Date().timeIntervalSince(since) * 1000)
+                backgroundSince = nil
+            } else if newPhase == .background {
+                backgroundSince = Date()
+            }
+        }
+    }
+
+    // MARK: 部品
+
+    private var countsHeader: some View {
+        HStack {
+            if let deck { AnkiCountsView(counts: store.queue().counts(for: deck)) }
+            Spacer()
+            if let card, let note = store.note(for: card), note.tags.contains("leech") {
+                Label("リーチ", systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption).foregroundStyle(.orange)
+            }
+        }
+    }
+
+    private var questionArea: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("答えを打ちこんでください").font(.caption).foregroundStyle(.secondary)
+            TextEditor(text: $typed)
+                .focused($editorFocused)
+                .frame(minHeight: 140)
+                .padding(6)
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.3)))
+                .onChange(of: typed) { old, new in typing.record(old: old, new: new, at: Date()) }
+            HStack {
+                Button {
+                    Task { await check() }
+                } label: {
+                    Label("答え合わせ", systemImage: "checkmark.circle")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                Button("答えを見る") { Task { await check() } }
+                    .buttonStyle(.bordered)
+            }
+        }
+        .onAppear { editorFocused = true }
+    }
+
+    @ViewBuilder
+    private func answerArea(note: AnkiNote) -> some View {
+        if !typed.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("あなたの答え").font(.caption).foregroundStyle(.secondary)
+                Text(typed)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(8)
+                    .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+            }
+        }
+        if phase == .checking {
+            ProgressView("判定中…")
+        }
+        if !results.isEmpty {
+            AnkiFlowLayout(spacing: 6) {
+                ForEach(results) { r in keywordChip(r) }
+            }
+        }
+        if phase == .answer {
+            Text("正しい答え").font(.caption).foregroundStyle(.secondary)
+            AnkiCardHTML(html: AnkiHighlight.html(
+                note.back,
+                found: results.filter(\.found).map(\.keyword),
+                missing: results.filter { !$0.found }.map(\.keyword)))
+        }
+    }
+
+    private func keywordChip(_ r: AnkiKeywordResult) -> some View {
+        let color: Color = r.found ? .green : (r.required ? .red : .gray)
+        let icon = r.found ? "checkmark" : "xmark"
+        let how: String = switch r.method {
+        case "reading": "(読み)"
+        case "alias": "(言いかえ)"
+        case "ai": "(AI)"
+        default: ""
+        }
+        return Label(r.keyword + how, systemImage: icon)
+            .font(.footnote)
+            .padding(.horizontal, 8).padding(.vertical, 4)
+            .background(color.opacity(0.18), in: Capsule())
+            .foregroundStyle(color == .gray ? Color.secondary : color)
+    }
+
+    private var buttons: some View {
+        VStack(spacing: 4) {
+            if let hint {
+                Text(hint).font(.caption).foregroundStyle(.secondary)
+            } else if autoRating != nil {
+                Text("自動判定のボタンは太い枠。ほかのボタンは長押しで選べます")
+                    .font(.caption2).foregroundStyle(.secondary)
+            }
+            HStack(spacing: 8) {
+                ForEach(outcomes, id: \.rating) { o in
+                    ratingButton(o)
+                }
+            }
+        }
+    }
+
+    private func ratingButton(_ o: AnkiOutcome) -> some View {
+        let names = ["もう一度", "難しい", "正解", "簡単"]
+        let colors: [Color] = [.red, .orange, .green, .blue]
+        let isAuto = autoRating == o.rating
+        return VStack(spacing: 2) {
+            Text(o.label).font(.caption2).foregroundStyle(.secondary)
+            Text(names[o.rating - 1]).font(.subheadline.weight(.semibold))
+        }
+        .frame(maxWidth: .infinity, minHeight: 52)
+        .foregroundStyle(colors[o.rating - 1])
+        .background(colors[o.rating - 1].opacity(isAuto ? 0.22 : 0.1), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(colors[o.rating - 1], lineWidth: isAuto ? 3 : 0))
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if let autoRating, autoRating != o.rating {
+                hint = "自動判定とちがうボタンは、長押しで選んでください"
+            } else {
+                answer(o)
+            }
+        }
+        .onLongPressGesture(minimumDuration: 0.45) {
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            answer(o)
+        }
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel("\(names[o.rating - 1])、\(o.label)")
+    }
+
+    private var finishedView: some View {
+        let next = deck.flatMap { store.queue().nextLearningDue(in: $0) }
+        return ContentUnavailableView {
+            Label("今日はおしまい", systemImage: "checkmark.seal")
+        } description: {
+            if let next {
+                Text("学習中のカードが \(next.formatted(date: .omitted, time: .shortened)) にまた出ます。")
+            } else {
+                Text("このデッキの今日の分は終わりました。お疲れさまでした。")
+            }
+        }
+        // 学習中のカードの時刻が来たら、また出す
+        .task(id: finishedCheckTick) {
+            try? await Task.sleep(for: .seconds(15))
+            if let deck, store.queue().nextCard(in: deck) != nil {
+                loadNext()
+            } else {
+                finishedCheckTick += 1
+            }
+        }
+    }
+
+    // MARK: 動き
+
+    private func loadNext() {
+        guard let deck else { card = nil; return }
+        show(store.queue().nextCard(in: deck))
+    }
+
+    private func show(_ next: AnkiCard?) {
+        card = next
+        outcomes = next.map(store.outcomes(for:)) ?? []
+        phase = .question
+        typed = ""
+        typing = AnkiTypingStats()
+        results = []
+        usedAI = false
+        autoRating = nil
+        checkedAt = nil
+        hint = nil
+        backgroundMs = 0
+        shownAt = Date()
+    }
+
+    private func check() async {
+        guard let card, let note = store.note(for: card) else { return }
+        editorFocused = false
+        checkedAt = Date()
+        phase = .checking
+        let keywords = store.keywords(for: card)
+        var judged = AnkiJudge.judge(typed: typed, keywords: keywords, reading: AnkiReading.hiragana)
+        // 見つからなかった「ふつう」のキーワードは、端末の AI にも聞く(3 秒まで)
+        let askAI: [Int] = judged.indices.filter { i in
+            !judged[i].found && keywords.first { $0.text == judged[i].keyword }?.match != "exact"
+        }
+        if !askAI.isEmpty,
+           let answers = await AnkiAIJudge.check(typed: typed, keywords: askAI.map { judged[$0].keyword }, back: note.back) {
+            usedAI = true
+            for i in askAI where answers[judged[i].keyword] == true {
+                judged[i].found = true
+                judged[i].method = "ai"
+            }
+        }
+        // 判定のあいだに別のカードへ移っていたら、何もしない
+        guard self.card?.id == card.id else { return }
+        results = judged
+        autoRating = AnkiJudge.autoRating(judged, elapsedMs: activeMs(until: checkedAt ?? Date()),
+                                          slowMs: store.slowThresholdMs)
+        phase = .answer
+    }
+
+    private func activeMs(until date: Date) -> Int {
+        max(Int(date.timeIntervalSince(shownAt) * 1000) - backgroundMs, 0)
+    }
+
+    private func answer(_ outcome: AnkiOutcome) {
+        guard let card, phase == .answer else { return }
+        let now = Date()
+        var details = AnkiAnswerDetails(typedText: typed, keywordResults: results, usedAI: usedAI, autoRating: autoRating)
+        details.msToFirstInput = typing.firstInputAt.map { Int($0.timeIntervalSince(shownAt) * 1000) }
+        details.msToCheck = checkedAt.map { Int($0.timeIntervalSince(shownAt) * 1000) }
+        details.msAnswerShown = checkedAt.map { Int(now.timeIntervalSince($0) * 1000) }
+        details.msTotal = activeMs(until: now)
+        details.msBackground = backgroundMs
+        details.typing = typing
+        store.answer(card: card, outcome: outcome, details: details)
+        loadNext()
+    }
+
+    private func undo() {
+        if let restored = store.undo() {
+            show(restored)
+        }
+    }
+}
+
+/// 横にならべて、入りきらなければ次の行へ折り返す(キーワードのチップ用)
+struct AnkiFlowLayout: Layout {
+    var spacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? .infinity
+        var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0, maxX: CGFloat = 0
+        for view in subviews {
+            let size = view.sizeThatFits(.unspecified)
+            if x > 0, x + size.width > width {
+                x = 0; y += rowHeight + spacing; rowHeight = 0
+            }
+            x += size.width + spacing
+            maxX = max(maxX, x - spacing)
+            rowHeight = max(rowHeight, size.height)
+        }
+        return CGSize(width: proposal.width ?? maxX, height: y + rowHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX, y = bounds.minY, rowHeight: CGFloat = 0
+        for view in subviews {
+            let size = view.sizeThatFits(.unspecified)
+            if x > bounds.minX, x + size.width > bounds.maxX {
+                x = bounds.minX; y += rowHeight + spacing; rowHeight = 0
+            }
+            view.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+        }
+    }
+}

@@ -1,0 +1,151 @@
+import SwiftUI
+
+// 「Anki」タブ: デッキの一覧(Anki のメイン画面と同じく、新規・学習中・復習の数を出す)。
+struct AnkiDecksScreen: View {
+    let store: AnkiStore
+    /// 開いている(子デッキを見せている)デッキの名前
+    @State private var expanded: Set<String> = []
+    @State private var didSetDefaultExpansion = false
+    @AppStorage("anki.suggestHardWhenSlow") private var suggestHardWhenSlow = false
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if store.hasData {
+                    deckList
+                } else if store.isSyncing {
+                    ProgressView("読みこみ中…")
+                } else {
+                    ContentUnavailableView {
+                        Label("Anki のデータがまだありません", systemImage: "rectangle.on.rectangle.angled")
+                    } description: {
+                        Text("Mac で移行スクリプト(scripts/anki_migrate/migrate.py)を実行すると、ここにデッキが出ます。")
+                    } actions: {
+                        Button("読み直す") { Task { await store.sync() } }
+                    }
+                }
+            }
+            .navigationTitle("Anki")
+            .navigationDestination(for: UUID.self) { deckId in
+                AnkiStudyView(store: store, deckId: deckId)
+            }
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { syncStatus }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Toggle("時間がかかったら「難しい」をすすめる", isOn: $suggestHardWhenSlow)
+                        Button("今すぐ同期", systemImage: "arrow.triangle.2.circlepath") { Task { await store.sync() } }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                }
+            }
+            .refreshable { await store.sync() }
+        }
+        .task {
+            store.suggestHardWhenSlow = suggestHardWhenSlow
+            await store.sync()
+        }
+        .onChange(of: suggestHardWhenSlow) { _, on in store.suggestHardWhenSlow = on }
+    }
+
+    private var syncStatus: some View {
+        HStack(spacing: 4) {
+            if store.isSyncing {
+                ProgressView().controlSize(.small)
+            } else if !store.pending.isEmpty {
+                Image(systemName: "icloud.slash")
+                Text("未送信 \(store.pending.count)")
+            } else if store.problem != nil {
+                Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
+            }
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+    }
+
+    private var sortedDecks: [AnkiDeck] {
+        store.snapshot.decks.sorted {
+            $0.name.components(separatedBy: "::").lexicographicallyPrecedes($1.name.components(separatedBy: "::"))
+        }
+    }
+
+    /// 親がすべて開いているデッキだけを出す
+    private var visibleDecks: [AnkiDeck] {
+        sortedDecks.filter { deck in
+            var parent = deck.parentName
+            while let p = parent {
+                if !expanded.contains(p) { return false }
+                parent = AnkiDeck(id: deck.id, name: p, presetId: nil, newLimit: nil, reviewLimit: nil).parentName
+            }
+            return true
+        }
+    }
+
+    private var deckList: some View {
+        let queue = store.queue()
+        let names = Set(store.snapshot.decks.map(\.name))
+        return List {
+            if let problem = store.problem {
+                Text(problem).font(.footnote).foregroundStyle(.orange)
+            }
+            ForEach(visibleDecks) { deck in
+                let hasChildren = names.contains { $0.hasPrefix(deck.name + "::") }
+                HStack(spacing: 8) {
+                    if hasChildren {
+                        Button {
+                            if expanded.contains(deck.name) { expanded.remove(deck.name) } else { expanded.insert(deck.name) }
+                        } label: {
+                            Image(systemName: expanded.contains(deck.name) ? "chevron.down" : "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .frame(width: 20)
+                        }
+                        .buttonStyle(.borderless)
+                    } else {
+                        Color.clear.frame(width: 20)
+                    }
+                    NavigationLink(value: deck.id) {
+                        HStack {
+                            Text(deck.shortName).lineLimit(1)
+                            Spacer()
+                            AnkiCountsView(counts: queue.counts(for: deck))
+                        }
+                    }
+                }
+                .padding(.leading, CGFloat(deck.depth) * 14)
+            }
+            if let last = store.lastSyncedAt {
+                Text("最後の同期: \(last.formatted(date: .abbreviated, time: .shortened))")
+                    .font(.caption2).foregroundStyle(.secondary)
+            }
+        }
+        .listStyle(.plain)
+        .onAppear {
+            // はじめは、いちばん上のデッキだけ開いておく
+            if !didSetDefaultExpansion {
+                didSetDefaultExpansion = true
+                expanded = Set(store.snapshot.decks.filter { $0.depth == 0 }.map(\.name))
+            }
+        }
+    }
+}
+
+/// 新規(青)・学習中(赤)・復習(緑)の数。Anki と同じ色
+struct AnkiCountsView: View {
+    var counts: AnkiQueue.Counts
+
+    var body: some View {
+        HStack(spacing: 10) {
+            number(counts.new, .blue)
+            number(counts.learning, .red)
+            number(counts.review, .green)
+        }
+        .font(.subheadline.monospacedDigit())
+    }
+
+    private func number(_ n: Int, _ color: Color) -> some View {
+        Text("\(n)")
+            .foregroundStyle(n > 0 ? color : Color.secondary.opacity(0.5))
+            .frame(minWidth: 24, alignment: .trailing)
+    }
+}
