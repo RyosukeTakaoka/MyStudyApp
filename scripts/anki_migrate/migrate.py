@@ -27,10 +27,12 @@ import argparse
 import datetime as dt
 import json
 import os
+import re
 import shutil
 import sqlite3
 import sys
 import tempfile
+import unicodedata
 import urllib.error
 import urllib.request
 import uuid
@@ -403,9 +405,17 @@ def post(url, headers, body):
 
 def ask_code(host, key, deck_name):
     say("SQL Editor で  select anki_new_import_code();  を実行して出たコードを入れてください。")
-    code = input("  移行用のコード: ").strip().upper()
-    if not code:
-        fail("コードが空です。")
+    raw = input("  移行用のコード: ")
+    # iPhone などから貼りつけると、見えない文字や全角文字がまじることがあるので、
+    # 0-9 と A-F だけを取り出して XXXX-XXXX-XXXX の形に組み立てなおす
+    text = re.sub(r"\x1b\[[0-9;]*[~A-Za-z]", "", raw)  # 貼りつけの合図(ESC[200~ など)を消す
+    text = unicodedata.normalize("NFKC", text).upper().replace("O", "0").replace("I", "1").replace("L", "1")
+    chars = "".join(c for c in text if c in "0123456789ABCDEF")
+    if len(chars) != 12:
+        fail(f"コードは 12 文字(0-9 と A-F)のはずですが、{len(chars)} 文字でした。入力: {raw!r}")
+    code = f"{chars[0:4]}-{chars[4:8]}-{chars[8:12]}"
+    if code != raw.strip().upper():
+        say(f"  (コードを {code} として送ります)")
     # 先に、コードが使えるかだけ確かめる(まちがっていれば、ここで止まる)
     post(f"https://{host}/rest/v1/rpc/anki_import_summary_with_code", {"apikey": key},
          {"p_code": code, "p_prefix": deck_name})
