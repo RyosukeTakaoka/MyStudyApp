@@ -122,7 +122,7 @@ struct AnkiStudyView: View {
                 Group {
                     if phase == .answer {
                         // 正しい答えと 1 文字ずつ比べた色(緑 = 合っている、赤 = 正しい答えに無い)
-                        Text(Self.diffText(AnkiDiff.compare(typed: typed, expected: AnkiHTML.plain(note.back)).typed))
+                        Text(Self.diffText(AnkiDiff.compare(typed: typed, expected: AnkiHTML.plain(AnkiHTML.splitMemo(note.back).answer)).typed))
                     } else {
                         Text(typed)
                     }
@@ -141,16 +141,18 @@ struct AnkiStudyView: View {
             }
         }
         if phase == .answer {
+            // 📝 のメモ(線の下)は採点に使わない。色をつけずに、そのまま下に出す
+            let parts = AnkiHTML.splitMemo(note.back)
             if typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Text("正しい答え").font(.caption).foregroundStyle(.secondary)
                 AnkiCardHTML(html: AnkiHighlight.html(
-                    note.back,
+                    parts.answer,
                     found: results.filter(\.found).map(\.keyword),
-                    missing: results.filter { !$0.found }.map(\.keyword)))
+                    missing: results.filter { !$0.found }.map(\.keyword)) + parts.memo)
             } else {
                 // Anki の「入力して答える」と同じように、打てたところ = 緑、抜けたところ = 赤
                 Text("正しい答え(緑 = 打てた / 赤 = 抜けた)").font(.caption).foregroundStyle(.secondary)
-                AnkiCardHTML(html: AnkiDiff.markHTML(note.back, typed: typed))
+                AnkiCardHTML(html: AnkiDiff.markHTML(parts.answer, typed: typed) + parts.memo)
             }
         }
     }
@@ -293,7 +295,8 @@ struct AnkiStudyView: View {
                 && AnkiJudge.closeEnoughForAI(typed: typed, keyword: judged[i].keyword)
         }
         if !askAI.isEmpty,
-           let answers = await AnkiAIJudge.check(typed: typed, keywords: askAI.map { judged[$0].keyword }, back: note.back) {
+           let answers = await AnkiAIJudge.check(typed: typed, keywords: askAI.map { judged[$0].keyword },
+                                                  back: AnkiHTML.splitMemo(note.back).answer) {
             usedAI = true
             for i in askAI where answers[judged[i].keyword] == true {
                 judged[i].found = true
