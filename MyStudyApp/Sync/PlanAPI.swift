@@ -9,6 +9,12 @@ protocol PlanAPI: Sendable {
     func saveReflection(userId: UUID, date: String, reflection: String) async throws
     /// タイマーの記録を送る(同じ id がすでにあれば何もしない)
     func insertSessions(_ sessions: [StudySession]) async throws
+    /// その予定のタイマーの記録を全部読む(実績の時刻を手で直すとき)
+    func fetchItemSessions(itemId: UUID) async throws -> [StudySession]
+    /// 手で直した・足したタイマーの記録を送る(同じ id があれば上書き)
+    func upsertSessions(_ sessions: [StudySession]) async throws
+    /// 手で消したタイマーの記録を消す
+    func deleteSessions(ids: [UUID]) async throws
     /// アプリで足した・直した予定を送る(id が同じ行があれば上書き)
     func upsertItems(_ items: [PlanItem]) async throws
     /// アプリで消した予定を消す

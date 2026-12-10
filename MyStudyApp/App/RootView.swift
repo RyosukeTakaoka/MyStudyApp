@@ -27,6 +27,7 @@ struct RootView: View {
                         NotesStore.clearSaved()
                         AnkiStore.clearSaved()
                         ItemEditQueue.clearSaved()
+                        SessionEditQueue.clearSaved()
                         SessionHistory.clearSaved()
                         Task { await NotificationScheduler.removeAll() }
                         // 予定が消えたので、アラームも予約し直す(予定から決めた分は消える)

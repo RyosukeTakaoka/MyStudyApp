@@ -76,6 +76,15 @@ struct ItemDraft: Equatable {
         return String(format: "%02d:%02d:00", minutes / 60, minutes % 60)
     }
 
+    /// 時刻を手で足す区間の、はじめの時刻(予定の時刻。無ければ今から1時間前〜今)
+    func newSessionRange(now: Date = Date()) -> (start: Date, end: Date) {
+        if isBlock {
+            let end = hasEnd ? end : start.addingTimeInterval(3600)
+            if end > start { return (start, end) }
+        }
+        return (now.addingTimeInterval(-3600), now)
+    }
+
     /// 元の予定に、入力した内容を当てはめる
     func applied(to item: PlanItem) -> PlanItem {
         var item = item
@@ -86,5 +95,54 @@ struct ItemDraft: Equatable {
         item.subject = subject
         item.note = noteOrNil
         return item
+    }
+}
+
+/// 実績の時刻(タイマーの記録 1 区間)を手で直すときの入力
+struct SessionDraft: Identifiable, Equatable {
+    var id: UUID
+    var start: Date
+    var end: Date
+    /// 元の記録(手で足した区間は nil)
+    var base: StudySession?
+
+    init(session: StudySession) {
+        id = session.id
+        start = session.startedAt
+        end = session.endedAt
+        base = session
+    }
+
+    init(start: Date, end: Date) {
+        id = UUID()
+        self.start = start
+        self.end = end
+        base = nil
+    }
+
+    /// 秒を切り捨てた時刻(画面は分までなので、さわっていない区間の秒は元のまま残す)
+    private static func sameMinute(_ a: Date, _ b: Date) -> Bool {
+        Int(a.timeIntervalSince1970 / 60) == Int(b.timeIntervalSince1970 / 60)
+    }
+
+    /// 保存する形。題名・科目は元の記録のまま(手で足した区間は、予定から)
+    func session(item: PlanItem) -> StudySession {
+        if let base {
+            // 画面で分を変えていなければ、元の秒まで同じ時刻を使う(さわっていない区間を「直した」にしない)
+            let s = Self.sameMinute(start, base.startedAt) ? base.startedAt : start
+            let e = Self.sameMinute(end, base.endedAt) ? base.endedAt : end
+            return base.with(startedAt: s, endedAt: e)
+        }
+        return StudySession(id: id, itemId: item.id, itemDate: item.date, title: item.title, subject: item.subject,
+                            startedAt: start, endedAt: end, endReason: "stop")
+    }
+
+    /// 保存できない理由(問題なければ nil)
+    static func problem(_ drafts: [SessionDraft]) -> String? {
+        for (i, d) in drafts.enumerated() {
+            if d.end <= d.start { return "実績の時刻 \(i + 1) つ目: 終了は開始より後にしてください。" }
+            if d.end.timeIntervalSince(d.start) > 24 * 3600 { return "実績の時刻 \(i + 1) つ目: 24 時間より長くはできません。" }
+        }
+        return nil
     }
 }

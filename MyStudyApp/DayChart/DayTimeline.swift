@@ -154,6 +154,19 @@ final class SessionHistory {
         save()
     }
 
+    /// 手で直した記録に入れかえる・消した記録を取りのぞく
+    func apply(upserts: [StudySession], deletes: Set<UUID>) {
+        sessions.removeAll { deletes.contains($0.id) }
+        for session in upserts {
+            if let index = sessions.firstIndex(where: { $0.id == session.id }) {
+                sessions[index] = session
+            } else {
+                sessions.append(session)
+            }
+        }
+        save()
+    }
+
     /// その日にかかっている記録
     func sessions(on dayKey: String, calendar: Calendar = DayKey.gregorian()) -> [StudySession] {
         guard let start = DayKey.date(dayKey: dayKey, minutes: 0, calendar: calendar),

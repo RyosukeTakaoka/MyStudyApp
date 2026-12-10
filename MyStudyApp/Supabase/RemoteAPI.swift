@@ -91,6 +91,34 @@ extension RemoteAPI {
             .upsert(sessions, onConflict: "id", returning: .minimal, ignoreDuplicates: true)
             .execute()
     }
+
+    func fetchItemSessions(itemId: UUID) async throws -> [StudySession] {
+        try await supabase
+            .from("study_sessions")
+            .select("id, item_id, item_date, title, subject, started_at, ended_at, end_reason")
+            .eq("item_id", value: itemId.uuidString)
+            .order("started_at")
+            .execute()
+            .value
+    }
+
+    func upsertSessions(_ sessions: [StudySession]) async throws {
+        guard !sessions.isEmpty else { return }
+        try await supabase
+            .from("study_sessions")
+            // 手で直した時刻で上書きする(実績・円グラフ・勉強時間は、サーバーがここから計算し直す)
+            .upsert(sessions, onConflict: "id", returning: .minimal)
+            .execute()
+    }
+
+    func deleteSessions(ids: [UUID]) async throws {
+        guard !ids.isEmpty else { return }
+        try await supabase
+            .from("study_sessions")
+            .delete(returning: .minimal)
+            .in("id", values: ids.map(\.uuidString))
+            .execute()
+    }
 }
 
 // MARK: - 答練・長期の目標

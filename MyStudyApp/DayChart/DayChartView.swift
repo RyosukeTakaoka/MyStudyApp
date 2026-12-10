@@ -77,8 +77,10 @@ struct DayChartSection: View {
         if let start = DayKey.date(dayKey: dayKey, minutes: 0),
            let end = DayKey.date(dayKey: DayKey.adding(1, to: dayKey), minutes: 0),
            let remote = try? await RemoteAPI().fetchSessions(from: start, to: end) {
-            // 同じ記録は id で1つにまとめられる
-            timeline = DayTimeline.build(sessions: local + remote, dayKey: dayKey)
+            // 同じ記録は id で1つにまとめられる(先に来たほうを使う)。
+            // サーバーの記録を先にする: 別の端末で時刻を手で直したときも、新しい時刻で描くため
+            // (この端末で直した分は、同期が終わってからサーバーに入り、そのあと描き直される)
+            timeline = DayTimeline.build(sessions: remote + local, dayKey: dayKey)
         }
         isLoading = false
     }

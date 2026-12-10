@@ -173,7 +173,10 @@ struct DayScreen: View {
             }
             // 予定を直す画面
             .sheet(item: $editingItem) { item in
-                ItemEditorSheet(original: item, date: item.date) { draft in
+                ItemEditorSheet(original: item, date: item.date, sessionEditing: SessionEditing(
+                    load: { await store.sessions(for: item.id) },
+                    save: { original, edited in store.updateSessions(itemId: item.id, original: original, edited: edited) }
+                )) { draft in
                     // 題名・時刻などが変わったときだけ「直した予定」にする(実績だけ直したときは、そのまま)
                     let edited = draft.applied(to: item)
                     if edited != item {

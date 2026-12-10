@@ -55,6 +55,8 @@ final class DayStore {
     private let sessions: SessionQueue
     /// まだ送っていない、アプリでの予定の編集
     private let edits: ItemEditQueue
+    /// まだ送っていない、タイマーの記録の手直し(時刻を直した・足した・消した)
+    private let sessionEdits: SessionEditQueue
     /// グラフ用に残しておくタイマーの記録(テストでは nil にできる)
     private let history: SessionHistory?
     /// 今の時刻を返す関数(テストのときに時刻を固定できるようにしている)
@@ -72,7 +74,8 @@ final class DayStore {
     private var isStopped = false
 
     init(userId: UUID, local: LocalStore, api: PlanAPI = RemoteAPI(), sessions: SessionQueue? = nil,
-         edits: ItemEditQueue? = nil, history: SessionHistory? = nil, keepsHistory: Bool = true,
+         edits: ItemEditQueue? = nil, sessionEdits: SessionEditQueue? = nil,
+         history: SessionHistory? = nil, keepsHistory: Bool = true,
          now: @escaping () -> Date = Date.init) {
         self.userId = userId
         self.local = local
@@ -80,6 +83,7 @@ final class DayStore {
         // 省略されたら、ふつうの保存場所を使う(初期値の式はメインスレッドの外で計算されるので、ここで作る)
         self.sessions = sessions ?? SessionQueue()
         self.edits = edits ?? ItemEditQueue()
+        self.sessionEdits = sessionEdits ?? SessionEditQueue()
         // 省略されたら、ふつうの保存場所を使う(keepsHistory = false ならグラフ用の記録を残さない。テスト用)
         self.history = history ?? (keepsHistory ? SessionHistory.shared : nil)
         self.now = now
@@ -299,6 +303,58 @@ final class DayStore {
         requestSync()
     }
 
+    /// その予定のタイマーの記録(実績の時刻を手で直す画面用)。
+    /// サーバーから読めればサーバーの記録、読めなければ端末に残っている記録。まだ送っていない分・手直しも入れる
+    func sessions(for itemId: UUID) async -> [StudySession] {
+        let unsent = sessions.pending.filter { $0.itemId == itemId }
+        var base: [StudySession]
+        if let remote = try? await api.fetchItemSessions(itemId: itemId) {
+            base = remote
+        } else {
+            base = (history?.sessions ?? []).filter { $0.itemId == itemId }
+        }
+        let known = Set(base.map(\.id))
+        base += unsent.filter { !known.contains($0.id) }
+        return sessionEdits.applied(to: base)
+            .filter { $0.itemId == itemId }
+            .sorted { ($0.startedAt, $0.endedAt) < ($1.startedAt, $1.endedAt) }
+    }
+
+    /// タイマーの記録の時刻を手で直す(直した・足した・消した)。
+    /// 円グラフ・勉強時間・予定の実績は、ここから計算し直される(サーバーでも同じ計算をする)
+    func updateSessions(itemId: UUID, original: [StudySession], edited: [StudySession]) {
+        let before = Dictionary(original.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let after = Set(edited.map(\.id))
+        let changed = edited.filter { before[$0.id] != $0 }
+        let removed = original.filter { !after.contains($0.id) }.map(\.id)
+        guard !changed.isEmpty || !removed.isEmpty else { return }
+
+        for session in changed {
+            if sessions.contains(id: session.id) {
+                sessions.replace(session)          // まだ送っていない記録なら、送る中身を直すだけ
+            } else {
+                sessionEdits.add(.upsert(session))
+            }
+        }
+        for id in removed {
+            if sessions.contains(id: id) {
+                sessions.remove(ids: [id])
+            } else {
+                sessionEdits.add(.delete(id))
+            }
+        }
+        history?.apply(upserts: changed, deletes: Set(removed))
+
+        // 予定の実績も、直した区間から計算し直す(手で入れた分数があるときは、そちらが優先なので変えない)
+        if var current = local.item(id: itemId), current.item.actualOverride == nil {
+            current.item.actualMinutes = StudySession.mergedMinutes(edited)
+            current.needsSync = true
+            local.save(items: [current])
+        }
+        reloadFromLocal()
+        requestSync()
+    }
+
     /// タイマーで測った勉強時間を記録する(markDone = true なら、あわせてチェックも付ける)
     func recordStudy(itemId: UUID, minutes: Int, markDone: Bool) {
         guard var current = local.item(id: itemId) else { return }
@@ -441,6 +497,21 @@ final class DayStore {
             sessions.remove(ids: Set(unsentSessions.map(\.id)))
         }
 
+        // タイマーの記録の手直し(時刻を直した・足した・消した)
+        let unsentSessionEdits = sessionEdits.pending
+        if !unsentSessionEdits.isEmpty {
+            let upserts = unsentSessionEdits.compactMap { edit -> StudySession? in
+                if case .upsert(let session) = edit { return session } else { return nil }
+            }
+            let deletes = unsentSessionEdits.compactMap { edit -> UUID? in
+                if case .delete(let id) = edit { return id } else { return nil }
+            }
+            try await api.upsertSessions(upserts)
+            try await api.deleteSessions(ids: deletes)
+            guard !isStopped else { return }
+            sessionEdits.remove(unsentSessionEdits)
+        }
+
         for pending in local.pendingItems() {
             try await api.updateProgress(
                 id: pending.item.id,
@@ -519,6 +590,7 @@ final class DayStore {
             reflectionDraft = savedReflection
         }
         pendingCount = local.pendingItems().count + local.pendingDays().count + sessions.pending.count + edits.pending.count
+            + sessionEdits.pending.count
         publishSnapshotIfChanged()
     }
 

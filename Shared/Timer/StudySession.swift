@@ -49,6 +49,31 @@ struct StudySession: Codable, Equatable, Sendable {
         self.endReason = endReason
     }
 
+    /// 時刻だけを変えたもの(手で直すとき)
+    func with(startedAt: Date, endedAt: Date) -> StudySession {
+        StudySession(id: id, itemId: itemId, itemDate: itemDate, title: title, subject: subject,
+                     startedAt: startedAt, endedAt: endedAt, endReason: endReason)
+    }
+
+    /// 区間の合計(分)。重なっているところは1回だけ数える(サーバーの session_minutes と同じ)。区間が無ければ nil
+    static func mergedMinutes(_ sessions: [StudySession]) -> Int? {
+        guard !sessions.isEmpty else { return nil }
+        let sorted = sessions.sorted { ($0.startedAt, $0.endedAt) < ($1.startedAt, $1.endedAt) }
+        var total: TimeInterval = 0
+        var start = sorted[0].startedAt, end = sorted[0].endedAt
+        for s in sorted.dropFirst() {
+            if s.startedAt > end {
+                total += end.timeIntervalSince(start)
+                start = s.startedAt
+                end = s.endedAt
+            } else {
+                end = max(end, s.endedAt)
+            }
+        }
+        total += end.timeIntervalSince(start)
+        return Int((total / 60).rounded())
+    }
+
     /// 日時の文字を読む。小数の秒があってもなくても読める(サーバーは 2026-11-13T07:30:00+00:00 の形で返す)
     static func parseDate(_ text: String) throws -> Date {
         if let date = try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(text) { return date }
@@ -97,6 +122,15 @@ final class SessionQueue {
         pending.append(session)
         save()
     }
+
+    /// まだ送っていない記録の時刻を直す(送る前なら、ここを書きかえるだけでよい)
+    func replace(_ session: StudySession) {
+        guard let index = pending.firstIndex(where: { $0.id == session.id }) else { return }
+        pending[index] = session
+        save()
+    }
+
+    func contains(id: UUID) -> Bool { pending.contains { $0.id == id } }
 
     /// 送り終わったものを取りのぞく
     func remove(ids: Set<UUID>) {
