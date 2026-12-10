@@ -57,16 +57,19 @@ enum AnkiAIJudge {
     private static func ask(typed: String, keywords: [String], back: String) async -> [String: Bool]? {
         guard case .available = SystemLanguageModel.default.availability else { return nil }
         let session = LanguageModelSession(instructions: """
-            あなたは暗記カードの採点係です。学生の答えに、それぞれのキーワードと同じ意味の言葉が入っているかだけを判定します。
-            字がちがっても、意味が同じ言いかえなら「入っている」とします。意味がちがう・書いていないなら「入っていない」です。
+            あなたは国家試験の暗記カードを採点する、きびしい採点係です。
+            学生の答えの中に、キーワードとまったく同じ意味の言葉が、はっきり書かれているときだけ true にします。
+            次のときは必ず false です: 書いていない・一部しか書いていない・似ているが意味がちがう・関係がありそうなだけ・
+            ほかのキーワードの内容が書いてあるだけ。迷ったら false にしてください。
+            正しい答えは参考です。正しい答えに書いてあることでも、学生の答えに書いていなければ false です。
             """)
         let list = keywords.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n")
         let prompt = """
-            正しい答え: \(AnkiHTML.plain(back).prefix(600))
+            正しい答え(参考): \(AnkiHTML.plain(back).prefix(600))
             学生の答え: \(typed.prefix(600))
             キーワード:
             \(list)
-            キーワードと同じ順に、入っていれば true、入っていなければ false を返してください。
+            キーワードと同じ順に、学生の答えにはっきり書かれていれば true、そうでなければ false を返してください。
             """
         do {
             let response = try await session.respond(to: prompt, generating: AnkiAIVerdict.self)
@@ -84,7 +87,7 @@ enum AnkiAIJudge {
 @available(iOS 26.0, *)
 @Generable
 struct AnkiAIVerdict {
-    @Guide(description: "キーワードごとに、学生の答えに同じ意味の言葉が入っていれば true")
+    @Guide(description: "キーワードごとに、学生の答えに同じ意味の言葉がはっきり書かれていれば true。迷ったら false")
     var contains: [Bool]
 }
 #endif

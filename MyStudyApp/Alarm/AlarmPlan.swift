@@ -138,18 +138,37 @@ enum AlarmPlanner {
         return DayKey.date(dayKey: day, minutes: minutes, calendar: calendar)
     }
 
+    /// 学校のある日か(科目が「学校」の予定、または題名が「学校」「通学」「登校」で始まる・「→学校」をふくむ予定がある)。
+    /// 「明日(学校)の持ち物」のように、題名の途中に「学校」と書いてあるだけの予定は数えない
+    static func isSchoolDay(day: String, items: [PlanItem]) -> Bool {
+        items.contains { item in
+            guard item.date == day, item.isBlock, !item.isSleep else { return false }
+            if item.subject == "学校" { return true }
+            let title = normalized(item.title)
+            return title.hasPrefix("学校") || title.hasPrefix("通学") || title.hasPrefix("登校") || title.contains("→学校")
+        }
+    }
+
+    /// アラームを使う日か: 学校の日ではなく、「家→TAC」(TAC に家から出かける)予定がある日だけ
+    static func alarmLeaveTime(day: String, items: [PlanItem], calendar: Calendar = DayKey.gregorian()) -> Date? {
+        guard !isSchoolDay(day: day, items: items) else { return nil }
+        return leaveTime(day: day, items: items, calendar: calendar)
+    }
+
     static func fireDates(start: Date, interval: TimeInterval, count: Int) -> [Date] {
         (0..<max(count, 1)).map { start.addingTimeInterval(Double($0) * interval) }
     }
 
     // MARK: - まとめて決める
 
-    /// 鳴らす回の一覧(今日と明日)。もう終わった回・パスワードで止めた回は入れない
+    /// 鳴らす回の一覧(今日と明日)。もう終わった回・パスワードで止めた回は入れない。
+    /// どちらのアラームも「家→TAC」の日だけ。学校の日・家にいる日は鳴らさない
     static func sessions(days: [String], items: [PlanItem], sleeps: [SleepPlan],
                          settings: AlarmPlanSettings, now: Date,
                          calendar: Calendar = DayKey.gregorian()) -> [AlarmSession] {
         var result: [AlarmSession] = []
         for day in days {
+            guard let leave = alarmLeaveTime(day: day, items: items, calendar: calendar) else { continue }
             if settings.wakeEnabled,
                let start = wakeTime(day: day, items: items, sleeps: sleeps,
                                     fallbackMinutes: settings.fallbackWakeMinutes, calendar: calendar),
@@ -159,10 +178,9 @@ enum AlarmPlanner {
             }
             // 家を出るアラームは、家の円の中にいるとわかっているときだけ(外・わからないときは鳴らさない)
             if settings.leaveEnabled, settings.presence == .inside,
-               let start = leaveTime(day: day, items: items, calendar: calendar),
-               start > (settings.leaveSince ?? .distantFuture) {
+               leave > (settings.leaveSince ?? .distantFuture) {
                 result.append(AlarmSession(kind: .leave, day: day,
-                                           fireDates: fireDates(start: start, interval: leaveInterval, count: leaveCount)))
+                                           fireDates: fireDates(start: leave, interval: leaveInterval, count: leaveCount)))
             }
         }
         return result.filter { session in

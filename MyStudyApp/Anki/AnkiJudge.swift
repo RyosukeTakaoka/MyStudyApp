@@ -61,6 +61,48 @@ enum AnkiJudge {
         }
     }
 
+    /// 端末の AI に聞いてもよいくらい近いか。
+    /// キーワードの漢字・カタカナ・英数字のうち、半分以上が、打った答えに同じ順番で入っているときだけ true。
+    /// (AI は甘いので、ほとんど書けていない答えを「言いかえ」と判定しないように、先にここでしぼる)
+    static let aiMinimumRatio = 0.5
+
+    static func closeEnoughForAI(typed: String, keyword: String) -> Bool {
+        var k = contentChars(keyword), t = contentChars(typed)
+        if k.count < 2 {
+            // ひらがなだけのキーワードなどは、全部の文字で比べる(少しきびしめ)
+            k = Array(normalize(keyword)); t = Array(normalize(typed))
+            guard !k.isEmpty else { return false }
+            return Double(lcsLength(k, t)) / Double(k.count) >= 0.6
+        }
+        return Double(lcsLength(k, t)) / Double(k.count) >= aiMinimumRatio
+    }
+
+    /// 意味をもつ文字(漢字・カタカナ・英数字)だけを取り出す。ひらがな・空白・句読点は入れない
+    static func contentChars(_ text: String) -> [Character] {
+        let folded = text.precomposedStringWithCompatibilityMapping.lowercased()
+        return folded.unicodeScalars.compactMap { scalar -> Character? in
+            if (0x3040...0x309F).contains(scalar.value) { return nil }   // ひらがな
+            if (0x30A1...0x30FA).contains(scalar.value) || scalar.properties.isAlphabetic || scalar.properties.numericType != nil {
+                return Character(scalar)
+            }
+            return nil
+        }
+    }
+
+    /// 同じ順番で出てくる文字の数(とびとびでもよい)
+    static func lcsLength(_ a: [Character], _ b: [Character]) -> Int {
+        guard !a.isEmpty, !b.isEmpty else { return 0 }
+        var previous = [Int](repeating: 0, count: b.count + 1)
+        for x in a {
+            var current = [Int](repeating: 0, count: b.count + 1)
+            for (j, y) in b.enumerated() {
+                current[j + 1] = x == y ? previous[j] + 1 : max(previous[j + 1], current[j])
+            }
+            previous = current
+        }
+        return previous[b.count]
+    }
+
     /// 自動でつける評価。キーワードが無いカードは nil(自分でボタンを選ぶ)。
     /// 必須のキーワードが 1 つでも抜けたら「もう一度」(1)、全部あれば「正解」(3)。
     /// slowMs を渡したときだけ、それより時間がかかったら「難しい」(2)をすすめる(初期設定では使わない)

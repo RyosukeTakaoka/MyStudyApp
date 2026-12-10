@@ -119,10 +119,17 @@ struct AnkiStudyView: View {
         if !typed.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
                 Text("あなたの答え").font(.caption).foregroundStyle(.secondary)
-                Text(typed)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(8)
-                    .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+                Group {
+                    if phase == .answer {
+                        // 正しい答えと 1 文字ずつ比べた色(緑 = 合っている、赤 = 正しい答えに無い)
+                        Text(Self.diffText(AnkiDiff.compare(typed: typed, expected: AnkiHTML.plain(note.back)).typed))
+                    } else {
+                        Text(typed)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(8)
+                .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
             }
         }
         if phase == .checking {
@@ -134,12 +141,37 @@ struct AnkiStudyView: View {
             }
         }
         if phase == .answer {
-            Text("正しい答え").font(.caption).foregroundStyle(.secondary)
-            AnkiCardHTML(html: AnkiHighlight.html(
-                note.back,
-                found: results.filter(\.found).map(\.keyword),
-                missing: results.filter { !$0.found }.map(\.keyword)))
+            if typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Text("正しい答え").font(.caption).foregroundStyle(.secondary)
+                AnkiCardHTML(html: AnkiHighlight.html(
+                    note.back,
+                    found: results.filter(\.found).map(\.keyword),
+                    missing: results.filter { !$0.found }.map(\.keyword)))
+            } else {
+                // Anki の「入力して答える」と同じように、打てたところ = 緑、抜けたところ = 赤
+                Text("正しい答え(緑 = 打てた / 赤 = 抜けた)").font(.caption).foregroundStyle(.secondary)
+                AnkiCardHTML(html: AnkiDiff.markHTML(note.back, typed: typed))
+            }
         }
+    }
+
+    /// 比べた結果を、色つきの文にする
+    static func diffText(_ segments: [AnkiDiff.Segment]) -> AttributedString {
+        var result = AttributedString()
+        for segment in segments {
+            var piece = AttributedString(segment.text)
+            switch segment.kind {
+            case .good:
+                piece.backgroundColor = Color.green.opacity(0.28)
+            case .bad, .missing:
+                piece.backgroundColor = Color.red.opacity(0.28)
+                piece.foregroundColor = .red
+            case .plain:
+                break
+            }
+            result += piece
+        }
+        return result
     }
 
     private func keywordChip(_ r: AnkiKeywordResult) -> some View {
@@ -253,9 +285,12 @@ struct AnkiStudyView: View {
         phase = .checking
         let keywords = store.keywords(for: card)
         var judged = AnkiJudge.judge(typed: typed, keywords: keywords, reading: AnkiReading.hiragana)
-        // 見つからなかった「ふつう」のキーワードは、端末の AI にも聞く(3 秒まで)
+        // 見つからなかった「ふつう」のキーワードは、端末の AI にも聞く(3 秒まで)。
+        // ただし、キーワードの字の半分以上が打てているときだけ(ほとんど書けていないのに「言いかえ」とされないように)
         let askAI: [Int] = judged.indices.filter { i in
-            !judged[i].found && keywords.first { $0.text == judged[i].keyword }?.match != "exact"
+            !judged[i].found
+                && keywords.first { $0.text == judged[i].keyword }?.match != "exact"
+                && AnkiJudge.closeEnoughForAI(typed: typed, keyword: judged[i].keyword)
         }
         if !askAI.isEmpty,
            let answers = await AnkiAIJudge.check(typed: typed, keywords: askAI.map { judged[$0].keyword }, back: note.back) {
