@@ -730,7 +730,7 @@ Mac の Anki から **「鑑定評価基準」デッキ(子デッキもふくむ
 | テーブル | 中身 |
 |---|---|
 | `anki_decks` | デッキ(`name` は `鑑定評価基準::完璧に覚える系::総論5章` の形)。`new_limit` = このデッキだけの新規の上限 |
-| `anki_presets` | Anki のオプション(1 日の新規 10、学習ステップ 1分・10分、目標の想起率 0.94 など) |
+| `anki_presets` | Anki のオプション(1 日の新規 10、学習ステップ 1分・10分、再学習ステップ 1分(12/11 に 10分から変更)、目標の想起率 0.94 など) |
 | `anki_notes` | ノート(`fields` に `{"Front":"…","Back":"…"}` の HTML、`tags`)。消したものは `deleted_at` が入る |
 | `anki_cards` | カード(`stage` = new / learning / review / relearning、`due_day` = 次の日、`stability`・`difficulty` = FSRS) |
 | `anki_card_keywords` | カードごとのキーワード(`text`、`aliases` = 言いかえ、`match`、`required`) |
@@ -781,6 +781,10 @@ select anki_append_memo('ユーザーのid', 'ノートのid', '12/09 「借地�
 select anki_set_suspended('ユーザーのid', array['カードのid']::uuid[], true);
 -- 出題日を変える("0" 今日、"1" 明日、"3-7" 3〜7 日後のどこか、"…!" で間隔もその日数に)
 select * from anki_set_due('ユーザーのid', array['カードのid']::uuid[], '1');
+-- 「もう一度」のあと何分後に出すか(学習ステップ・再学習ステップ、分)を変える。null の方は変えない
+--   12/11 本人の依頼で、鑑定評価基準の再学習ステップを 10分 → 1分 にした(覚えたカードを間違えたら 1 分後にもう一度)
+--   ※ Mac の Anki からの移行をやり直すと Anki 側の値(10分)にもどるので、そのときはこれで入れ直す
+select * from anki_set_steps('ユーザーのid', '鑑定評価基準（ランク順）', null, '{1}');
 -- チャットで出した 1 問の結果を残す('正解' / '△' / '間違い'。△・間違いは翌日に出す)
 select anki_record_quiz('ユーザーのid', 'カードのid', 'ユーザーの答え', '間違い', 'メモ');
 ```

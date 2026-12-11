@@ -174,6 +174,7 @@ Mac の Anki ──(移行スクリプト scripts/anki_migrate/)──▶ Supaba
 | `anki_set_suspended(user, card_ids, bool)` | ★1 | 一時停止・解除 |
 | `anki_set_due(user, card_ids, spec)` | ★1 | 出題日を変える(`0` `1` `3-7` `!`) |
 | `anki_record_quiz(user, card_id, answer, result, note)` | ★1 | 17:00 の 1 問の結果。間違い・△は翌日に出す |
+| `anki_set_steps(user, preset_name, learn_steps, relearn_steps)` | ★1 | 学習・再学習ステップ(分)を変える(12/11 追加。再学習を 1分 に) |
 | `anki_split_note(user, note_id, parts)` | 2 | 長いカードを分ける |
 | `anki_reposition_new(user, card_ids, start, step, shift)` | 2 | 新規の並び替え |
 | `anki_move_cards(user, card_ids, deck_name)` | 2 | デッキを移す |
