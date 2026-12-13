@@ -137,6 +137,7 @@ enum TimeOfDay {
 
 /// 勉強の予定か、生活の予定(食事・睡眠・移動など)かを見分ける決まり。
 /// 1. 科目が「生活」などなら → 勉強ではない
+/// 1.5 学校の授業(「学校」「学校(答案返却)」など)・「授業」「プログラミング」の予定 → 勉強ではない(題名に Anki・復習などがあれば勉強)
 /// 2. 科目が勉強の科目(鑑定理論・民法・学校など)なら → 勉強(「夕食を食べながら Anki」も勉強)
 /// 3. 科目が「その他」や空のときだけ、題名に「食事・風呂・睡眠・移動…」などがあれば勉強ではない
 enum StudyKind {
@@ -153,9 +154,25 @@ enum StudyKind {
     /// 題名にこれがあれば、生活の言葉があっても勉強(例「夕食 + Anki」)
     static let studyWords = ["Anki", "anki", "ANKI", "勉強", "復習", "暗記", "問題", "答練", "演習"]
 
+    /// 題名にこれがあれば、科目に関係なく勉強時間に入れない(学校の授業・プログラミング)。
+    /// ただし studyWords もあれば勉強(例「家→プログラミング:経済Anki」は移動中の Anki なので勉強)
+    static let nonStudyActivityWords = ["授業", "プログラミング"]
+
+    /// 学校の授業そのものの予定か(「学校」「学校(答案返却)」「学校・見学会」など)。
+    /// 「学校の数学 3問」「学校→TAC:…」「学校Anki」のような、学校の勉強・移動中の勉強は入れない
+    static func isSchoolClass(_ title: String) -> Bool {
+        let t = title.trimmingCharacters(in: .whitespaces)
+        return t == "学校" || t.hasPrefix("学校(") || t.hasPrefix("学校（") || t.hasPrefix("学校・")
+    }
+
     static func isStudy(subject: String?, title: String) -> Bool {
         let subject = (subject ?? "").trimmingCharacters(in: .whitespaces)
         if nonStudySubjects.contains(subject) { return false }
+        // 学校の授業・プログラミングは「生活」と同じように勉強時間に入れない(円グラフには出る)
+        let hasStudyWord = studyWords.contains(where: { title.contains($0) })
+        if !hasStudyWord, isSchoolClass(title) || nonStudyActivityWords.contains(where: { title.contains($0) }) {
+            return false
+        }
         if studySubjects.contains(subject) { return true }
         if studyWords.contains(where: { title.contains($0) }) { return true }
         return !nonStudyWords.contains(where: { title.contains($0) })
