@@ -55,11 +55,12 @@ struct DayScreen: View {
     @State private var isSyncingTimers = false
     @State private var timerSyncAgain = false
 
-    init(auth: AuthStore, userId: UUID, local: LocalStore) {
+    /// store: 予定のデータ。Anki タブからも記録を足す(円グラフ・完了のチェック)ので、外(MainTabView)で作って渡す
+    init(auth: AuthStore, userId: UUID, store: DayStore) {
         self.auth = auth
         self.userId = userId
         // @State の最初の値を、引数を使って作る書き方
-        _store = State(initialValue: DayStore(userId: userId, local: local))
+        _store = State(initialValue: store)
     }
 
     var body: some View {
@@ -94,6 +95,11 @@ struct DayScreen: View {
                 }
                 applyWidgetToggles()
                 applyWidgetTimerEvents()
+                // 仮眠アラームで寝ていた時間を、円グラフに残す(勉強時間には入れない)
+                let dayStore = store
+                nap.onNapEnded = { start, end in
+                    Self.recordNap(from: start, to: end, store: dayStore)
+                }
                 store.setOnline(network.isOnline)
                 store.requestSync()
                 restoreLiveActivity()
@@ -265,6 +271,25 @@ struct DayScreen: View {
         // この画面が閉じられたら(ログアウト)、同期を止める
         .onAppear { store.setActive(true) }
         .onDisappear { store.setActive(false) }
+    }
+
+    // MARK: - 仮眠の記録
+
+    /// 仮眠アラームで寝ていた時間(始めた〜止めた)を、タイマーの記録として残す(円グラフに「生活」の色で出る)。
+    /// その時間帯に「仮眠」「昼寝」の予定があれば、その予定の記録にする
+    static func recordNap(from start: Date, to end: Date, store: DayStore) {
+        let dayKey = DayKey.today(now: start)
+        let startMinutes = DayKey.minutesOfDay(start)
+        let match = store.upcomingItems(days: 0).first { item in
+            guard item.date == dayKey, item.title.contains("仮眠") || item.title.contains("昼寝"),
+                  let itemStart = item.startMinutes, let itemEnd = item.endMinutes else { return false }
+            // 予定の時刻と少しずれて寝始めてもつながるように、前後 30 分までは同じ予定とみなす
+            return itemStart - 30 <= startMinutes && startMinutes < itemEnd + 30
+        }
+        store.recordSession(StudySession(
+            itemId: match?.id ?? UUID(), itemDate: match?.date ?? dayKey,
+            title: match?.title ?? "仮眠", subject: match?.subject ?? "生活",
+            startedAt: start, endedAt: end, endReason: "stop"))
     }
 
     // MARK: - 画面の並べ方(iPhone は1列、iPad は2列)

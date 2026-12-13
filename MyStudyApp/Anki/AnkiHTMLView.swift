@@ -22,15 +22,17 @@ struct AnkiHTMLView: UIViewRepresentable {
     }
 
     func updateUIView(_ web: WKWebView, context: Context) {
-        let page = AnkiHTMLView.page(html)
-        guard context.coordinator.loaded != page else { return }
-        context.coordinator.loaded = page
-        web.loadHTMLString(page, baseURL: nil)
+        // 同じカードなら読みこみ直さない(数式のあるページは大きいので、元の HTML でくらべる)
+        guard context.coordinator.loaded != html else { return }
+        context.coordinator.loaded = html
+        web.loadHTMLString(AnkiHTMLView.page(html), baseURL: nil)
     }
 
-    /// 文字の大きさ・色・ダークモードをそろえた 1 ページにする
+    /// 文字の大きさ・色・ダークモードをそろえた 1 ページにする。
+    /// 数式(\( … \) など)があるときだけ、KaTeX を入れて式の形で見せる
     static func page(_ body: String) -> String {
-        """
+        let hasMath = AnkiMath.contains(body)
+        return """
         <!doctype html><html><head><meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
         <style>
@@ -43,7 +45,9 @@ struct AnkiHTMLView: UIViewRepresentable {
           img { max-width: 100%; height: auto; }
           mark.ok { background: rgba(52,199,89,.28); color: inherit; border-radius: 3px; }
           mark.ng { background: rgba(255,59,48,.28); color: inherit; border-radius: 3px; }
-        </style></head><body>\(body)</body></html>
+          .katex { font-size: 1.1em; }
+          .katex-display { margin: 0.5em 0; overflow-x: auto; overflow-y: hidden; padding: 2px 0; }
+        </style>\(hasMath ? AnkiMath.headHTML : "")</head><body>\(body)\(hasMath ? AnkiMath.renderScript : "")</body></html>
         """
     }
 
@@ -56,6 +60,16 @@ struct AnkiHTMLView: UIViewRepresentable {
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             webView.evaluateJavaScript("document.documentElement.scrollHeight") { [height] value, _ in
                 if let h = value as? CGFloat, h > 0 {
+                    DispatchQueue.main.async { height.wrappedValue = h }
+                }
+            }
+            // 数式の文字(フォント)を読み終えると高さが少し変わるので、読み終えたあとにもう一度測る
+            webView.callAsyncJavaScript(
+                "await document.fonts.ready; return document.documentElement.scrollHeight;",
+                arguments: [:], in: nil, in: .page
+            ) { [height] result in
+                if case .success(let value) = result, let number = value as? NSNumber, number.doubleValue > 0 {
+                    let h = CGFloat(number.doubleValue)
                     DispatchQueue.main.async { height.wrappedValue = h }
                 }
             }

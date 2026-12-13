@@ -6,9 +6,13 @@ import UIKit
 // ・自動判定のボタンは太い枠で目立たせ、ふつうに押せば決まる
 // ・自動判定とちがうボタンは「長押し」で選ぶ(押しまちがいで判定を変えないため)
 // ・キーワードが無いカードは自動判定なし。どのボタンもふつうに押せる
+// ・上に 1 枚ごとの時間(答えを打つ時間 + 答えを見る時間)を出す。3 分を過ぎたら赤くなるだけで、止めたり鳴らしたりはしない
 struct AnkiStudyView: View {
     let store: AnkiStore
     let deckId: UUID
+
+    /// 1 枚にかける時間の目安(答えを打つ時間と、答えを見る時間の合計)。過ぎたら時間の文字を赤くする
+    static let timeLimitSeconds = 180
 
     private enum Phase { case question, checking, answer }
 
@@ -64,7 +68,14 @@ struct AnkiStudyView: View {
                     .disabled(store.undoStack.isEmpty)
             }
         }
-        .onAppear { if card == nil { loadNext() } }
+        .onAppear {
+            if card == nil { loadNext() }
+            // 開いているデッキを覚えておく(Anki タブの時間を円グラフに残すとき、科目を決めるのに使う)
+            store.openDeckId = deckId
+        }
+        .onDisappear {
+            if store.openDeckId == deckId { store.openDeckId = nil }
+        }
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .active, let since = backgroundSince {
                 backgroundMs += Int(Date().timeIntervalSince(since) * 1000)
@@ -85,6 +96,24 @@ struct AnkiStudyView: View {
                 Label("リーチ", systemImage: "exclamationmark.triangle.fill")
                     .font(.caption).foregroundStyle(.orange)
             }
+            cardTimer
+        }
+    }
+
+    /// このカードにかけている時間(表を出してから。アプリを閉じていた時間はのぞく)。3 分を過ぎたら赤
+    private var cardTimer: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            let seconds = activeMs(until: context.date) / 1000
+            let over = seconds >= Self.timeLimitSeconds
+            let limit = Self.timeLimitSeconds
+            Label {
+                Text(String(format: "%d:%02d / %d:%02d", seconds / 60, seconds % 60, limit / 60, limit % 60))
+            } icon: {
+                Image(systemName: over ? "timer.circle.fill" : "timer")
+            }
+            .font(.subheadline.monospacedDigit().weight(over ? .bold : .regular))
+            .foregroundStyle(over ? Color.red : Color.secondary)
+            .accessibilityLabel("このカードの時間 \(seconds / 60)分\(seconds % 60)秒。目安は\(limit / 60)分")
         }
     }
 
@@ -145,14 +174,17 @@ struct AnkiStudyView: View {
             let parts = AnkiHTML.splitMemo(note.back)
             if typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Text("正しい答え").font(.caption).foregroundStyle(.secondary)
-                AnkiCardHTML(html: AnkiHighlight.html(
-                    parts.answer,
-                    found: results.filter(\.found).map(\.keyword),
-                    missing: results.filter { !$0.found }.map(\.keyword)) + parts.memo)
+                // 数式の中には色をつけない(式が読めなくなるため)
+                AnkiCardHTML(html: AnkiMath.protecting(parts.answer, { html in
+                    AnkiHighlight.html(
+                        html,
+                        found: results.filter(\.found).map(\.keyword),
+                        missing: results.filter { !$0.found }.map(\.keyword))
+                }) + parts.memo)
             } else {
                 // Anki の「入力して答える」と同じように、打てたところ = 緑、抜けたところ = 赤
                 Text("正しい答え(緑 = 打てた / 赤 = 抜けた)").font(.caption).foregroundStyle(.secondary)
-                AnkiCardHTML(html: AnkiDiff.markHTML(parts.answer, typed: typed) + parts.memo)
+                AnkiCardHTML(html: AnkiMath.protecting(parts.answer, { AnkiDiff.markHTML($0, typed: typed) }) + parts.memo)
             }
         }
     }
