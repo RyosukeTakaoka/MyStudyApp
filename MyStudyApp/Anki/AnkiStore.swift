@@ -132,6 +132,8 @@ final class AnkiStore {
     var appVersion: String?
     /// 「時間がかかったら『難しい』をすすめる」(初期設定ではオフ)
     var suggestHardWhenSlow = false
+    /// 勉強の画面で開いているデッキ(開いていなければ nil)。Anki タブの時間を円グラフに残すとき、科目を決めるのに使う
+    var openDeckId: UUID?
 
     private let api: AnkiAPI
     private let fileURL: URL?

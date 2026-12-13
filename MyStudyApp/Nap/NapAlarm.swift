@@ -6,6 +6,7 @@ import UIKit
 //   ・スピーカーからは鳴らさない(始めるときにイヤホンが無ければ始めない。途中で外れたら、鳴らさずに止める)
 //   ・待っているあいだは無音を流し続ける(画面を消しても、アプリが止まらないようにするため。Info.plist の「audio」)
 //   ・鳴るときは、小さい音から少しずつ大きくする
+//   ・寝始めた時刻〜止めた時刻を onNapEnded で知らせる(円グラフに残すため)。「あと少し寝る」は同じ仮眠の続きとして数える
 @MainActor
 @Observable
 final class NapAlarm {
@@ -18,6 +19,10 @@ final class NapAlarm {
     private(set) var state: State = .idle
     /// 最後のお知らせ(イヤホンが外れて止めた、など)
     private(set) var message: String?
+    /// 今の仮眠を始めた時刻(「あと少し寝る」で続けたときは、最初に始めた時刻のまま)。寝ていなければ nil
+    private(set) var napStartedAt: Date?
+    /// 仮眠が終わったときに呼ぶ(始めた時刻, 終わった時刻)。30 秒未満なら呼ばない
+    @ObservationIgnored var onNapEnded: (@MainActor (Date, Date) -> Void)?
 
     private var silencePlayer: AVAudioPlayer?
     private var alarmPlayer: AVAudioPlayer?
@@ -38,9 +43,13 @@ final class NapAlarm {
 
     /// 仮眠を始める(minutes 分後に鳴る)。イヤホンが無ければ始めない
     func start(minutes: Int, now: Date = Date()) {
-        stop(silently: true)
+        // 鳴っている・待っている途中に始め直したとき(あと少し寝る など)は、同じ仮眠の続きとして数える
+        let continuingFrom = isActive ? napStartedAt : nil
+        teardown()
+        napStartedAt = continuingFrom
         message = nil
         guard headphonesConnected else {
+            endNap(at: now)
             message = "イヤホン・ヘッドホンをつないでから始めてください(スピーカーからは鳴らしません)。"
             return
         }
@@ -54,9 +63,11 @@ final class NapAlarm {
             silencePlayer?.volume = 0
             silencePlayer?.play()
         } catch {
+            endNap(at: now)
             message = "音の準備ができませんでした: \(error.localizedDescription)"
             return
         }
+        if napStartedAt == nil { napStartedAt = now }
         state = .sleeping(until: now.addingTimeInterval(TimeInterval(minutes * 60)))
         observeAudio()
         ticker = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
@@ -64,8 +75,24 @@ final class NapAlarm {
         }
     }
 
-    /// 止める(鳴っている音も、待っている途中も)
+    /// 止める(鳴っている音も、待っている途中も)。寝ていた時間を知らせる
     func stop(silently: Bool = false) {
+        endNap(at: Date())
+        teardown()
+        if !silently { message = nil }
+    }
+
+    /// 仮眠を終える(寝ていた時間を知らせる)
+    private func endNap(at end: Date) {
+        guard let start = napStartedAt else { return }
+        napStartedAt = nil
+        if end.timeIntervalSince(start) >= 30 {
+            onNapEnded?(start, end)
+        }
+    }
+
+    /// 音と見張りを止めて、待っていない状態に戻す(寝ていた時間の記録はしない)
+    private func teardown() {
         ticker?.invalidate()
         ticker = nil
         silencePlayer?.stop()
@@ -79,7 +106,6 @@ final class NapAlarm {
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }
         state = .idle
-        if !silently { message = nil }
     }
 
     /// あと少し寝る(鳴っているのを止めて、minutes 分後にまた鳴らす)

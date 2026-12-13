@@ -5,6 +5,15 @@ import UIKit
 struct MainTabView: View {
     let auth: AuthStore
     let userId: UUID
+    /// 下のタブ
+    enum Tab: Hashable { case day, plans, exams, anki, notes }
+    @State private var tab: Tab = .day
+    /// 予定とタイマーの記録。「今日」タブのほか、Anki タブからも記録を足す(円グラフ・完了のチェック)
+    @State private var dayStore: DayStore
+    /// Anki タブを開いている時間を数える係
+    @State private var ankiRecorder = AnkiTimeRecorder()
+    /// アプリが前に出ているか(30 秒ごとの見張りの中からも、今の値を読めるように State で持つ)
+    @State private var appIsActive = true
     /// 週・月の計画。タブを開いていなくても読みこんで、「今週の計画」ウィジェットを新しく保つ
     @State private var planStore = PlanBoardStore()
     /// 答練の成績
@@ -21,25 +30,54 @@ struct MainTabView: View {
     /// 鳴っているアラーム(パスワードを入れるまで、画面をふさぐ)
     @State private var alarmLock: AlarmSession?
 
+    init(auth: AuthStore, userId: UUID) {
+        self.auth = auth
+        self.userId = userId
+        _dayStore = State(initialValue: DayStore(userId: userId, local: SwiftDataStore.shared))
+    }
+
     var body: some View {
-        TabView {
-            DayScreen(auth: auth, userId: userId, local: SwiftDataStore.shared)
+        TabView(selection: $tab) {
+            DayScreen(auth: auth, userId: userId, store: dayStore)
                 .tabItem { Label("今日", systemImage: "checklist") }
+                .tag(Tab.day)
 
             PlanBoardScreen(store: planStore)
                 .tabItem { Label("週・月", systemImage: "rectangle.stack") }
+                .tag(Tab.plans)
 
             ExamsScreen(store: examStore)
                 .tabItem { Label("答練", systemImage: "chart.line.uptrend.xyaxis") }
+                .tag(Tab.exams)
 
             AnkiDecksScreen(store: ankiStore)
                 .tabItem { Label("Anki", systemImage: "rectangle.on.rectangle.angled") }
+                .tag(Tab.anki)
 
             NotesScreen()
                 .tabItem { Label("資料", systemImage: "doc.text") }
+                .tag(Tab.notes)
         }
         .task { await planStore.sync() }
+        // Anki タブを開いている時間を数える(タブを切りかえた・開いたデッキが変わった・アプリを閉じた で区切る)
+        .onChange(of: tab) { _, newTab in
+            updateAnkiRecording(tab: newTab)
+            completeAnkiBlocksIfFinished()
+        }
+        .onChange(of: ankiStore.openDeckId) { _, _ in updateAnkiRecording() }
+        // カードに答えるたびに、今日のカードが全部終わったか確かめる
+        .onChange(of: ankiStore.snapshot.todayReviews.count) { _, _ in completeAnkiBlocksIfFinished() }
+        // 30 秒ごとに、Anki の記録を今の予定に合わせて区切る・カードが終わったか確かめる
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(30))
+                updateAnkiRecording()
+                if tab == .anki { completeAnkiBlocksIfFinished() }
+            }
+        }
         .onChange(of: scenePhase) { _, phase in
+            appIsActive = phase == .active
+            updateAnkiRecording()
             if phase == .active {
                 Task { await planStore.sync() }
                 // 電波がないあいだに答えた Anki の記録を送る
@@ -62,6 +100,41 @@ struct MainTabView: View {
             AlarmLockView(session: session) {
                 alarmLock = nil
             }
+        }
+    }
+
+    // MARK: - Anki タブ → 円グラフ・予定の完了
+
+    /// Anki タブを開いていて、アプリが前に出ているあいだだけ数える。やめたら記録を残す
+    private func updateAnkiRecording(tab newTab: Tab? = nil, now: Date = Date()) {
+        let isOpen = (newTab ?? tab) == .anki && appIsActive
+        guard isOpen else {
+            if let session = ankiRecorder.finish(at: now) { dayStore.recordSession(session) }
+            return
+        }
+        dayStore.refreshToday()
+        let deckName = ankiStore.openDeckId.flatMap { ankiStore.deck(id: $0)?.name }
+        let target = AnkiTimeRecorder.target(items: dayStore.upcomingItems(days: 0), now: now, deckName: deckName)
+        if ankiRecorder.isRunning {
+            if let session = ankiRecorder.update(at: now, target: target) { dayStore.recordSession(session) }
+        } else {
+            ankiRecorder.start(at: now, target: target)
+        }
+    }
+
+    /// 今日の Anki のカード(新規・学習中・復習)が全部 0 になったら、今日の Anki の予定を完了にする。
+    /// 今日 1 枚も答えていない日は何もしない。一度完了にした予定は、自分でチェックを外したらそのままにする
+    private func completeAnkiBlocksIfFinished(now: Date = Date()) {
+        guard ankiStore.hasData else { return }
+        let queue = ankiStore.queue(at: now)
+        guard !queue.todayReviews.isEmpty else { return }
+        let roots = ankiStore.snapshot.decks.filter { $0.depth == 0 }
+        guard !roots.isEmpty, roots.allSatisfy({ queue.counts(for: $0).total == 0 }) else { return }
+        dayStore.refreshToday()
+        for item in AnkiTimeRecorder.blocksToComplete(items: dayStore.upcomingItems(days: 0), now: now)
+        where !AnkiTimeRecorder.wasAutoCompleted(item.id) {
+            dayStore.recordStudy(itemId: item.id, minutes: 0, markDone: true)
+            AnkiTimeRecorder.markAutoCompleted(item.id)
         }
     }
 
