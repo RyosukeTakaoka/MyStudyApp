@@ -8,6 +8,8 @@ import Foundation
 //   無ければ「Anki(デッキ名)」という記録にする。科目はデッキから決める(経済・民法、それ以外は鑑定理論)
 // ・予定やデッキが変わったら、そこで区切って別の記録にする
 // ・30 秒未満は残さない
+// ・勉強の予定のタイマーが動いているあいだは数えない(タイマーがその時間を記録しているので、二重にしないため)。
+//   タイマーが途中で始まったら、タイマーが始まった時刻で区切る
 @MainActor
 final class AnkiTimeRecorder {
     /// 記録の名前と、つなげる予定
@@ -50,6 +52,17 @@ final class AnkiTimeRecorder {
         let session = finish(at: now)
         start(at: now, target: newTarget)
         return session
+    }
+
+    // MARK: - タイマーとの二重記録を防ぐ
+
+    /// 動いている(一時停止していない)勉強のタイマーのうち、いちばん早く始まった時刻。無ければ nil。
+    /// これが nil でないあいだは、Anki タブの時間を数えない(タイマーの記録と重なって、二重に数えないように)
+    static func studyTimerStart(_ timers: [RunningTimer]) -> Date? {
+        timers
+            .filter { !$0.isPaused && StudyKind.isStudy(subject: $0.subject, title: $0.title) }
+            .map(\.startedAt)
+            .min()
     }
 
     // MARK: - 予定とのつながり

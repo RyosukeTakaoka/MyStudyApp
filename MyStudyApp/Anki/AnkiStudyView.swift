@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import GameController
 
 // 勉強の画面: 表を見る → 答えを打つ → 答え合わせ(キーワードの自動判定)→ 4 つのボタンで評価。
 //
@@ -7,6 +8,9 @@ import UIKit
 // ・自動判定とちがうボタンは「長押し」で選ぶ(押しまちがいで判定を変えないため)
 // ・キーワードが無いカードは自動判定なし。どのボタンもふつうに押せる
 // ・上に 1 枚ごとの時間(答えを打つ時間 + 答えを見る時間)を出す。3 分を過ぎたら赤くなるだけで、止めたり鳴らしたりはしない
+// ・そのさらに上に、この画面を続けて開いている時間(連続記録)を出す。自己ベストを超えると金色になる
+//   (ほかの画面へ移る・アプリを閉じる・3 分さわらない で、ゼロに戻る)
+// ・キーボード(外づけ)の 1〜4 で答えを選べる(1 もう一度 / 2 難しい / 3 正解 / 4 簡単。Anki と同じ並び)
 struct AnkiStudyView: View {
     let store: AnkiStore
     let deckId: UUID
@@ -31,6 +35,20 @@ struct AnkiStudyView: View {
     @State private var hint: String?
     @State private var finishedCheckTick = 0
     @FocusState private var editorFocused: Bool
+    /// 連続記録(この画面を続けて開いている時間)
+    @State private var streak = AnkiStreak.load()
+    @State private var streakNow = Date()
+    @State private var streakBounce = 0
+    @State private var toast: Toast?
+    /// この画面が見えているか(ほかのタブにいるあいだに、アプリの出入りで数え始めないように)
+    @State private var isVisible = false
+
+    private struct Toast: Equatable, Identifiable {
+        let id = UUID()
+        var text: String
+        var systemImage: String
+        var color: Color
+    }
     @Environment(\.scenePhase) private var scenePhase
 
     private var deck: AnkiDeck? { store.deck(id: deckId) }
@@ -60,6 +78,33 @@ struct AnkiStudyView: View {
                 finishedView
             }
         }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            AnkiStreakBar(streak: streak, now: streakNow, bounce: streakBounce)
+                .padding(.horizontal)
+                .padding(.vertical, 6)
+                .background(.bar)
+        }
+        .overlay(alignment: .top) {
+            if let toast {
+                AnkiStreakToast(text: toast.text, systemImage: toast.systemImage, color: toast.color)
+                    .padding(.top, 70)
+                    .allowsHitTesting(false)
+                    .id(toast.id)
+            }
+        }
+        // どこかをタップしたら「さわった」とみなす(ボタン・入力のじゃまはしない)
+        .simultaneousGesture(TapGesture().onEnded { markActivity() })
+        // 1 秒ごとに連続記録を進める(3 分さわっていなければゼロに戻す)
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard isVisible, !Task.isCancelled else { continue }
+                let now = Date()
+                handle(streak.tick(at: now))
+                streakNow = now
+                if streak.isRunning, Int(streak.seconds(at: now)) % 30 == 0 { streak.save() }
+            }
+        }
         .navigationTitle(deck?.shortName ?? "Anki")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -72,9 +117,13 @@ struct AnkiStudyView: View {
             if card == nil { loadNext() }
             // 開いているデッキを覚えておく(Anki タブの時間を円グラフに残すとき、科目を決めるのに使う)
             store.openDeckId = deckId
+            isVisible = true
+            startStreak()
         }
         .onDisappear {
             if store.openDeckId == deckId { store.openDeckId = nil }
+            isVisible = false
+            stopStreak()
         }
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .active, let since = backgroundSince {
@@ -82,6 +131,13 @@ struct AnkiStudyView: View {
                 backgroundSince = nil
             } else if newPhase == .background {
                 backgroundSince = Date()
+            }
+            // アプリを閉じたら連続記録はゼロに戻し、開き直したらまた数え始める
+            guard isVisible else { return }
+            if newPhase == .background {
+                stopStreak()
+            } else if newPhase == .active, !streak.isRunning {
+                startStreak()
             }
         }
     }
@@ -125,7 +181,10 @@ struct AnkiStudyView: View {
                 .frame(minHeight: 140)
                 .padding(6)
                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.3)))
-                .onChange(of: typed) { old, new in typing.record(old: old, new: new, at: Date()) }
+                .onChange(of: typed) { old, new in
+                    typing.record(old: old, new: new, at: Date())
+                    markActivity()
+                }
             HStack {
                 Button {
                     Task { await check() }
@@ -238,7 +297,25 @@ struct AnkiStudyView: View {
                 }
             }
         }
+        .background(keyboardShortcuts)
     }
+
+    /// 外づけキーボードの 1〜4 で答える(見えないボタンに、数字のキーを割り当てる)。
+    /// キーを押すのは押しまちがいになりにくいので、自動判定とちがうボタンも長押しなしで選べる
+    private var keyboardShortcuts: some View {
+        ZStack {
+            ForEach(outcomes, id: \.rating) { o in
+                Button("") { answerByKey(o) }
+                    .keyboardShortcut(KeyEquivalent(Character(String(o.rating))), modifiers: [])
+            }
+        }
+        .frame(width: 0, height: 0)
+        .opacity(0)
+        .accessibilityHidden(true)
+    }
+
+    /// 外づけキーボードがつながっているか(ボタンにキーの数字を出すかどうか)
+    private var hasHardwareKeyboard: Bool { GCKeyboard.coalesced != nil }
 
     private func ratingButton(_ o: AnkiOutcome) -> some View {
         let names = ["もう一度", "難しい", "正解", "簡単"]
@@ -249,6 +326,15 @@ struct AnkiStudyView: View {
             Text(names[o.rating - 1]).font(.subheadline.weight(.semibold))
         }
         .frame(maxWidth: .infinity, minHeight: 52)
+        .overlay(alignment: .topLeading) {
+            if hasHardwareKeyboard {
+                // キーボードのどの数字か
+                Text("\(o.rating)")
+                    .font(.caption2.monospacedDigit().weight(.bold))
+                    .foregroundStyle(colors[o.rating - 1].opacity(0.7))
+                    .padding(5)
+            }
+        }
         .foregroundStyle(colors[o.rating - 1])
         .background(colors[o.rating - 1].opacity(isAuto ? 0.22 : 0.1), in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(colors[o.rating - 1], lineWidth: isAuto ? 3 : 0))
@@ -314,6 +400,7 @@ struct AnkiStudyView: View {
 
     private func check() async {
         guard let card, let note = store.note(for: card) else { return }
+        markActivity()
         editorFocused = false
         checkedAt = Date()
         phase = .checking
@@ -350,6 +437,7 @@ struct AnkiStudyView: View {
     private func answer(_ outcome: AnkiOutcome) {
         guard let card, phase == .answer else { return }
         let now = Date()
+        markActivity(at: now)
         var details = AnkiAnswerDetails(typedText: typed, keywordResults: results, usedAI: usedAI, autoRating: autoRating)
         details.msToFirstInput = typing.firstInputAt.map { Int($0.timeIntervalSince(shownAt) * 1000) }
         details.msToCheck = checkedAt.map { Int($0.timeIntervalSince(shownAt) * 1000) }
@@ -362,8 +450,78 @@ struct AnkiStudyView: View {
     }
 
     private func undo() {
+        markActivity()
         if let restored = store.undo() {
             show(restored)
+        }
+    }
+
+    /// キーボードの数字で答えた
+    private func answerByKey(_ outcome: AnkiOutcome) {
+        guard phase == .answer else { return }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        answer(outcome)
+    }
+
+    // MARK: 連続記録
+
+    private func startStreak(at now: Date = Date()) {
+        streak = AnkiStreak.load(now: now)
+        handle(streak.activity(at: now))
+        streakNow = now
+    }
+
+    private func stopStreak(at now: Date = Date()) {
+        streak.stop(at: now)
+        streak.save()
+        streakNow = now
+    }
+
+    /// さわった・打った・答えた(3 分さわらないとゼロに戻るので、そのたびに覚える)
+    private func markActivity(at now: Date = Date()) {
+        guard isVisible else { return }
+        handle(streak.activity(at: now))
+        streakNow = now
+    }
+
+    /// 節目・ベスト更新を、ふるえと知らせで伝える
+    private func handle(_ events: [AnkiStreak.Event]) {
+        guard let event = events.last(where: { if case .idleReset = $0 { return false } else { return true } })
+                ?? events.last
+        else { return }
+        let notifier = UINotificationFeedbackGenerator()
+        switch event {
+        case .enteredGraph:
+            notifier.notificationOccurred(.success)
+            showToast(Toast(text: "円グラフ入り!", systemImage: "chart.pie.fill", color: .blue))
+        case .milestone(let seconds):
+            notifier.notificationOccurred(.success)
+            showToast(Toast(text: "\(AnkiStreak.milestoneText(seconds)) 連続!", systemImage: "flame.fill",
+                            color: AnkiStreakBar.color(level: AnkiStreak.level(seconds))))
+        case .newBest:
+            UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
+            notifier.notificationOccurred(.success)
+            showToast(Toast(text: "自己ベスト更新!", systemImage: "crown.fill", color: .orange))
+        case .newTodayBest:
+            notifier.notificationOccurred(.success)
+            showToast(Toast(text: "今日のベスト更新!", systemImage: "star.fill", color: .purple))
+        case .idleReset(let length):
+            notifier.notificationOccurred(.warning)
+            showToast(Toast(text: "3分さわらなかったのでリセット(\(AnkiStreak.clock(length)))",
+                            systemImage: "arrow.counterclockwise", color: .gray))
+        }
+        streakBounce += 1
+        streak.save()
+    }
+
+    private func showToast(_ next: Toast) {
+        withAnimation(.spring(duration: 0.4, bounce: 0.5)) { toast = next }
+        let id = next.id
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2.5))
+            if toast?.id == id {
+                withAnimation(.easeOut(duration: 0.3)) { toast = nil }
+            }
         }
     }
 }
