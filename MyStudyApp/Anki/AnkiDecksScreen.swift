@@ -92,12 +92,12 @@ struct AnkiDecksScreen: View {
             if let problem = store.problem {
                 Text(problem).font(.footnote).foregroundStyle(.orange)
             }
-            // Anki を始める前に、今日の新規カードをまとめて覚える場所
+            // Anki を始める前に、今日出るカード(新規・学習中・復習)をまとめて覚える場所
             NavigationLink(value: AnkiTodayRoute()) {
                 Label {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("今日覚えるカード").font(.headline)
-                        Text("今日の新規 \(queue.todayNewCards().count)枚を、Anki の前に覚える")
+                        Text("今日出る \(queue.todayCards().count)枚を、Anki の前に覚える")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }

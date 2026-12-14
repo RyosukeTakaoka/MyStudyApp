@@ -125,24 +125,49 @@ struct AnkiQueue {
         return (Set(decks.filter { selected.contains($0) }.map(\.id)), byId)
     }
 
-    /// 今日の新規カードをまとめて返す(「今日覚えるカード」の画面用)。
-    /// 今日もう始めた新規(前から)+ これから出る新規(いちばん上のデッキごとに、上限どおり)。
-    /// 始めた分も残すので、Anki を進めても今日のリストは同じまま
-    func todayNewCards() -> [AnkiCard] {
+    /// 「今日覚えるカード」の 1 枚がどの種類として出るか
+    enum TodayKind: Int, Comparable {
+        case learning, review, new
+        static func < (a: TodayKind, b: TodayKind) -> Bool { a.rawValue < b.rawValue }
+        var title: String {
+            switch self {
+            case .learning: "学習中"
+            case .review: "復習"
+            case .new: "新規"
+            }
+        }
+    }
+
+    /// 今日出るカードをまとめて返す(「今日覚えるカード」の画面用)。新規・学習中・復習の全部。
+    /// 今日もう答えたカード(前から)+ これから出るカード(いちばん上のデッキごとに、上限どおり)。
+    /// 答えた分も残すので、Anki を進めても今日のリストは同じまま
+    func todayCards() -> [(card: AnkiCard, kind: TodayKind)] {
         let byId = Dictionary(decks.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let cardById = Dictionary(cards.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         var seen = Set<UUID>()
-        var result: [AnkiCard] = []
-        let started = validToday.filter { $0.beforeStage == .new }.sorted { $0.reviewedAt < $1.reviewedAt }
-        for review in started {
+        var result: [(card: AnkiCard, kind: TodayKind)] = []
+        for review in validToday.sorted(by: { $0.reviewedAt < $1.reviewedAt }) {
             guard let id = review.cardId, let card = cardById[id], seen.insert(id).inserted else { continue }
-            result.append(card)
+            let kind: TodayKind = switch review.beforeStage {
+            case .new?: .new
+            case .learning?, .relearning?: .learning
+            default: .review
+            }
+            result.append((card, kind))
         }
+        // Anki の 1 日の終わり(次の日の 4:00)まで
+        let endOfDay = Date(timeIntervalSince1970: Double(AnkiDay.number(of: now) + 1) * 86400 - 5 * 3600)
         let roots = decks.filter { $0.parentName == nil }.sorted { $0.name < $1.name }
         for root in roots {
             let ids = Set(decks.filter { root.contains($0) }.map(\.id))
+            for card in intradayLearning(in: ids, until: endOfDay) where seen.insert(card.id).inserted {
+                result.append((card, .learning))
+            }
+            for card in dueReviews(in: root, ids: ids, byId: byId) where seen.insert(card.id).inserted {
+                result.append((card, card.state.stage == .review ? .review : .learning))
+            }
             for card in newCards(in: root, ids: ids, byId: byId) where seen.insert(card.id).inserted {
-                result.append(card)
+                result.append((card, .new))
             }
         }
         return result

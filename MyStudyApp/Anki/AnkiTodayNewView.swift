@@ -1,6 +1,6 @@
 import SwiftUI
 
-// 「今日覚えるカード」: その日の新規カードを、Anki を始める前にまとめて覚える画面。
+// 「今日覚えるカード」: その日に出るカード(新規・学習中・復習の全部)を、Anki を始める前にまとめて覚える画面。
 // Anki タブのデッキ一覧のいちばん上から開く。
 // 見せ方は 2 つで、上で切りかえる:
 //   全文   … 裏の答えをそのまま読む(区切って何も見ずに言う、のインプット用)
@@ -27,6 +27,7 @@ struct AnkiTodayNewView: View {
         let front: String     // 表(文字だけ)
         let back: String      // 裏の答え(文字だけ。メモは入れない)
         let backHTML: String  // 文字にすると空になるとき(画像だけのカードなど)用
+        let kind: AnkiQueue.TodayKind
         var isLong: Bool { back.count >= 120 }
     }
 
@@ -39,19 +40,22 @@ struct AnkiTodayNewView: View {
     @State private var done: Set<UUID> = []
     @State private var revealed: [UUID: Set<Int>] = [:]
     @State private var showDone = false
+    /// nil = 全部、それ以外はその種類だけ出す
+    @State private var filter: AnkiQueue.TodayKind?
 
     private var mode: Mode { Mode(rawValue: modeRaw) ?? .cloze }
-    private var pending: [Item] { items.filter { !done.contains($0.id) } }
-    private var finished: [Item] { items.filter { done.contains($0.id) } }
+    private var shownItems: [Item] { filter.map { kind in items.filter { $0.kind == kind } } ?? items }
+    private var pending: [Item] { shownItems.filter { !done.contains($0.id) } }
+    private var finished: [Item] { shownItems.filter { done.contains($0.id) } }
 
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
                 header
                 if items.isEmpty {
-                    ContentUnavailableView("今日の新規カードはありません",
+                    ContentUnavailableView("今日出るカードはありません",
                                            systemImage: "checkmark.seal",
-                                           description: Text("新規の上限まで終わったか、新規がないデッキだけです。"))
+                                           description: Text("新規も復習も、今日の分はありません。"))
                 }
                 ForEach(pending) { item in cardView(item) }
                 if !finished.isEmpty {
@@ -114,19 +118,43 @@ struct AnkiTodayNewView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("今日の新規 \(items.count)枚")
+                Text("今日出る \(shownItems.count)枚")
                     .font(.headline)
                 Spacer()
-                Text("覚えた \(finished.count)/\(items.count)")
+                Menu {
+                    Picker("出す種類", selection: $filter) {
+                        Text("全部 \(items.count)").tag(AnkiQueue.TodayKind?.none)
+                        ForEach([AnkiQueue.TodayKind.new, .learning, .review], id: \.self) { kind in
+                            Text("\(kind.title) \(items.filter { $0.kind == kind }.count)").tag(Optional(kind))
+                        }
+                    }
+                } label: {
+                    Label(filter?.title ?? "全部", systemImage: "line.3.horizontal.decrease.circle")
+                        .font(.subheadline.weight(.semibold))
+                }
+            }
+            HStack {
+                Text(kindSummary)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text("覚えた \(finished.count)/\(shownItems.count)")
                     .font(.subheadline.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
-            ProgressView(value: Double(finished.count), total: Double(max(items.count, 1)))
+            ProgressView(value: Double(finished.count), total: Double(max(shownItems.count, 1)))
                 .tint(.green)
             Text(tip)
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
+    }
+
+    /// 「新規 5・学習中 3・復習 40」
+    private var kindSummary: String {
+        [AnkiQueue.TodayKind.new, .learning, .review]
+            .map { kind in "\(kind.title) \(items.filter { $0.kind == kind }.count)" }
+            .joined(separator: "・")
     }
 
     private var tip: String {
@@ -144,6 +172,11 @@ struct AnkiTodayNewView: View {
         let isDone = done.contains(item.id)
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
+                Text(item.kind.title)
+                    .font(.caption2.weight(.bold))
+                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    .background(Capsule().fill(Self.color(item.kind).opacity(0.18)))
+                    .foregroundStyle(Self.color(item.kind))
                 Text(item.deckName)
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -248,18 +281,30 @@ struct AnkiTodayNewView: View {
 
     private static let donePrefix = "anki.today.done."
 
+    /// Anki のデッキ一覧と同じ色(新規 = 青、学習中 = 赤、復習 = 緑)
+    static func color(_ kind: AnkiQueue.TodayKind) -> Color {
+        switch kind {
+        case .new: .blue
+        case .learning: .red
+        case .review: .green
+        }
+    }
+
     private func load() {
         let queue = store.queue()
         let key = AnkiDay.key(of: queue.now)
         dayKey = key
-        let list: [Item] = queue.todayNewCards().compactMap { card in
-            guard let note = store.note(for: card) else { return nil }
+        let notes = Dictionary(store.snapshot.notes.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let deckNames = Dictionary(store.snapshot.decks.map { ($0.id, $0.shortName) }, uniquingKeysWith: { a, _ in a })
+        let list: [Item] = queue.todayCards().compactMap { card, kind in
+            guard let note = notes[card.noteId] else { return nil }
             let answer = AnkiHTML.splitMemo(note.back).answer
             return Item(id: card.id,
-                        deckName: store.deck(id: card.deckId)?.shortName ?? "",
+                        deckName: deckNames[card.deckId] ?? "",
                         front: AnkiHTML.plain(note.front),
                         back: AnkiHTML.plain(answer),
-                        backHTML: answer)
+                        backHTML: answer,
+                        kind: kind)
         }
         // 長いカード(120字以上)を先に。ほかは Anki に出る順のまま
         items = list.enumerated()
