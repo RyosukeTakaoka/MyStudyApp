@@ -30,8 +30,8 @@ struct AlarmLockView: View {
                 .font(.title3.monospacedDigit())
                 .foregroundStyle(.secondary)
             Text(session.kind == .wake
-                 ? "パスワードを入れるまで、2分ごとに鳴ります。"
-                 : "家にいるあいだは、パスワードを入れるまで5分ごとに鳴ります。家の外に出ると止まります。")
+                 ? "パスワードを入れるまで、スヌーズを押しても2分後にまた鳴ります。"
+                 : "家にいるあいだは、パスワードを入れるまで、スヌーズを押しても5分後にまた鳴ります。家の外に出ると止まります。")
                 .font(.subheadline)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
@@ -185,7 +185,7 @@ struct AlarmSettingsView: View {
         } header: {
             Text("① 朝起きる(リビングに置く端末)")
         } footer: {
-            Text("「家→TAC」の予定がある日だけ鳴ります(学校の日・家にいる日は鳴りません)。時刻は、予定の「起きる」に合わせます(無ければ睡眠の予定の起きる時刻)。マナーモードでも鳴り、パスワードを入れるまで2分ごとに30分鳴ります。リビングに置く端末でだけオンにしてください。")
+            Text("「家→TAC」の予定がある日だけ鳴ります(学校の日・家にいる日は鳴りません)。時刻は、予定の「起きる」に合わせます(無ければ睡眠の予定の起きる時刻)。マナーモードでも鳴ります。鳴ったときの「スヌーズ」を押すと2分後にまた鳴り、「パスワードで止める」でパスワードを入れると止まります(スヌーズは最初に鳴ってから30分まで)。リビングに置く端末でだけオンにしてください。")
         }
     }
 
@@ -214,7 +214,7 @@ struct AlarmSettingsView: View {
         } header: {
             Text("② 遅れても TAC に行く")
         } footer: {
-            Text("「家→TAC」の予定がある日だけ使います(学校の日は使いません)。自宅のまわり(半径 100m)を iPhone が見張ります。予定の「家→TAC」の時刻を過ぎても円の中にいたら鳴らし、止めてもまだ家にいれば5分後にまた鳴ります。円の外では鳴らしません。自宅の場所は、この端末の中にだけ保存します。")
+            Text("「家→TAC」の予定がある日だけ使います(学校の日は使いません)。自宅のまわり(半径 100m)を iPhone が見張ります。予定の「家→TAC」の時刻を過ぎても円の中にいたら鳴らし、「スヌーズ」を押してもまだ家にいれば5分後にまた鳴ります。円の外では鳴らしません。自宅の場所は、この端末の中にだけ保存します。")
         }
     }
 
@@ -266,7 +266,7 @@ struct AlarmSettingsView: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(session.kind == .wake ? "起きる" : "家を出る(TAC)")
-                        Text("\(DayKey.shortText(session.day)) \(session.start.formatted(date: .omitted, time: .shortened))〜 \(session.fireDates.count) 回")
+                        Text("\(DayKey.shortText(session.day)) \(session.start.formatted(date: .omitted, time: .shortened))〜(スヌーズは \(session.end.formatted(date: .omitted, time: .shortened)) まで)")
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
                     }

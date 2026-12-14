@@ -23,12 +23,31 @@ struct AlarmSession: Equatable, Sendable, Identifiable {
     var kind: AlarmKind
     /// その日の日付("2026-12-10")
     var day: String
-    /// 鳴らす時刻(1回目・2回目…)
+    /// 鳴らす時刻(1回目・2回目…)。止めずにいたときの、はじめの予定
     var fireDates: [Date]
+    /// 「スヌーズ」を押したあと、次に鳴らす時刻。nil = まだ一度も押していない
+    var resumeAt: Date? = nil
 
     var id: String { Self.makeId(kind: kind, day: day) }
     var start: Date { fireDates.first ?? .distantPast }
     var end: Date { fireDates.last ?? .distantPast }
+
+    /// これから実際に鳴らす時刻。
+    /// スヌーズを押したことがあれば「押した時刻 + 間隔」から同じ間隔で、最後の回(end)の少しあと(grace)まで。
+    /// (パスワードの画面を出すのも end + grace までなので、それに合わせる)
+    /// まだ押していなければ、はじめの予定のまま
+    var pendingFires: [Date] {
+        guard let resumeAt else { return fireDates }
+        let interval = AlarmPlanner.interval(for: kind)
+        let last = end.addingTimeInterval(AlarmPlanner.grace)
+        var result: [Date] = []
+        var fire = resumeAt
+        while fire <= last {
+            result.append(fire)
+            fire = fire.addingTimeInterval(interval)
+        }
+        return result
+    }
 
     static func makeId(kind: AlarmKind, day: String) -> String { "\(kind.rawValue)|\(day)" }
 }
@@ -58,6 +77,8 @@ struct AlarmPlanSettings: Equatable, Sendable {
     var presence: HomePresence = .unknown
     /// パスワードで止めた回("wake|2026-12-10" の形)
     var dismissed: Set<String> = []
+    /// 「スヌーズ」を押した回と、次に鳴らす時刻。キーは dismissed と同じ形
+    var snoozedUntil: [String: Date] = [:]
 }
 
 enum AlarmPlanner {
@@ -155,6 +176,16 @@ enum AlarmPlanner {
         return leaveTime(day: day, items: items, calendar: calendar)
     }
 
+    /// スヌーズの間隔(朝は2分・家を出るは5分)
+    static func interval(for kind: AlarmKind) -> TimeInterval {
+        kind == .wake ? wakeInterval : leaveInterval
+    }
+
+    /// 「スヌーズ」を押したあと、次に鳴らす時刻(押した時刻 + 間隔)
+    static func resumeDate(stoppedAt: Date, kind: AlarmKind) -> Date {
+        stoppedAt.addingTimeInterval(interval(for: kind))
+    }
+
     static func fireDates(start: Date, interval: TimeInterval, count: Int) -> [Date] {
         (0..<max(count, 1)).map { start.addingTimeInterval(Double($0) * interval) }
     }
@@ -183,16 +214,34 @@ enum AlarmPlanner {
                                            fireDates: fireDates(start: leave, interval: leaveInterval, count: leaveCount)))
             }
         }
-        return result.filter { session in
-            !settings.dismissed.contains(session.id) && session.end.addingTimeInterval(grace) >= now
-        }
+        return result
+            .filter { session in
+                !settings.dismissed.contains(session.id) && session.end.addingTimeInterval(grace) >= now
+            }
+            .map { session in
+                // 止めたことがある回は、止めた時刻から数え直す(その回の中の時刻だけ使う)
+                var session = session
+                if let resume = settings.snoozedUntil[session.id], resume >= session.start {
+                    session.resumeAt = resume
+                }
+                return session
+            }
     }
 
-    /// iPhone に予約するアラーム。少し前に鳴った分も入れておく(鳴っている最中のものを消さないため)
+    /// iPhone に予約するアラーム。1つの回につき、予約するのは「次に鳴る1回」だけ。
+    ///
+    /// AlarmKit では、鳴っているアラームがあるときに次のアラームの時刻が来ると、
+    /// 両方とも音が消えてしまう(鳴っている扱いのまま無音になる)。
+    /// だから、同じ回のアラームを重ねて予約しない:
+    /// ・もう鳴った分(止めていない分)があれば、それは消さずに残し、次の分は予約しない
+    ///   (止めずに放っておくと、1回目がずっと鳴り続ける)
+    /// ・「スヌーズ」を押したら、押した時刻 + 間隔 の1回を予約する(alarmStopped)
     static func alarms(for sessions: [AlarmSession], now: Date) -> [PlannedAlarm] {
-        sessions.flatMap { session in
-            session.fireDates.enumerated().compactMap { index, fire -> PlannedAlarm? in
-                guard fire.addingTimeInterval(grace) >= now else { return nil }
+        sessions.flatMap { session -> [PlannedAlarm] in
+            let fires = Array(session.pendingFires.enumerated())
+            let past = fires.filter { $0.element <= now }
+            let chosen = past.isEmpty ? Array(fires.prefix(1)) : past
+            return chosen.map { index, fire in
                 let key = "\(session.id)|\(index)|\(Int(fire.timeIntervalSince1970))"
                 return PlannedAlarm(id: stableUUID(key), sessionId: session.id, kind: session.kind,
                                     day: session.day, fire: fire, index: index)

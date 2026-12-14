@@ -11,8 +11,10 @@ import SwiftUI
 // ・予定(端末に保存してある今日・明日の分)と設定から、鳴らす時刻を決めて(AlarmPlanner)、
 //   iPhone の「アラーム」の仕組み(AlarmKit。iOS 26 から)に予約します。
 //   AlarmKit のアラームは、マナーモードや集中モードのときも鳴ります。
-// ・「止める」を押しても、パスワードを入れるまでは、少したつとまた鳴ります
-//   (はじめから何回分かを予約しておき、パスワードを入れたら残りを全部消す)。
+// ・鳴っているときの「スヌーズ」を押すと、押した時刻から決まった間隔(朝2分・家を出る5分)のあとに
+//   また鳴ります。パスワードを入れるまでくり返します。
+//   予約するのは、1つの回につき「次に鳴る1回」だけです(AlarmKit は、鳴っている最中に次のアラームが
+//   来ると両方の音が消えてしまうため)。止めずに放っておくと、1回目が鳴り続けます。
 // ・予約は、アプリを開いたとき・同期が終わったとき・家の円を出入りしたときに、毎回やり直します。
 @MainActor
 @Observable
@@ -49,14 +51,19 @@ final class AlarmCoordinator {
         isApplying = false
     }
 
-    private func applyOnce(now: Date) async {
+    /// 今の予定と設定から、今日・明日の回を決める
+    private func plannedSessions(now: Date) -> [AlarmSession] {
         let today = DayKey.today(now: now)
         let days = [today, DayKey.adding(1, to: today)]
         AlarmPrefs.pruneDismissed(today: today)
         let items = SwiftDataStore.shared.items(on: days).map(\.item)
         let sleeps = SleepCache.load() ?? []
-        sessions = AlarmPlanner.sessions(days: days, items: items, sleeps: sleeps,
-                                         settings: AlarmPrefs.snapshot(), now: now)
+        return AlarmPlanner.sessions(days: days, items: items, sleeps: sleeps,
+                                     settings: AlarmPrefs.snapshot(), now: now)
+    }
+
+    private func applyOnce(now: Date) async {
+        sessions = plannedSessions(now: now)
         let planned = AlarmPlanner.alarms(for: sessions, now: now)
         #if canImport(AlarmKit)
         if #available(iOS 26.0, *) {
@@ -79,6 +86,21 @@ final class AlarmCoordinator {
         let nights = Set(DayKey.keys(from: from, to: to))
         let kept = (SleepCache.load() ?? []).filter { !nights.contains($0.night) }
         SleepCache.save(kept + fresh)
+    }
+
+    /// 鳴っているアラームで「スヌーズ」(または「パスワードで止める」)が押されたとき。
+    /// その回は、押した時刻から決まった間隔のあとに、また鳴るようにする(スヌーズ)。
+    /// ほかに鳴っている・すぐ鳴る同じ回のアラームは、予約し直しで消える
+    func alarmStopped(alarmID: String, now: Date = Date()) async {
+        let current = plannedSessions(now: now)
+        if let stopped = AlarmPlanner.alarms(for: current, now: now)
+            .first(where: { $0.id.uuidString == alarmID }),
+           stopped.fire <= now.addingTimeInterval(60) {
+            // まだ鳴っていない先のアラームを、アプリが消したとき(予約し直し)には、ここに来ない
+            let resume = AlarmPlanner.resumeDate(stoppedAt: max(now, stopped.fire), kind: stopped.kind)
+            AlarmPrefs.setSnoozed(stopped.sessionId, until: resume)
+        }
+        await reschedule()
     }
 
     /// 今パスワードの画面を出すべき回
@@ -162,10 +184,12 @@ enum AlarmKitBridge {
 
     private static func configuration(for alarm: PlannedAlarm) -> AlarmManager.AlarmConfiguration<MyStudyAlarmData> {
         let title: LocalizedStringResource = alarm.kind == .wake ? "起きる時間です" : "家を出る時間です(TAC)"
+        // 「スヌーズ」= 音を止めて、間隔のあとにまた鳴る。「パスワードで止める」= アプリを開いてパスワードを入れる
+        let snoozeText: LocalizedStringResource = alarm.kind == .wake ? "スヌーズ(2分後)" : "スヌーズ(5分後)"
         let alert = AlarmPresentation.Alert(
             title: title,
-            stopButton: AlarmButton(text: "止める", textColor: .white, systemImageName: "stop.circle"),
-            secondaryButton: AlarmButton(text: "パスワード", textColor: .white, systemImageName: "key.fill"),
+            stopButton: AlarmButton(text: snoozeText, textColor: .white, systemImageName: "zzz"),
+            secondaryButton: AlarmButton(text: "パスワードで止める", textColor: .white, systemImageName: "key.fill"),
             secondaryButtonBehavior: .custom
         )
         let attributes = AlarmAttributes<MyStudyAlarmData>(
@@ -183,8 +207,8 @@ enum AlarmKitBridge {
     }
 }
 
-/// アラームの「止める」を押したとき(アプリの中で動く)。
-/// 予約を確かめ直す(次の回がちゃんと残っているように)
+/// アラームの「スヌーズ」(AlarmKit の止めるボタン)を押したとき(アプリの中で動く)。
+/// 押した時刻から決まった間隔のあとに、また鳴るように予約し直す(スヌーズ)
 @available(iOS 26.0, *)
 struct AlarmStoppedIntent: LiveActivityIntent {
     static var title: LocalizedStringResource = "アラームを止めた"
@@ -201,12 +225,13 @@ struct AlarmStoppedIntent: LiveActivityIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        await AlarmCoordinator.shared.reschedule()
+        await AlarmCoordinator.shared.alarmStopped(alarmID: alarmID)
         return .result()
     }
 }
 
-/// アラームの「パスワード」を押したとき。アプリを開いて、パスワードの画面を出す
+/// アラームの「パスワードで止める」を押したとき。アプリを開いて、パスワードの画面を出す。
+/// パスワードを入れずに閉じても、「スヌーズ」と同じように、間隔のあとにまた鳴る
 @available(iOS 26.0, *)
 struct OpenAlarmPasswordIntent: LiveActivityIntent {
     static var title: LocalizedStringResource = "アラームのパスワードを入れる"
@@ -224,7 +249,7 @@ struct OpenAlarmPasswordIntent: LiveActivityIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        await AlarmCoordinator.shared.reschedule()
+        await AlarmCoordinator.shared.alarmStopped(alarmID: alarmID)
         return .result()
     }
 }
