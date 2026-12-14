@@ -23,12 +23,29 @@ struct AlarmSession: Equatable, Sendable, Identifiable {
     var kind: AlarmKind
     /// その日の日付("2026-12-10")
     var day: String
-    /// 鳴らす時刻(1回目・2回目…)
+    /// 鳴らす時刻(1回目・2回目…)。止めずにいたときの、はじめの予定
     var fireDates: [Date]
+    /// 「止める」を押したあと、次に鳴らす時刻(スヌーズ)。nil = まだ一度も止めていない
+    var resumeAt: Date? = nil
 
     var id: String { Self.makeId(kind: kind, day: day) }
     var start: Date { fireDates.first ?? .distantPast }
     var end: Date { fireDates.last ?? .distantPast }
+
+    /// これから実際に鳴らす時刻。
+    /// 止めたことがあれば「止めた時刻 + 間隔」から同じ間隔で、最後の回(end)まで。
+    /// まだ止めていなければ、はじめの予定のまま
+    var pendingFires: [Date] {
+        guard let resumeAt else { return fireDates }
+        let interval = AlarmPlanner.interval(for: kind)
+        var result: [Date] = []
+        var fire = resumeAt
+        while fire <= end {
+            result.append(fire)
+            fire = fire.addingTimeInterval(interval)
+        }
+        return result
+    }
 
     static func makeId(kind: AlarmKind, day: String) -> String { "\(kind.rawValue)|\(day)" }
 }
@@ -58,6 +75,8 @@ struct AlarmPlanSettings: Equatable, Sendable {
     var presence: HomePresence = .unknown
     /// パスワードで止めた回("wake|2026-12-10" の形)
     var dismissed: Set<String> = []
+    /// 「止める」を押した回と、次に鳴らす時刻(スヌーズ)。キーは dismissed と同じ形
+    var snoozedUntil: [String: Date] = [:]
 }
 
 enum AlarmPlanner {
@@ -69,6 +88,10 @@ enum AlarmPlanner {
     static let leaveCount = 13
     /// 最後に鳴ってから、この時間まではパスワードの画面を出す
     static let grace: TimeInterval = 10 * 60
+    /// 1つの回につき、iPhone に先に予約しておく数(これから鳴る分)。
+    /// AlarmKit は、たくさん続けて予約すると鳴らないことがある(Apple の説明)ので、少しだけにする。
+    /// 「止める」を押すたびに、次の分を予約し直す
+    static let upcomingPerSession = 6
     /// 行き先の目印
     static let leaveKeyword = "TAC"
 
@@ -155,6 +178,16 @@ enum AlarmPlanner {
         return leaveTime(day: day, items: items, calendar: calendar)
     }
 
+    /// スヌーズの間隔(朝は2分・家を出るは5分)
+    static func interval(for kind: AlarmKind) -> TimeInterval {
+        kind == .wake ? wakeInterval : leaveInterval
+    }
+
+    /// 「止める」を押したあと、次に鳴らす時刻(押した時刻 + 間隔)
+    static func resumeDate(stoppedAt: Date, kind: AlarmKind) -> Date {
+        stoppedAt.addingTimeInterval(interval(for: kind))
+    }
+
     static func fireDates(start: Date, interval: TimeInterval, count: Int) -> [Date] {
         (0..<max(count, 1)).map { start.addingTimeInterval(Double($0) * interval) }
     }
@@ -183,20 +216,37 @@ enum AlarmPlanner {
                                            fireDates: fireDates(start: leave, interval: leaveInterval, count: leaveCount)))
             }
         }
-        return result.filter { session in
-            !settings.dismissed.contains(session.id) && session.end.addingTimeInterval(grace) >= now
-        }
+        return result
+            .filter { session in
+                !settings.dismissed.contains(session.id) && session.end.addingTimeInterval(grace) >= now
+            }
+            .map { session in
+                // 止めたことがある回は、止めた時刻から数え直す(その回の中の時刻だけ使う)
+                var session = session
+                if let resume = settings.snoozedUntil[session.id], resume >= session.start {
+                    session.resumeAt = resume
+                }
+                return session
+            }
     }
 
-    /// iPhone に予約するアラーム。少し前に鳴った分も入れておく(鳴っている最中のものを消さないため)
+    /// iPhone に予約するアラーム。少し前に鳴った分も入れておく(鳴っている最中のものを消さないため)。
+    /// これから鳴る分は、1つの回につき upcomingPerSession 個まで
     static func alarms(for sessions: [AlarmSession], now: Date) -> [PlannedAlarm] {
-        sessions.flatMap { session in
-            session.fireDates.enumerated().compactMap { index, fire -> PlannedAlarm? in
-                guard fire.addingTimeInterval(grace) >= now else { return nil }
+        sessions.flatMap { session -> [PlannedAlarm] in
+            var upcoming = 0
+            var result: [PlannedAlarm] = []
+            for (index, fire) in session.pendingFires.enumerated() {
+                guard fire.addingTimeInterval(grace) >= now else { continue }
+                if fire > now {
+                    guard upcoming < upcomingPerSession else { break }
+                    upcoming += 1
+                }
                 let key = "\(session.id)|\(index)|\(Int(fire.timeIntervalSince1970))"
-                return PlannedAlarm(id: stableUUID(key), sessionId: session.id, kind: session.kind,
-                                    day: session.day, fire: fire, index: index)
+                result.append(PlannedAlarm(id: stableUUID(key), sessionId: session.id, kind: session.kind,
+                                           day: session.day, fire: fire, index: index))
             }
+            return result
         }
     }
 
