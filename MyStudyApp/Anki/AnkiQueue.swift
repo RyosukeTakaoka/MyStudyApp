@@ -125,6 +125,29 @@ struct AnkiQueue {
         return (Set(decks.filter { selected.contains($0) }.map(\.id)), byId)
     }
 
+    /// 今日の新規カードをまとめて返す(「今日覚えるカード」の画面用)。
+    /// 今日もう始めた新規(前から)+ これから出る新規(いちばん上のデッキごとに、上限どおり)。
+    /// 始めた分も残すので、Anki を進めても今日のリストは同じまま
+    func todayNewCards() -> [AnkiCard] {
+        let byId = Dictionary(decks.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let cardById = Dictionary(cards.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        var seen = Set<UUID>()
+        var result: [AnkiCard] = []
+        let started = validToday.filter { $0.beforeStage == .new }.sorted { $0.reviewedAt < $1.reviewedAt }
+        for review in started {
+            guard let id = review.cardId, let card = cardById[id], seen.insert(id).inserted else { continue }
+            result.append(card)
+        }
+        let roots = decks.filter { $0.parentName == nil }.sorted { $0.name < $1.name }
+        for root in roots {
+            let ids = Set(decks.filter { root.contains($0) }.map(\.id))
+            for card in newCards(in: root, ids: ids, byId: byId) where seen.insert(card.id).inserted {
+                result.append(card)
+            }
+        }
+        return result
+    }
+
     /// デッキ一覧に出す数(新規・学習中・復習)
     func counts(for selected: AnkiDeck) -> Counts {
         let (ids, byId) = scope(selected)

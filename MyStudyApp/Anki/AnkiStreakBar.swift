@@ -24,9 +24,16 @@ struct AnkiStreakBar: View {
                     .symbolEffect(.bounce, value: bounce)
                     .frame(width: 32)
                 VStack(alignment: .leading, spacing: 0) {
-                    Text("連続")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                    // タイマーの上に、今までの自己ベストを小さくずっと出す(更新中は「抜く前の記録」)
+                    HStack(spacing: 3) {
+                        Text("連続")
+                        Text("・")
+                        Image(systemName: "trophy.fill").foregroundStyle(.yellow)
+                        Text("自己ベスト " + bestText(beating: beating))
+                            .monospacedDigit()
+                    }
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
                     Text(AnkiStreak.clock(seconds))
                         .font(.system(.title2, design: .rounded).weight(.heavy).monospacedDigit())
                         .foregroundStyle(seconds < AnkiStreak.graphSeconds ? Color.secondary : tint)
@@ -62,18 +69,19 @@ struct AnkiStreakBar: View {
                     .font(.caption.monospacedDigit().weight(.bold))
                     .foregroundStyle(.orange)
             } else {
-                Label {
-                    Text(AnkiStreak.clock(max(streak.bestSeconds, seconds)))
-                        .monospacedDigit()
-                } icon: {
-                    Image(systemName: "trophy.fill").foregroundStyle(.yellow)
-                }
-                .font(.caption.weight(.semibold))
-                Text("今日 " + AnkiStreak.clock(max(streak.todayBestSeconds, seconds)))
-                    .font(.caption2.monospacedDigit())
+                Text("今日のベスト")
+                    .font(.caption2)
                     .foregroundStyle(.secondary)
+                Text(AnkiStreak.clock(max(streak.todayBestSeconds, seconds)))
+                    .font(.caption.monospacedDigit().weight(.semibold))
             }
         }
+    }
+
+    /// 自己ベストの表示。更新中は「抜こうとしている前の記録」を出す(右に +何分 が出る)
+    private func bestText(beating: Bool) -> String {
+        let best = beating ? streak.bestAtStart : streak.bestSeconds
+        return best > 0 ? AnkiStreak.clock(best) : "まだなし"
     }
 
     /// 2 行目: 何に向かっているか(円グラフに入るまで → 自己ベストまで → 次の節目まで)
