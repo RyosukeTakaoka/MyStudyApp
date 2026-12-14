@@ -282,3 +282,57 @@ struct AnkiTodayReview: Codable, Equatable, Identifiable, Sendable {
         case undoesReviewId = "undoes_review_id"
     }
 }
+
+/// 穴抜きの「言葉」(裏の答えの中で、その言葉の何回目か)。同じ言葉が 2 回出てきても区別できるように
+struct AnkiClozeWord: Hashable, Sendable {
+    var word: String
+    /// 0 = 1回目
+    var occurrence: Int
+}
+
+/// 穴抜きで、自分が苦手だと思った穴の ★(anki_cloze_marks の 1 行)。
+/// ノートの言葉につくので、日がかわっても、次にそのカードが出たときも残る
+struct AnkiClozeMark: Codable, Hashable, Sendable {
+    var noteId: UUID
+    var word: String
+    var occurrence: Int
+
+    var clozeWord: AnkiClozeWord { AnkiClozeWord(word: word, occurrence: occurrence) }
+
+    enum CodingKeys: String, CodingKey {
+        case word, occurrence
+        case noteId = "note_id"
+    }
+}
+
+/// ★ をつけた・外した記録(まだサーバーに送っていないもの)。anki_set_cloze_marks に送る形
+struct AnkiClozeMarkChange: Codable, Equatable, Sendable {
+    var mark: AnkiClozeMark
+    var on: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case on, word, occurrence
+        case noteId = "note_id"
+    }
+
+    init(mark: AnkiClozeMark, on: Bool) {
+        self.mark = mark
+        self.on = on
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        mark = AnkiClozeMark(noteId: try c.decode(UUID.self, forKey: .noteId),
+                             word: try c.decode(String.self, forKey: .word),
+                             occurrence: try c.decode(Int.self, forKey: .occurrence))
+        on = try c.decode(Bool.self, forKey: .on)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(mark.noteId, forKey: .noteId)
+        try c.encode(mark.word, forKey: .word)
+        try c.encode(mark.occurrence, forKey: .occurrence)
+        try c.encode(on, forKey: .on)
+    }
+}

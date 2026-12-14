@@ -5,6 +5,10 @@ import Observation
 protocol AnkiAPI: Sendable {
     func fetchAnkiSnapshot(todayKey: String) async throws -> AnkiSnapshot
     func submitAnkiReviews(_ reviews: [AnkiReviewUpload]) async throws -> [AnkiSubmitResult]
+    /// 穴抜きの ★ を全部読む
+    func fetchAnkiClozeMarks() async throws -> [AnkiClozeMark]
+    /// ★ をつける・外す(anki_set_cloze_marks)
+    func setAnkiClozeMarks(_ changes: [AnkiClozeMarkChange]) async throws
 }
 
 /// サーバーから読んだ Anki のデータ全部(端末にも JSON で保存して、電波がなくても使えるようにする)
@@ -15,6 +19,22 @@ struct AnkiSnapshot: Codable, Equatable, Sendable {
     var cards: [AnkiCard] = []
     var keywords: [AnkiKeyword] = []
     var todayReviews: [AnkiTodayReview] = []
+    /// 穴抜きの ★(苦手マーク)
+    var clozeMarks: [AnkiClozeMark] = []
+}
+
+extension AnkiSnapshot {
+    /// 前の版のアプリが保存したデータ(★ が無い)も読めるように、無い項目は空にする
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        presets = try c.decodeIfPresent([AnkiPreset].self, forKey: .presets) ?? []
+        decks = try c.decodeIfPresent([AnkiDeck].self, forKey: .decks) ?? []
+        notes = try c.decodeIfPresent([AnkiNote].self, forKey: .notes) ?? []
+        cards = try c.decodeIfPresent([AnkiCard].self, forKey: .cards) ?? []
+        keywords = try c.decodeIfPresent([AnkiKeyword].self, forKey: .keywords) ?? []
+        todayReviews = try c.decodeIfPresent([AnkiTodayReview].self, forKey: .todayReviews) ?? []
+        clozeMarks = try c.decodeIfPresent([AnkiClozeMark].self, forKey: .clozeMarks) ?? []
+    }
 }
 
 /// 答えた記録 1 件(anki_submit_reviews に送る形)
@@ -97,6 +117,19 @@ struct AnkiCache: Codable, Equatable {
     /// まだサーバーに送っていない答え(古い順)
     var pending: [AnkiReviewUpload] = []
     var lastSyncedAt: Date?
+    /// まだサーバーに送っていない ★ のつけ外し(古い順)
+    var pendingMarks: [AnkiClozeMarkChange] = []
+}
+
+extension AnkiCache {
+    /// 前の版のアプリが保存したデータ(★ が無い)も読めるように
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        snapshot = try c.decodeIfPresent(AnkiSnapshot.self, forKey: .snapshot) ?? AnkiSnapshot()
+        pending = try c.decodeIfPresent([AnkiReviewUpload].self, forKey: .pending) ?? []
+        lastSyncedAt = try c.decodeIfPresent(Date.self, forKey: .lastSyncedAt)
+        pendingMarks = try c.decodeIfPresent([AnkiClozeMarkChange].self, forKey: .pendingMarks) ?? []
+    }
 }
 
 /// 答えるときに、画面から渡す細かい記録
@@ -122,6 +155,8 @@ struct AnkiAnswerDetails: Sendable {
 final class AnkiStore {
     private(set) var snapshot: AnkiSnapshot
     private(set) var pending: [AnkiReviewUpload]
+    /// まだ送っていない ★ のつけ外し
+    private(set) var pendingMarks: [AnkiClozeMarkChange]
     private(set) var lastSyncedAt: Date?
     private(set) var isSyncing = false
     private(set) var problem: String?
@@ -150,6 +185,7 @@ final class AnkiStore {
         }
         snapshot = cache.snapshot
         pending = cache.pending
+        pendingMarks = cache.pendingMarks
         lastSyncedAt = cache.lastSyncedAt
     }
 
@@ -181,6 +217,39 @@ final class AnkiStore {
     func deck(id: UUID) -> AnkiDeck? { snapshot.decks.first { $0.id == id } }
     func keywords(for card: AnkiCard) -> [AnkiKeyword] {
         snapshot.keywords.filter { $0.cardId == card.id }.sorted { $0.sortOrder < $1.sortOrder }
+    }
+
+    // MARK: 穴抜きの ★(苦手マーク)
+
+    /// そのノートの ★ がついた言葉
+    func clozeMarks(noteId: UUID) -> Set<AnkiClozeWord> {
+        Set(snapshot.clozeMarks.filter { $0.noteId == noteId }.map(\.clozeWord))
+    }
+
+    /// ★ をつける・外す。端末ですぐ変えて、裏でサーバーに送る(電波がなければ、あとで送る)
+    func setClozeMark(noteId: UUID, word: AnkiClozeWord, on: Bool) {
+        let mark = AnkiClozeMark(noteId: noteId, word: word.word, occurrence: word.occurrence)
+        let has = snapshot.clozeMarks.contains(mark)
+        guard has != on else { return }
+        if on {
+            snapshot.clozeMarks.append(mark)
+        } else {
+            snapshot.clozeMarks.removeAll { $0 == mark }
+        }
+        pendingMarks.removeAll { $0.mark == mark }
+        pendingMarks.append(AnkiClozeMarkChange(mark: mark, on: on))
+        save()
+        Task { await push() }
+    }
+
+    /// まだ送っていない ★ のつけ外しを、読んだ ★ の上にのせる
+    static func applying(_ changes: [AnkiClozeMarkChange], to marks: [AnkiClozeMark]) -> [AnkiClozeMark] {
+        var result = marks
+        for change in changes {
+            result.removeAll { $0 == change.mark }
+            if change.on { result.append(change.mark) }
+        }
+        return result
     }
 
     /// カードの 4 つのボタンの結果
@@ -282,6 +351,9 @@ final class AnkiStore {
         await push()
         do {
             var fresh = try await api.fetchAnkiSnapshot(todayKey: AnkiDay.key(of: now()))
+            // ★ は別に読む(SQL をまだ実行していないなどで読めなくても、ほかのデータは使えるように)
+            let marks = (try? await api.fetchAnkiClozeMarks()) ?? snapshot.clozeMarks
+            fresh.clozeMarks = Self.applying(pendingMarks, to: marks)
             // 送れていない答えは、読んだデータの上にもう一度のせる(電波がないあいだの答えを消さない)
             for upload in pending {
                 guard let cardId = upload.cardId, let after = upload.after,
@@ -296,7 +368,7 @@ final class AnkiStore {
             }
             snapshot = fresh
             lastSyncedAt = now()
-            problem = nil
+            problem = markProblem
             save()
         } catch {
             if !ErrorText.isNetworkError(error) { problem = ErrorText.message(for: error) }
@@ -311,6 +383,7 @@ final class AnkiStore {
         isPushing = true
         defer { isPushing = false }
         var needsRefresh = false
+        await pushMarks()
         while !pending.isEmpty {
             let batch = Array(pending.prefix(100))
             do {
@@ -339,10 +412,33 @@ final class AnkiStore {
         }
     }
 
+    /// ★ を送れなかった理由(電波のせい以外)。読みこみがうまくいっても消さずに見せる
+    private var markProblem: String?
+
+    /// ★ のつけ外しを送る
+    private func pushMarks() async {
+        guard !pendingMarks.isEmpty else { markProblem = nil; return }
+        let batch = pendingMarks
+        do {
+            try await api.setAnkiClozeMarks(batch)
+            pendingMarks.removeAll { batch.contains($0) }
+            markProblem = nil
+            save()
+        } catch {
+            if !ErrorText.isNetworkError(error) {
+                markProblem = "苦手マーク(★)をサーバーに送れませんでした(この端末には残っています)。"
+                    + "SQL(20261214000000_anki_cloze_marks.sql)を実行したか確かめてください。"
+                problem = markProblem
+            }
+        }
+    }
+
     /// ログアウトしたとき
     func clear() {
         snapshot = AnkiSnapshot()
         pending = []
+        pendingMarks = []
+        markProblem = nil
         lastSyncedAt = nil
         undoStack = []
         lastSent = [:]
@@ -351,7 +447,7 @@ final class AnkiStore {
 
     private func save() {
         guard let fileURL else { return }
-        let cache = AnkiCache(snapshot: snapshot, pending: pending, lastSyncedAt: lastSyncedAt)
+        let cache = AnkiCache(snapshot: snapshot, pending: pending, lastSyncedAt: lastSyncedAt, pendingMarks: pendingMarks)
         guard let data = try? JSONEncoder().encode(cache) else { return }
         try? FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? data.write(to: fileURL, options: .atomic)

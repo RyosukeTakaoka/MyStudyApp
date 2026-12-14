@@ -28,13 +28,28 @@ extension RemoteAPI: AnkiAPI {
             .value
     }
 
+    func fetchAnkiClozeMarks() async throws -> [AnkiClozeMark] {
+        try await fetchAllRows("anki_cloze_marks", columns: "note_id, word, occurrence", orderBy: "note_id")
+    }
+
+    func setAnkiClozeMarks(_ changes: [AnkiClozeMarkChange]) async throws {
+        guard !changes.isEmpty else { return }
+        try await supabase
+            .rpc("anki_set_cloze_marks", params: MarkParams(p_marks: changes))
+            .execute()
+    }
+
+    private struct MarkParams: Encodable, Sendable {
+        let p_marks: [AnkiClozeMarkChange]
+    }
+
     private struct SubmitParams: Encodable, Sendable {
         let p_reviews: [AnkiReviewUpload]
     }
 
     /// 1 回で読めるのは 1000 行までなので、1000 行ずつ全部読む
     private func fetchAllRows<T: Decodable & Sendable>(_ table: String, columns: String = "*",
-                                                       onlyAlive: Bool = false) async throws -> [T] {
+                                                       onlyAlive: Bool = false, orderBy: String = "id") async throws -> [T] {
         var all: [T] = []
         let size = 1000
         var from = 0
@@ -42,7 +57,7 @@ extension RemoteAPI: AnkiAPI {
             var query = supabase.from(table).select(columns)
             if onlyAlive { query = query.is("deleted_at", value: nil) }
             let page: [T] = try await query
-                .order("id")
+                .order(orderBy)
                 .range(from: from, to: from + size - 1)
                 .execute()
                 .value
