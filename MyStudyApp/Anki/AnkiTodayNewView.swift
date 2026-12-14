@@ -28,6 +28,7 @@ struct AnkiTodayNewView: View {
         let back: String      // 裏の答え(文字だけ。メモは入れない)
         let backHTML: String  // 文字にすると空になるとき(画像だけのカードなど)用
         let kind: AnkiQueue.TodayKind
+        let subject: String   // いちばん上のデッキの名前(鑑定評価基準・民法・経済・会計・論点 など)
         var isLong: Bool { back.count >= 120 }
     }
 
@@ -42,9 +43,20 @@ struct AnkiTodayNewView: View {
     @State private var showDone = false
     /// nil = 全部、それ以外はその種類だけ出す
     @State private var filter: AnkiQueue.TodayKind?
+    /// nil = 全科目、それ以外はその科目(いちばん上のデッキ)だけ出す
+    @State private var subjectFilter: String?
 
     private var mode: Mode { Mode(rawValue: modeRaw) ?? .cloze }
-    private var shownItems: [Item] { filter.map { kind in items.filter { $0.kind == kind } } ?? items }
+    private var shownItems: [Item] {
+        items.filter { item in
+            (filter.map { item.kind == $0 } ?? true) && (subjectFilter.map { item.subject == $0 } ?? true)
+        }
+    }
+    /// 科目の一覧(出てくる順)
+    private var subjects: [String] {
+        var seen = Set<String>()
+        return items.map(\.subject).filter { seen.insert($0).inserted }
+    }
     private var pending: [Item] { shownItems.filter { !done.contains($0.id) } }
     private var finished: [Item] { shownItems.filter { done.contains($0.id) } }
 
@@ -122,14 +134,25 @@ struct AnkiTodayNewView: View {
                     .font(.headline)
                 Spacer()
                 Menu {
-                    Picker("出す種類", selection: $filter) {
-                        Text("全部 \(items.count)").tag(AnkiQueue.TodayKind?.none)
-                        ForEach([AnkiQueue.TodayKind.new, .learning, .review], id: \.self) { kind in
-                            Text("\(kind.title) \(items.filter { $0.kind == kind }.count)").tag(Optional(kind))
+                    Section("種類") {
+                        Picker("種類", selection: $filter) {
+                            Text("全部の種類").tag(AnkiQueue.TodayKind?.none)
+                            ForEach([AnkiQueue.TodayKind.new, .learning, .review], id: \.self) { kind in
+                                Text("\(kind.title) \(items.filter { $0.kind == kind }.count)").tag(Optional(kind))
+                            }
+                        }
+                    }
+                    Section("科目") {
+                        Picker("科目", selection: $subjectFilter) {
+                            Text("全部の科目").tag(String?.none)
+                            ForEach(subjects, id: \.self) { subject in
+                                Text("\(subject) \(items.filter { $0.subject == subject }.count)").tag(Optional(subject))
+                            }
                         }
                     }
                 } label: {
-                    Label(filter?.title ?? "全部", systemImage: "line.3.horizontal.decrease.circle")
+                    Label(filterLabel, systemImage: filter == nil && subjectFilter == nil
+                          ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
                         .font(.subheadline.weight(.semibold))
                 }
             }
@@ -150,10 +173,18 @@ struct AnkiTodayNewView: View {
         }
     }
 
-    /// 「新規 5・学習中 3・復習 40」
+    /// しぼりこみボタンの文字(「全部」「民法・復習」など)
+    private var filterLabel: String {
+        let parts = [subjectFilter, filter?.title].compactMap { $0 }
+        return parts.isEmpty ? "全部" : parts.joined(separator: "・")
+    }
+
+    /// 「新規 5・学習中 3・復習 40」(しぼった科目の中で数える)
     private var kindSummary: String {
         [AnkiQueue.TodayKind.new, .learning, .review]
-            .map { kind in "\(kind.title) \(items.filter { $0.kind == kind }.count)" }
+            .map { kind in
+                "\(kind.title) \(items.filter { item in item.kind == kind && (subjectFilter.map { item.subject == $0 } ?? true) }.count)"
+            }
             .joined(separator: "・")
     }
 
@@ -296,6 +327,8 @@ struct AnkiTodayNewView: View {
         dayKey = key
         let notes = Dictionary(store.snapshot.notes.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let deckNames = Dictionary(store.snapshot.decks.map { ($0.id, $0.shortName) }, uniquingKeysWith: { a, _ in a })
+        let subjectOf = Dictionary(store.snapshot.decks.map { ($0.id, $0.name.components(separatedBy: "::").first ?? $0.name) },
+                                  uniquingKeysWith: { a, _ in a })
         let list: [Item] = queue.todayCards().compactMap { card, kind in
             guard let note = notes[card.noteId] else { return nil }
             let answer = AnkiHTML.splitMemo(note.back).answer
@@ -304,7 +337,8 @@ struct AnkiTodayNewView: View {
                         front: AnkiHTML.plain(note.front),
                         back: AnkiHTML.plain(answer),
                         backHTML: answer,
-                        kind: kind)
+                        kind: kind,
+                        subject: subjectOf[card.deckId] ?? "")
         }
         // 長いカード(120字以上)を先に。ほかは Anki に出る順のまま
         items = list.enumerated()
