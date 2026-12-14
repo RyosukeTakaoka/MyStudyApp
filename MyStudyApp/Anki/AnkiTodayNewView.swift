@@ -1,0 +1,316 @@
+import SwiftUI
+
+// 「今日覚えるカード」: その日の新規カードを、Anki を始める前にまとめて覚える画面。
+// Anki タブのデッキ一覧のいちばん上から開く。
+// 見せ方は 2 つで、上で切りかえる:
+//   全文   … 裏の答えをそのまま読む(区切って何も見ずに言う、のインプット用)
+//   穴抜き … 漢字・カタカナの言葉を穴にする。言ってから穴を押すと、その答えが見える(答え合わせ)
+struct AnkiTodayRoute: Hashable {}
+
+struct AnkiTodayNewView: View {
+    let store: AnkiStore
+
+    enum Mode: String, CaseIterable, Identifiable {
+        case full, cloze
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .full: "全文"
+            case .cloze: "穴抜き"
+            }
+        }
+    }
+
+    struct Item: Identifiable {
+        let id: UUID          // カードの id
+        let deckName: String
+        let front: String     // 表(文字だけ)
+        let back: String      // 裏の答え(文字だけ。メモは入れない)
+        let backHTML: String  // 文字にすると空になるとき(画像だけのカードなど)用
+        var isLong: Bool { back.count >= 120 }
+    }
+
+    @AppStorage("anki.today.mode") private var modeRaw = Mode.cloze.rawValue
+    /// 穴の量 1 = 少なめ、2 = ふつう、3 = 全部
+    @AppStorage("anki.today.clozeAmount") private var clozeAmount = 2
+
+    @State private var items: [Item] = []
+    @State private var dayKey = ""
+    @State private var done: Set<UUID> = []
+    @State private var revealed: [UUID: Set<Int>] = [:]
+    @State private var showDone = false
+
+    private var mode: Mode { Mode(rawValue: modeRaw) ?? .cloze }
+    private var pending: [Item] { items.filter { !done.contains($0.id) } }
+    private var finished: [Item] { items.filter { done.contains($0.id) } }
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 12) {
+                header
+                if items.isEmpty {
+                    ContentUnavailableView("今日の新規カードはありません",
+                                           systemImage: "checkmark.seal",
+                                           description: Text("新規の上限まで終わったか、新規がないデッキだけです。"))
+                }
+                ForEach(pending) { item in cardView(item) }
+                if !finished.isEmpty {
+                    DisclosureGroup(isExpanded: $showDone) {
+                        VStack(spacing: 12) {
+                            ForEach(finished) { item in cardView(item) }
+                        }
+                        .padding(.top, 8)
+                    } label: {
+                        Label("覚えた \(finished.count)枚", systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(.green)
+                    }
+                }
+            }
+            .padding()
+        }
+        .safeAreaInset(edge: .top) { controls }
+        .navigationTitle("今日覚えるカード")
+        .navigationBarTitleDisplayMode(.inline)
+        .environment(\.openURL, OpenURLAction { url in
+            guard url.scheme == "ankicloze",
+                  let id = UUID(uuidString: url.host() ?? ""),
+                  let n = Int(url.lastPathComponent) else { return .systemAction }
+            withAnimation(.easeOut(duration: 0.15)) { toggleBlank(id, n) }
+            return .handled
+        })
+        .onAppear { load() }
+    }
+
+    // MARK: 上の切りかえ
+
+    private var controls: some View {
+        VStack(spacing: 6) {
+            Picker("見せ方", selection: $modeRaw) {
+                ForEach(Mode.allCases) { Text($0.title).tag($0.rawValue) }
+            }
+            .pickerStyle(.segmented)
+            if mode == .cloze {
+                HStack(spacing: 8) {
+                    Spacer()
+                    Menu {
+                        Picker("穴の量", selection: $clozeAmount) {
+                            Text("少なめ").tag(1)
+                            Text("ふつう").tag(2)
+                            Text("全部").tag(3)
+                        }
+                    } label: {
+                        Label("穴の量: " + ["少なめ", "ふつう", "全部"][min(max(clozeAmount, 1), 3) - 1],
+                              systemImage: "slider.horizontal.3")
+                            .font(.caption.weight(.semibold))
+                    }
+                }
+            }
+        }
+        .padding(.horizontal)
+        .padding(.vertical, 8)
+        .background(.bar)
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("今日の新規 \(items.count)枚")
+                    .font(.headline)
+                Spacer()
+                Text("覚えた \(finished.count)/\(items.count)")
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            ProgressView(value: Double(finished.count), total: Double(max(items.count, 1)))
+                .tint(.green)
+            Text(tip)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var tip: String {
+        switch mode {
+        case .full:
+            "40〜60字ずつ区切って読み、目をはなして言う。つなげて言えたら全文を言う。長いカードが先です。"
+        case .cloze:
+            "穴に入る言葉を言ってから、穴を押して答え合わせ。もう一度押すと隠れます。"
+        }
+    }
+
+    // MARK: カード 1 枚
+
+    private func cardView(_ item: Item) -> some View {
+        let isDone = done.contains(item.id)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text(item.deckName)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                if item.isLong {
+                    Text("長い")
+                        .font(.caption2.weight(.bold))
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(Capsule().fill(Color.orange.opacity(0.2)))
+                        .foregroundStyle(.orange)
+                }
+                Text("\(item.back.count)字")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button {
+                    withAnimation { setDone(item.id, !isDone) }
+                } label: {
+                    Label("覚えた", systemImage: isDone ? "checkmark.circle.fill" : "circle")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(isDone ? Color.green : Color.secondary)
+                }
+                .buttonStyle(.borderless)
+            }
+            Text(item.front)
+                .font(.headline)
+                .fixedSize(horizontal: false, vertical: true)
+            Divider()
+            if item.back.isEmpty {
+                AnkiCardHTML(html: item.backHTML)
+            } else {
+                switch mode {
+                case .full:
+                    Text(item.back)
+                        .font(.body)
+                        .lineSpacing(4)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                case .cloze:
+                    clozeView(item)
+                }
+            }
+        }
+        .padding()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Color(.secondarySystemBackground)))
+    }
+
+    // MARK: 穴抜き
+
+    private func clozeView(_ item: Item) -> some View {
+        let pieces = AnkiCloze.pieces(item.back, amount: clozeAmount)
+        let blanks = pieces.compactMap(\.blank)
+        let shown = (revealed[item.id] ?? []).intersection(blanks)
+        return VStack(alignment: .leading, spacing: 8) {
+            Text(clozeText(item, pieces: pieces, shown: shown))
+                .font(.body)
+                .lineSpacing(6)
+                .fixedSize(horizontal: false, vertical: true)
+            if !blanks.isEmpty {
+                HStack {
+                    Text("見た穴 \(shown.count)/\(blanks.count)")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    if !shown.isEmpty {
+                        Button("穴を戻す") { withAnimation { revealed[item.id] = [] } }
+                            .font(.caption.weight(.semibold))
+                            .buttonStyle(.borderless)
+                    }
+                }
+            }
+        }
+    }
+
+    private func clozeText(_ item: Item, pieces: [AnkiCloze.Piece], shown: Set<Int>) -> AttributedString {
+        var out = AttributedString()
+        for piece in pieces {
+            guard let n = piece.blank else {
+                out += AttributedString(piece.text)
+                continue
+            }
+            let open = shown.contains(n)
+            var part = AttributedString(open ? piece.text : String(repeating: "＿", count: max(piece.text.count, 2)))
+            part.backgroundColor = open ? Color.yellow.opacity(0.35) : Color.accentColor.opacity(0.12)
+            part.foregroundColor = open ? Color.primary : Color.accentColor
+            part.font = Font.body.weight(.semibold)
+            // 押すと openURL に来て、その穴だけ開け閉めする
+            part.link = URL(string: "ankicloze://\(item.id.uuidString)/\(n)")
+            out += part
+        }
+        return out
+    }
+
+    private func toggleBlank(_ id: UUID, _ n: Int) {
+        var set = revealed[id] ?? []
+        if set.contains(n) { set.remove(n) } else { set.insert(n) }
+        revealed[id] = set
+    }
+
+    // MARK: 読みこみと「覚えた」の保存
+
+    private static let donePrefix = "anki.today.done."
+
+    private func load() {
+        let queue = store.queue()
+        let key = AnkiDay.key(of: queue.now)
+        dayKey = key
+        let list: [Item] = queue.todayNewCards().compactMap { card in
+            guard let note = store.note(for: card) else { return nil }
+            let answer = AnkiHTML.splitMemo(note.back).answer
+            return Item(id: card.id,
+                        deckName: store.deck(id: card.deckId)?.shortName ?? "",
+                        front: AnkiHTML.plain(note.front),
+                        back: AnkiHTML.plain(answer),
+                        backHTML: answer)
+        }
+        // 長いカード(120字以上)を先に。ほかは Anki に出る順のまま
+        items = list.enumerated()
+            .sorted { ($0.element.isLong ? 0 : 1, $0.offset) < ($1.element.isLong ? 0 : 1, $1.offset) }
+            .map(\.element)
+        let defaults = UserDefaults.standard
+        done = Set((defaults.stringArray(forKey: Self.donePrefix + key) ?? []).compactMap(UUID.init(uuidString:)))
+        // 前の日の「覚えた」は使わないので消す
+        for old in defaults.dictionaryRepresentation().keys where old.hasPrefix(Self.donePrefix) && old != Self.donePrefix + key {
+            defaults.removeObject(forKey: old)
+        }
+    }
+
+    private func setDone(_ id: UUID, _ on: Bool) {
+        if on { done.insert(id) } else { done.remove(id) }
+        UserDefaults.standard.set(done.map(\.uuidString), forKey: Self.donePrefix + dayKey)
+    }
+}
+
+// MARK: - 穴の作り方
+
+/// 漢字・カタカナ(と数字)が 2 字以上続くところを「言葉」とみて、穴にする
+enum AnkiCloze {
+    struct Piece {
+        let text: String
+        /// 穴の番号(穴でなければ nil)
+        let blank: Int?
+    }
+
+    private static let word = try? NSRegularExpression(pattern: "[\\p{Han}\\p{Katakana}ー々ヶ0-9０-９]{2,}")
+
+    /// amount: 1 = 3 つに 1 つ、2 = 2 つに 1 つ、3 = 全部
+    static func pieces(_ text: String, amount: Int) -> [Piece] {
+        guard let word else { return [Piece(text: text, blank: nil)] }
+        let ns = text as NSString
+        let matches = word.matches(in: text, range: NSRange(location: 0, length: ns.length))
+        let step = amount >= 3 ? 1 : (amount == 2 ? 2 : 3)
+        var pieces: [Piece] = []
+        var cursor = 0
+        for (k, match) in matches.enumerated() where k % step == 0 {
+            let r = match.range
+            if r.location > cursor {
+                pieces.append(Piece(text: ns.substring(with: NSRange(location: cursor, length: r.location - cursor)), blank: nil))
+            }
+            pieces.append(Piece(text: ns.substring(with: r), blank: k))
+            cursor = r.location + r.length
+        }
+        if cursor < ns.length {
+            pieces.append(Piece(text: ns.substring(from: cursor), blank: nil))
+        }
+        return pieces
+    }
+}
+

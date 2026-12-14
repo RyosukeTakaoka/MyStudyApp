@@ -2,9 +2,12 @@ import SwiftUI
 
 // 終わった日の「勉強した時間帯」の円グラフ。
 // 上が 0時(24時)で、時計回りに1日をぐるっと1周します。
-// 勉強した時間帯を科目の色で塗り、まん中に日付と合計時間を出します。
+// 外側の太い輪 = 実測(タイマー・Anki タブの記録)を科目の色で、
+// 内側の細い輪 = 予定 を同じ科目の色でうすく塗ります。まん中に日付と合計時間(実測)を出します。
 struct DayChartSection: View {
     let dayKey: String
+    /// その日の予定(内側の輪に描く)
+    var plans: [PlanItem] = []
     /// これが変わったら読み直す(今日の分を、タイマーを止めるたびに描き直すため)
     var refreshKey: Date? = nil
 
@@ -13,21 +16,27 @@ struct DayChartSection: View {
 
     var body: some View {
         Section("この日の勉強") {
-            if isLoading && timeline.segments.isEmpty {
+            if isLoading && timeline.segments.isEmpty && planSegments.isEmpty {
                 HStack {
                     Spacer()
                     ProgressView()
                     Spacer()
                 }
-            } else if timeline.segments.isEmpty {
+            } else if timeline.segments.isEmpty && planSegments.isEmpty {
                 Text("この日のタイマーの記録はありません")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             } else {
-                DayRingChart(dayKey: dayKey, timeline: timeline)
+                DayRingChart(dayKey: dayKey, timeline: shown)
                     .frame(maxWidth: 360)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 8)
+                DayRingLegend()
+                if timeline.segments.isEmpty {
+                    Text("この日のタイマーの記録はありません")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
 
                 // 科目ごとの合計
                 ForEach(timeline.subjectTotals) { total in
@@ -69,6 +78,16 @@ struct DayChartSection: View {
         .task(id: "\(dayKey)|\(refreshKey?.timeIntervalSince1970 ?? 0)") { await load() }
     }
 
+    /// 予定の輪(予定を直したら、読み直さなくてもすぐ描き直す)
+    private var planSegments: [TimelineSegment] { DayTimeline.planSegments(items: plans, dayKey: dayKey) }
+
+    /// 描く形(実測は読みこんだもの、予定は今の予定)
+    private var shown: DayTimeline {
+        var t = timeline
+        t.planSegments = planSegments
+        return t
+    }
+
     /// iPhone に残っている記録を先に出し、サーバーの記録(この機能を入れる前の分など)を足す
     private func load() async {
         isLoading = true
@@ -96,19 +115,35 @@ struct DayRingChart: View {
             let size = min(proxy.size.width, proxy.size.height)
             let center = CGPoint(x: proxy.size.width / 2, y: proxy.size.height / 2)
             let outer = size / 2 - 22            // 外側に時刻の数字を書く分あける
-            let inner = outer * 0.48
+            let planInner = outer * 0.48         // 予定の輪(内側・細い)
+            let planOuter = planInner + (outer - planInner) * 0.28
+            let inner = planOuter + 3            // 実測の輪(外側・太い)。予定とのあいだを少しあける
             let laneWidth = (outer - inner) / CGFloat(timeline.laneCount)
 
             ZStack {
-                // 1日ぶんの、うすい灰色の輪
+                // 1日ぶんの、うすい灰色の輪(実測・予定)
                 ringPath(center: center, inner: inner, outer: outer, from: 0, to: 1440)
                     .fill(Color.secondary.opacity(0.12))
+                ringPath(center: center, inner: planInner, outer: planOuter, from: 0, to: 1440)
+                    .fill(Color.secondary.opacity(0.06))
+
+                // 予定(内側・うすい色)
+                ForEach(timeline.planSegments) { segment in
+                    ringPath(center: center, inner: planInner, outer: planOuter,
+                             from: segment.startMinute, to: segment.endMinute)
+                        .fill(SubjectStyle.color(for: segment.subject).opacity(0.3))
+                        .overlay {
+                            ringPath(center: center, inner: planInner, outer: planOuter,
+                                     from: segment.startMinute, to: segment.endMinute)
+                                .stroke(Color(uiColor: .systemBackground), lineWidth: 1)
+                        }
+                }
 
                 // 1時間ごとの細い線
                 ForEach(0..<24, id: \.self) { hour in
                     Path { path in
                         let angle = Self.angle(minute: Double(hour * 60))
-                        path.move(to: Self.point(center: center, radius: inner, angle: angle))
+                        path.move(to: Self.point(center: center, radius: planInner, angle: angle))
                         path.addLine(to: Self.point(center: center, radius: outer, angle: angle))
                     }
                     .stroke(Color.secondary.opacity(hour % 6 == 0 ? 0.35 : 0.15), lineWidth: hour % 6 == 0 ? 1 : 0.5)
@@ -162,7 +197,7 @@ struct DayRingChart: View {
         }
         .aspectRatio(1, contentMode: .fit)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(DayKey.displayText(dayKey))の勉強 合計\(NowNext.durationText(timeline.totalMinutes))")
+        .accessibilityLabel("\(DayKey.displayText(dayKey))の勉強 合計\(NowNext.durationText(timeline.totalMinutes))。外側が実測、内側が予定")
     }
 
     /// 0時からの分数 → 角度(上が 0時、時計回り)
@@ -184,6 +219,28 @@ struct DayRingChart: View {
             path.addArc(center: center, radius: outer, startAngle: start, endAngle: end, clockwise: false)
             path.addArc(center: center, radius: inner, startAngle: end, endAngle: start, clockwise: true)
             path.closeSubpath()
+        }
+    }
+}
+
+/// 円グラフの見かた(外側 = 実測、内側 = 予定)
+struct DayRingLegend: View {
+    var body: some View {
+        HStack(spacing: 16) {
+            item(opacity: 0.85, height: 10, text: "外側: 実測")
+            item(opacity: 0.3, height: 5, text: "内側(うすい色): 予定")
+        }
+        .font(.caption2)
+        .foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity)
+    }
+
+    private func item(opacity: Double, height: CGFloat, text: String) -> some View {
+        HStack(spacing: 5) {
+            RoundedRectangle(cornerRadius: 2)
+                .fill(Color.accentColor.opacity(opacity))
+                .frame(width: 18, height: height)
+            Text(text)
         }
     }
 }

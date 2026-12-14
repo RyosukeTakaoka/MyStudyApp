@@ -26,7 +26,10 @@ struct SubjectTotal: Equatable, Identifiable {
 // 1日ぶんのタイマーの記録から、円グラフに描く形を作る計算。
 // (画面の部品から分けて、テストできるようにしている)
 struct DayTimeline: Equatable {
+    /// 実測(タイマー・Anki タブの記録)。円グラフの外側に描く
     var segments: [TimelineSegment]
+    /// 予定(時間つきの予定)。円グラフの内側に、うすい色で描く
+    var planSegments: [TimelineSegment] = []
     /// 輪の数(同時に動いていたタイマーの数の最大)
     var laneCount: Int
     /// 勉強した合計(分)。同時に動かしていた時間は1回だけ数える。生活の時間(食事・移動など)は入れない
@@ -35,7 +38,20 @@ struct DayTimeline: Equatable {
 
     static let empty = DayTimeline(segments: [], laneCount: 1, totalMinutes: 0, subjectTotals: [])
 
-    static func build(sessions: [StudySession], dayKey: String, calendar: Calendar = DayKey.gregorian()) -> DayTimeline {
+    /// その日の予定(時間つき)を、内側の輪に描く形にする。時刻の無いやること・睡眠の行は入れない
+    static func planSegments(items: [PlanItem], dayKey: String) -> [TimelineSegment] {
+        items
+            .filter { $0.date == dayKey && $0.isBlock && !$0.isSleep }
+            .compactMap { item -> TimelineSegment? in
+                guard let start = item.startMinutes, let end = item.endMinutes, end > start else { return nil }
+                return TimelineSegment(id: item.id, startMinute: Double(start), endMinute: Double(end),
+                                       title: item.title, subject: item.subject, lane: 0)
+            }
+            .sorted { ($0.startMinute, $0.endMinute) < ($1.startMinute, $1.endMinute) }
+    }
+
+    static func build(sessions: [StudySession], plans: [PlanItem] = [], dayKey: String,
+                      calendar: Calendar = DayKey.gregorian()) -> DayTimeline {
         guard let dayStart = DayKey.date(dayKey: dayKey, minutes: 0, calendar: calendar),
               let dayEnd = DayKey.date(dayKey: DayKey.adding(1, to: dayKey, calendar: calendar), minutes: 0, calendar: calendar)
         else { return .empty }
@@ -107,7 +123,8 @@ struct DayTimeline: Equatable {
             subjectTotals.append(SubjectTotal(subject: "生活", minutes: Int(lifeMinutes.rounded()), isStudy: false))
         }
 
-        return DayTimeline(segments: segments, laneCount: max(1, laneEnds.count),
+        return DayTimeline(segments: segments, planSegments: planSegments(items: plans, dayKey: dayKey),
+                           laneCount: max(1, laneEnds.count),
                            totalMinutes: Int(total.rounded()), subjectTotals: subjectTotals)
     }
 

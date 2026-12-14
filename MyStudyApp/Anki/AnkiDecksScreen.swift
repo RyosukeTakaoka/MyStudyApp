@@ -29,6 +29,9 @@ struct AnkiDecksScreen: View {
             .navigationDestination(for: UUID.self) { deckId in
                 AnkiStudyView(store: store, deckId: deckId)
             }
+            .navigationDestination(for: AnkiTodayRoute.self) { _ in
+                AnkiTodayNewView(store: store)
+            }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { syncStatus }
                 ToolbarItem(placement: .topBarTrailing) {
@@ -88,6 +91,19 @@ struct AnkiDecksScreen: View {
         return List {
             if let problem = store.problem {
                 Text(problem).font(.footnote).foregroundStyle(.orange)
+            }
+            // Anki を始める前に、今日の新規カードをまとめて覚える場所
+            NavigationLink(value: AnkiTodayRoute()) {
+                Label {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("今日覚えるカード").font(.headline)
+                        Text("今日の新規 \(queue.todayNewCards().count)枚を、Anki の前に覚える")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                } icon: {
+                    Image(systemName: "text.book.closed.fill").foregroundStyle(.orange)
+                }
             }
             ForEach(visibleDecks) { deck in
                 let hasChildren = names.contains { $0.hasPrefix(deck.name + "::") }

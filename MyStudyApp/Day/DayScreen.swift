@@ -370,7 +370,7 @@ struct DayScreen: View {
     private var chartSection: some View {
         if store.selectedDate <= store.today {
             // 今日の分は、タイマーを止めて同期するたびに描き直す
-            DayChartSection(dayKey: store.selectedDate, refreshKey: store.lastSyncSucceededAt)
+            DayChartSection(dayKey: store.selectedDate, plans: store.blocks, refreshKey: store.lastSyncSucceededAt)
         }
     }
 

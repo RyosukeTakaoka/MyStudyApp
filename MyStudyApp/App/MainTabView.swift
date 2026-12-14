@@ -105,11 +105,16 @@ struct MainTabView: View {
 
     // MARK: - Anki タブ → 円グラフ・予定の完了
 
-    /// Anki タブを開いていて、アプリが前に出ているあいだだけ数える。やめたら記録を残す
+    /// Anki タブを開いていて、アプリが前に出ているあいだだけ数える。やめたら記録を残す。
+    /// 勉強の予定のタイマーが動いているあいだは数えない(タイマーの記録と同じ時間を、二重に数えないため)
     private func updateAnkiRecording(tab newTab: Tab? = nil, now: Date = Date()) {
         let isOpen = (newTab ?? tab) == .anki && appIsActive
-        guard isOpen else {
-            if let session = ankiRecorder.finish(at: now) { dayStore.recordSession(session) }
+        // 今日・ウィジェット・ほかの端末で動かしているタイマーも、保存してある場所から読む
+        let timerStart = AnkiTimeRecorder.studyTimerStart(TimerWidgetKind.savedTimers())
+        guard isOpen, timerStart == nil else {
+            // タイマーが途中で始まっていたら、そこまでを記録にする(重なる分は残さない)
+            let end = timerStart.map { min($0, now) } ?? now
+            if let session = ankiRecorder.finish(at: end) { dayStore.recordSession(session) }
             return
         }
         dayStore.refreshToday()
