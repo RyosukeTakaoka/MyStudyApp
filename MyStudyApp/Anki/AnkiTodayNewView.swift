@@ -201,7 +201,7 @@ struct AnkiTodayNewView: View {
         case .full:
             "40〜60字ずつ区切って読み、目をはなして言う。つなげて言えたら全文を言う。長いカードが先です。"
         case .cloze:
-            "穴に入る言葉を言ってから、穴を押して答え合わせ。もう一度押すと隠れます。苦手だと思った穴は、下の言葉を押して ★ をつけると、次にこのカードが出たときも ★ つきの穴になります。"
+            "穴に入る言葉を言ってから、穴を押して答え合わせ。もう一度押すと隠れます。苦手だと思った穴は、開けたときに下に出る言葉を押して ★ をつけると、次にこのカードが出たときも ★ つきの穴になります(★ を外すときも、その穴を開けてから押します)。"
         }
     }
 
@@ -279,10 +279,11 @@ struct AnkiTodayNewView: View {
         let pieces = AnkiCloze.pieces(item.back, amount: clozeAmount, marked: marked)
         let blanks = pieces.compactMap(\.blank)
         let shown = (revealed[item.id] ?? []).intersection(blanks)
-        // ★ をつけられる言葉: 答えを見た穴と、もう ★ がついている穴
+        // ★ をつけ外しできる言葉: 答えを見た(開けた)穴だけ。
+        // 閉じている穴の言葉はここに出さない(出すと答えが見えてしまうので)
         let markable = pieces.filter { piece in
             guard let n = piece.blank else { return false }
-            return shown.contains(n) || marked.contains(piece.clozeWord)
+            return shown.contains(n)
         }
         return VStack(alignment: .leading, spacing: 8) {
             Text(clozeText(item, pieces: pieces, shown: shown, marked: marked))
