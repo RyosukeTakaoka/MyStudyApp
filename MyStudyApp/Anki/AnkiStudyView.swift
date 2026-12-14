@@ -78,16 +78,10 @@ struct AnkiStudyView: View {
                 finishedView
             }
         }
-        .safeAreaInset(edge: .top, spacing: 0) {
-            AnkiStreakBar(streak: streak, now: streakNow, bounce: streakBounce)
-                .padding(.horizontal)
-                .padding(.vertical, 6)
-                .background(.bar)
-        }
         .overlay(alignment: .top) {
             if let toast {
                 AnkiStreakToast(text: toast.text, systemImage: toast.systemImage, color: toast.color)
-                    .padding(.top, 70)
+                    .padding(.top, 8)
                     .allowsHitTesting(false)
                     .id(toast.id)
             }
@@ -152,7 +146,11 @@ struct AnkiStudyView: View {
                 Label("リーチ", systemImage: "exclamationmark.triangle.fill")
                     .font(.caption).foregroundStyle(.orange)
             }
-            cardTimer
+            // 3 分タイマーのすぐ上に、同じ見た目で「連続」と「自己ベスト」
+            VStack(alignment: .trailing, spacing: 2) {
+                AnkiStreakBar(streak: streak, now: streakNow, bounce: streakBounce)
+                cardTimer
+            }
         }
     }
 
