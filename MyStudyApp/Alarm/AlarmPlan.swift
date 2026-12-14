@@ -25,7 +25,7 @@ struct AlarmSession: Equatable, Sendable, Identifiable {
     var day: String
     /// 鳴らす時刻(1回目・2回目…)。止めずにいたときの、はじめの予定
     var fireDates: [Date]
-    /// 「止める」を押したあと、次に鳴らす時刻(スヌーズ)。nil = まだ一度も止めていない
+    /// 「スヌーズ」を押したあと、次に鳴らす時刻。nil = まだ一度も押していない
     var resumeAt: Date? = nil
 
     var id: String { Self.makeId(kind: kind, day: day) }
@@ -33,14 +33,16 @@ struct AlarmSession: Equatable, Sendable, Identifiable {
     var end: Date { fireDates.last ?? .distantPast }
 
     /// これから実際に鳴らす時刻。
-    /// 止めたことがあれば「止めた時刻 + 間隔」から同じ間隔で、最後の回(end)まで。
-    /// まだ止めていなければ、はじめの予定のまま
+    /// スヌーズを押したことがあれば「押した時刻 + 間隔」から同じ間隔で、最後の回(end)の少しあと(grace)まで。
+    /// (パスワードの画面を出すのも end + grace までなので、それに合わせる)
+    /// まだ押していなければ、はじめの予定のまま
     var pendingFires: [Date] {
         guard let resumeAt else { return fireDates }
         let interval = AlarmPlanner.interval(for: kind)
+        let last = end.addingTimeInterval(AlarmPlanner.grace)
         var result: [Date] = []
         var fire = resumeAt
-        while fire <= end {
+        while fire <= last {
             result.append(fire)
             fire = fire.addingTimeInterval(interval)
         }
@@ -75,7 +77,7 @@ struct AlarmPlanSettings: Equatable, Sendable {
     var presence: HomePresence = .unknown
     /// パスワードで止めた回("wake|2026-12-10" の形)
     var dismissed: Set<String> = []
-    /// 「止める」を押した回と、次に鳴らす時刻(スヌーズ)。キーは dismissed と同じ形
+    /// 「スヌーズ」を押した回と、次に鳴らす時刻。キーは dismissed と同じ形
     var snoozedUntil: [String: Date] = [:]
 }
 
@@ -88,10 +90,6 @@ enum AlarmPlanner {
     static let leaveCount = 13
     /// 最後に鳴ってから、この時間まではパスワードの画面を出す
     static let grace: TimeInterval = 10 * 60
-    /// 1つの回につき、iPhone に先に予約しておく数(これから鳴る分)。
-    /// AlarmKit は、たくさん続けて予約すると鳴らないことがある(Apple の説明)ので、少しだけにする。
-    /// 「止める」を押すたびに、次の分を予約し直す
-    static let upcomingPerSession = 6
     /// 行き先の目印
     static let leaveKeyword = "TAC"
 
@@ -183,7 +181,7 @@ enum AlarmPlanner {
         kind == .wake ? wakeInterval : leaveInterval
     }
 
-    /// 「止める」を押したあと、次に鳴らす時刻(押した時刻 + 間隔)
+    /// 「スヌーズ」を押したあと、次に鳴らす時刻(押した時刻 + 間隔)
     static func resumeDate(stoppedAt: Date, kind: AlarmKind) -> Date {
         stoppedAt.addingTimeInterval(interval(for: kind))
     }
@@ -230,23 +228,24 @@ enum AlarmPlanner {
             }
     }
 
-    /// iPhone に予約するアラーム。少し前に鳴った分も入れておく(鳴っている最中のものを消さないため)。
-    /// これから鳴る分は、1つの回につき upcomingPerSession 個まで
+    /// iPhone に予約するアラーム。1つの回につき、予約するのは「次に鳴る1回」だけ。
+    ///
+    /// AlarmKit では、鳴っているアラームがあるときに次のアラームの時刻が来ると、
+    /// 両方とも音が消えてしまう(鳴っている扱いのまま無音になる)。
+    /// だから、同じ回のアラームを重ねて予約しない:
+    /// ・もう鳴った分(止めていない分)があれば、それは消さずに残し、次の分は予約しない
+    ///   (止めずに放っておくと、1回目がずっと鳴り続ける)
+    /// ・「スヌーズ」を押したら、押した時刻 + 間隔 の1回を予約する(alarmStopped)
     static func alarms(for sessions: [AlarmSession], now: Date) -> [PlannedAlarm] {
         sessions.flatMap { session -> [PlannedAlarm] in
-            var upcoming = 0
-            var result: [PlannedAlarm] = []
-            for (index, fire) in session.pendingFires.enumerated() {
-                guard fire.addingTimeInterval(grace) >= now else { continue }
-                if fire > now {
-                    guard upcoming < upcomingPerSession else { break }
-                    upcoming += 1
-                }
+            let fires = Array(session.pendingFires.enumerated())
+            let past = fires.filter { $0.element <= now }
+            let chosen = past.isEmpty ? Array(fires.prefix(1)) : past
+            return chosen.map { index, fire in
                 let key = "\(session.id)|\(index)|\(Int(fire.timeIntervalSince1970))"
-                result.append(PlannedAlarm(id: stableUUID(key), sessionId: session.id, kind: session.kind,
-                                           day: session.day, fire: fire, index: index))
+                return PlannedAlarm(id: stableUUID(key), sessionId: session.id, kind: session.kind,
+                                    day: session.day, fire: fire, index: index)
             }
-            return result
         }
     }
 
