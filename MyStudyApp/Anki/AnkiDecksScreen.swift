@@ -32,6 +32,9 @@ struct AnkiDecksScreen: View {
             .navigationDestination(for: AnkiTodayRoute.self) { _ in
                 AnkiTodayNewView(store: store)
             }
+            .navigationDestination(for: AnkiChildrenRoute.self) { _ in
+                AnkiChildrenListView(store: store)
+            }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { syncStatus }
                 ToolbarItem(placement: .topBarTrailing) {
@@ -103,6 +106,17 @@ struct AnkiDecksScreen: View {
                     }
                 } icon: {
                     Image(systemName: "text.book.closed.fill").foregroundStyle(.orange)
+                }
+            }
+            // 子カードを覚えている親(自分の苦手)
+            if !store.pausedParents.isEmpty {
+                NavigationLink(value: AnkiChildrenRoute()) {
+                    Label {
+                        Text("子カードを覚えている親: \(store.pausedParents.count) 枚")
+                            .font(.subheadline)
+                    } icon: {
+                        Image(systemName: "square.split.2x1").foregroundStyle(.orange)
+                    }
                 }
             }
             ForEach(visibleDecks) { deck in

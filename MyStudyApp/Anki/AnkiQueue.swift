@@ -8,6 +8,8 @@ import Foundation
 // ・今日すでに出した新規・復習の数は、今日の答えの記録から数える(取り消したものは数えない)
 // ・出す順: 時刻が来た学習中のカード → 復習(期日の古い順) → 新規(位置の小さい順) → 少し先の学習中のカード
 //   (プリセットの「1 周目は Again を最後に」がオンなら: 復習 → 新規 → 学習中のカード)
+// ・子カード: 子を覚えているあいだの親(parent_paused)と、親に戻ったあとの子(resting)は出さない。
+//   子カードの新規は上限に数えず、作った日から出す(ほかの新規より先に、順番どおり)
 struct AnkiQueue {
     var decks: [AnkiDeck]
     var presets: [UUID: AnkiPreset]
@@ -42,6 +44,8 @@ struct AnkiQueue {
 
     private func isAvailable(_ card: AnkiCard) -> Bool {
         if card.state.suspended { return false }
+        if card.state.parentPaused { return false }
+        if card.isChild, card.state.childState == AnkiCardState.childResting { return false }
         if let buried = card.state.buriedUntil, buried >= todayKey { return false }
         return true
     }
@@ -80,9 +84,17 @@ struct AnkiQueue {
         return takeWithinLimits(candidates, selected: selected, byId: byId, done: done, limit: reviewLimit)
     }
 
-    /// 今日出す新規。上限を守った分だけ
+    /// 子カードの id(今日の新規の数に入れないため)
+    private var childIds: Set<UUID> { Set(cards.filter(\.isChild).map(\.id)) }
+
+    /// 今日出す新規。上限を守った分だけ(子カードは上限に数えず、全部・先に出す)
     private func newCards(in selected: AnkiDeck, ids: Set<UUID>, byId: [UUID: AnkiDeck]) -> [AnkiCard] {
-        let candidates = cards.filter { ids.contains($0.deckId) && isAvailable($0) && $0.state.stage == .new }
+        let all = cards.filter { ids.contains($0.deckId) && isAvailable($0) && $0.state.stage == .new }
+        let kids = all.filter(\.isChild).sorted {
+            ($0.parentCardId?.uuidString ?? "", $0.childOrder ?? Int.max, $0.id.uuidString)
+                < ($1.parentCardId?.uuidString ?? "", $1.childOrder ?? Int.max, $1.id.uuidString)
+        }
+        let candidates = all.filter { !$0.isChild }
         let byPosition = preset(for: selected).newGatherPriority == 1
         let sorted = candidates.sorted {
             if !byPosition {
@@ -91,8 +103,9 @@ struct AnkiQueue {
             }
             return ($0.newPosition ?? Int.max, $0.id.uuidString) < ($1.newPosition ?? Int.max, $1.id.uuidString)
         }
-        let done = validToday.filter { $0.beforeStage == .new }
-        return takeWithinLimits(sorted, selected: selected, byId: byId, done: done, limit: newLimit)
+        let children = childIds
+        let done = validToday.filter { $0.beforeStage == .new && !($0.cardId.map { children.contains($0) } ?? false) }
+        return kids + takeWithinLimits(sorted, selected: selected, byId: byId, done: done, limit: newLimit)
     }
 
     /// 候補を前から見て、道のりのどのデッキも上限を超えない分だけ取る
@@ -149,6 +162,8 @@ struct AnkiQueue {
         var result: [(card: AnkiCard, kind: TodayKind)] = []
         for review in validToday.sorted(by: { $0.reviewedAt < $1.reviewedAt }) {
             guard let id = review.cardId, let card = cardById[id], seen.insert(id).inserted else { continue }
+            // 子を覚えているあいだの親・休んでいる子は出さない
+            if card.state.parentPaused || (card.isChild && card.state.childState == AnkiCardState.childResting) { continue }
             let kind: TodayKind = switch review.beforeStage {
             case .new?: .new
             case .learning?, .relearning?: .learning

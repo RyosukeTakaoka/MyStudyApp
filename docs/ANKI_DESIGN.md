@@ -238,3 +238,56 @@ Mac の Anki ──(移行スクリプト scripts/anki_migrate/)──▶ Supaba
 - Mac の Anki の本物に書きこむ・カードを消す・一時停止する
 - 秘密の鍵をリポジトリに入れる
 - `anki_reviews` を消す・書きかえる(取り消しは「取り消し」の行を足す)
+
+---
+
+## 12. 子カード(2026-12-15 追加)
+
+長いカードを、答えの一部ずつの **子カード** に分けて覚え、覚えたら **親カード** に戻るしくみ。
+マイグレーション: `supabase/migrations/20261215010000_anki_child_cards.sql`(今あるテーブルには **列を足すだけ**)
+
+### 12.1 決まり
+
+| | いつ | 何が起きるか |
+|---|---|---|
+| ① | 親で「もう一度」が **2 回続いた**(ちょうど 2 回目のときだけ) | 「子カードを作りますか?」とすすめる。**自動では作らない** |
+| ② | 子を作った・下書きを子にした | 親は休み(`parent_paused`)。**親の FSRS は変えない** |
+| ③ | 一時停止していない子が全部 `review` で、間隔が **2 日以上** | 親が **次の日** に戻る(親は `due` だけ変わる) |
+| ④ | 親が戻った | 子は休み(`child_state = 'resting'`) |
+| ⑤ | 戻った親でまた「もう一度」が 2 回続いた | 休みの子がその日に戻る(`due` を今日・今に)。親はまた休み |
+| ⑥ | 子の作り方 | 親の答えをなぞって選ぶ / 前に分けた下書きを使う |
+
+「2 回」「2 日」は `anki_presets.child_suggest_again_streak` / `child_graduate_interval_days`(初期 2)。
+
+### 12.2 列
+
+- `anki_cards`: `parent_card_id`・`child_order`・`child_state`(null / `active` / `resting`)・`parent_paused`・
+  `draft_parent_card_id`・`again_streak`
+- `again_streak` をカードの状態に持つのは、取り消し(undo)で前の値に自然に戻せるようにするため。
+  マイグレーションでは、今までの答えの最後から続く「もう一度」の数で埋める(取り消した答え・手で変えた行は数えない)
+- 下書き: `anki_change_log` の `function = 'split_card'`(`args.original_card_id` と、順番どおりの `args.part_card_ids`)から
+  `draft_parent_card_id`・`child_order` を埋める。同じ元カードは新しい記録を使う。`reorder_copy` は使わない
+
+### 12.3 だれが決めるか(オフラインでも動くように)
+
+- 親が休む・戻る、子が休む・戻る、の判定は **アプリ**(`AnkiFamily.afterAnswer`)がする。オフラインでもすぐ画面に出るように
+- アプリは答えを送るとき(`anki_submit_reviews`)に、`family: [{card_id, before, after}]` を付ける
+- サーバー(`anki_apply_family`)は、その中の **`parent_paused`・`child_state`・`again_streak`・`due_at`・`due_day` だけ** を書く。
+  stability・difficulty・間隔・reps・lapses・stage は、送られてきても無視する(親の FSRS を守るため)
+- その答えより新しい変更がもうカードにあるとき(`state_changed_at` がそれより後)は、古い変更として飛ばす
+- 取り消しは、`family` の前と後を入れかえて送る
+- 子を作る(`anki_app_make_children`)・下書きを使う(`anki_app_use_drafts`)は、アプリが作った id で送るので、
+  何回送っても同じ結果(2 回目は `exists` / 0 枚)。送る順番は、答えと時刻の順にまぜる
+
+### 12.4 出題と数
+
+- 休みの親・休みの子は出さない(`anki_decks`・`anki_forecast`・`is:due`・アプリの出題・「今日覚える」すべて)
+- 子の新規はデッキの新規の上限に数えない(先に出す。子どうしは親・`child_order` の順)。子の答えも「今日の新規の数」に数えない
+
+### 12.5 やらないこと(この機能で)
+
+- `anki_reviews` を消す・書きかえる
+- 子のために親の FSRS の記録を変える
+- ユーザーが自分で一時停止したカードを自動で再開する(下書きを子にするのはユーザーの操作なので、そのときだけ再開)
+- 子カードを自動で作る
+- 孫(子の子)。子カードには「子カードに分ける」を出さない

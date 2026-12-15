@@ -63,6 +63,16 @@ struct AnkiPreset: Codable, Equatable, Identifiable, Sendable {
     /// その日の 1 周目(今日の復習と新規をすべて 1 回ずつ出し終えるまで)は、学習中のカードを出さない。
     /// 「もう一度」を押したカードは 1 周目の最後にまとめて出る。2 周目からは再学習ステップ(10 分など)どおり
     var againAfterFirstPass: Bool = false
+    /// 子カード: 「もう一度」が何回続いたら子カードをすすめるか(子があれば、子をもう一度出す)。
+    /// nil = サーバーに列がまだ無い(SQL 20261215010000_anki_child_cards.sql を実行していない)
+    var childSuggestAgainStreak: Int?
+    /// 子カード: 子が全部「復習」になり、間隔がこの日数以上になったら、親が次の日に戻る
+    var childGraduateIntervalDays: Int?
+
+    /// 子カードをすすめる「もう一度」の回数(初期値 2)
+    var childAgainThreshold: Int { max(childSuggestAgainStreak ?? 2, 1) }
+    /// 親が戻る、子の間隔の日数(初期値 2)
+    var childGraduateDays: Int { max(childGraduateIntervalDays ?? 2, 1) }
 
     enum CodingKeys: String, CodingKey {
         case id, name
@@ -79,6 +89,8 @@ struct AnkiPreset: Codable, Equatable, Identifiable, Sendable {
         case reviewOrder = "review_order"
         case newMix = "new_mix"
         case againAfterFirstPass = "again_after_first_pass"
+        case childSuggestAgainStreak = "child_suggest_again_streak"
+        case childGraduateIntervalDays = "child_graduate_interval_days"
     }
 
     /// プリセットが無いデッキに使う値(Anki の初期設定と同じ)
@@ -108,6 +120,8 @@ extension AnkiPreset {
         reviewOrder = try c.decode(Int.self, forKey: .reviewOrder)
         newMix = try c.decode(Int.self, forKey: .newMix)
         againAfterFirstPass = try c.decodeIfPresent(Bool.self, forKey: .againAfterFirstPass) ?? false
+        childSuggestAgainStreak = try c.decodeIfPresent(Int.self, forKey: .childSuggestAgainStreak)
+        childGraduateIntervalDays = try c.decodeIfPresent(Int.self, forKey: .childGraduateIntervalDays)
     }
 }
 
@@ -170,6 +184,15 @@ struct AnkiCardState: Codable, Equatable, Sendable {
     var reps: Int = 0
     var lapses: Int = 0
     var learningStep: Int = 0
+    /// 親カード: 子を覚えているあいだの休み(ユーザーの一時停止とは別)
+    var parentPaused = false
+    /// 子カード: "active"(出す)/ "resting"(親に戻ったので休み)。子でなければ nil
+    var childState: String?
+    /// 「もう一度」が何回続いているか(ほかのボタンで 0 にもどる)
+    var againStreak = 0
+
+    static let childActive = "active"
+    static let childResting = "resting"
 
     enum CodingKeys: String, CodingKey {
         case stage, suspended, reps, lapses, stability, difficulty
@@ -179,6 +202,9 @@ struct AnkiCardState: Codable, Equatable, Sendable {
         case intervalDays = "interval_days"
         case lastReviewAt = "last_review_at"
         case learningStep = "learning_step"
+        case parentPaused = "parent_paused"
+        case childState = "child_state"
+        case againStreak = "again_streak"
     }
 
     init(stage: AnkiStage) { self.stage = stage }
@@ -197,6 +223,9 @@ struct AnkiCardState: Codable, Equatable, Sendable {
         reps = try c.decodeIfPresent(Int.self, forKey: .reps) ?? 0
         lapses = try c.decodeIfPresent(Int.self, forKey: .lapses) ?? 0
         learningStep = try c.decodeIfPresent(Int.self, forKey: .learningStep) ?? 0
+        parentPaused = try c.decodeIfPresent(Bool.self, forKey: .parentPaused) ?? false
+        childState = try c.decodeIfPresent(String.self, forKey: .childState)
+        againStreak = try c.decodeIfPresent(Int.self, forKey: .againStreak) ?? 0
     }
 
     // null の列も書く(サーバーで「期日なし」にするため)
@@ -214,6 +243,19 @@ struct AnkiCardState: Codable, Equatable, Sendable {
         try c.encode(reps, forKey: .reps)
         try c.encode(lapses, forKey: .lapses)
         try c.encode(learningStep, forKey: .learningStep)
+        try c.encode(parentPaused, forKey: .parentPaused)
+        try c.encode(childState, forKey: .childState)
+        try c.encode(againStreak, forKey: .againStreak)
+    }
+
+    /// 親・子の変化で変わる項目(休み・子の状態・もう一度の回数・出る日時)だけを、other から写す。
+    /// FSRS の記録(段階・S・D・間隔など)は写さない(サーバーの anki_apply_family と同じ)
+    mutating func takeFamilyFields(from other: AnkiCardState) {
+        parentPaused = other.parentPaused
+        childState = other.childState
+        againStreak = other.againStreak
+        dueAt = other.dueAt
+        dueDay = other.dueDay
     }
 }
 
@@ -227,19 +269,34 @@ struct AnkiCard: Codable, Equatable, Identifiable, Sendable {
     var decay: Double?
     var version: Int
     var state: AnkiCardState
+    /// 子カードなら、親のカード
+    var parentCardId: UUID?
+    /// 子の順番(A1 = 1、A2 = 2 …)。下書きにも入っている
+    var childOrder: Int?
+    /// 12/12〜14 に分けた小さいカード(下書き)なら、元のカード
+    var draftParentCardId: UUID?
 
     enum CodingKeys: String, CodingKey {
         case id, ord, flag, decay, version
         case noteId = "note_id"
         case deckId = "deck_id"
         case newPosition = "new_position"
+        case parentCardId = "parent_card_id"
+        case childOrder = "child_order"
+        case draftParentCardId = "draft_parent_card_id"
     }
 
     init(id: UUID, noteId: UUID, deckId: UUID, ord: Int = 0, flag: Int = 0, newPosition: Int? = nil,
-         decay: Double? = nil, version: Int = 0, state: AnkiCardState) {
+         decay: Double? = nil, version: Int = 0, state: AnkiCardState,
+         parentCardId: UUID? = nil, childOrder: Int? = nil, draftParentCardId: UUID? = nil) {
         self.id = id; self.noteId = noteId; self.deckId = deckId; self.ord = ord; self.flag = flag
         self.newPosition = newPosition; self.decay = decay; self.version = version; self.state = state
+        self.parentCardId = parentCardId; self.childOrder = childOrder; self.draftParentCardId = draftParentCardId
     }
+
+    var isChild: Bool { parentCardId != nil }
+    /// まだ子にしていない下書き
+    var isDraft: Bool { draftParentCardId != nil && parentCardId == nil }
 
     // カードの状態の列は、同じ行の中にならんでいるので、同じところから読む
     init(from decoder: Decoder) throws {
@@ -252,6 +309,9 @@ struct AnkiCard: Codable, Equatable, Identifiable, Sendable {
         newPosition = try c.decodeIfPresent(Int.self, forKey: .newPosition)
         decay = try c.decodeIfPresent(Double.self, forKey: .decay)
         version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 0
+        parentCardId = try c.decodeIfPresent(UUID.self, forKey: .parentCardId)
+        childOrder = try c.decodeIfPresent(Int.self, forKey: .childOrder)
+        draftParentCardId = try c.decodeIfPresent(UUID.self, forKey: .draftParentCardId)
         state = try AnkiCardState(from: decoder)
     }
 
@@ -265,6 +325,9 @@ struct AnkiCard: Codable, Equatable, Identifiable, Sendable {
         try c.encodeIfPresent(newPosition, forKey: .newPosition)
         try c.encodeIfPresent(decay, forKey: .decay)
         try c.encode(version, forKey: .version)
+        try c.encodeIfPresent(parentCardId, forKey: .parentCardId)
+        try c.encodeIfPresent(childOrder, forKey: .childOrder)
+        try c.encodeIfPresent(draftParentCardId, forKey: .draftParentCardId)
         try state.encode(to: encoder)
     }
 }

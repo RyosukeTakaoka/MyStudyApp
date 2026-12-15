@@ -9,6 +9,8 @@ protocol AnkiAPI: Sendable {
     func fetchAnkiClozeMarks() async throws -> [AnkiClozeMark]
     /// ★ をつける・外す(anki_set_cloze_marks)
     func setAnkiClozeMarks(_ changes: [AnkiClozeMarkChange]) async throws
+    /// 子カードを作る・下書きを子にする(anki_app_make_children / anki_app_use_drafts)
+    func sendAnkiChildOp(_ op: AnkiChildOp) async throws
 }
 
 /// サーバーから読んだ Anki のデータ全部(端末にも JSON で保存して、電波がなくても使えるようにする)
@@ -71,9 +73,11 @@ struct AnkiReviewUpload: Codable, Equatable, Identifiable, Sendable {
     var note: String?
     var undoesReviewId: UUID?
     var addTags: [String]?
+    /// この答えで変わった、ほかのカード(親・子)。サーバーの anki_submit_reviews が受け取る
+    var family: [AnkiFamilyChange]?
 
     enum CodingKeys: String, CodingKey {
-        case id, rating, overridden, kind, before, after, device, offline, note
+        case id, rating, overridden, kind, before, after, device, offline, note, family
         case cardId = "card_id"
         case deckId = "deck_id"
         case reviewedAt = "reviewed_at"
@@ -119,6 +123,8 @@ struct AnkiCache: Codable, Equatable {
     var lastSyncedAt: Date?
     /// まだサーバーに送っていない ★ のつけ外し(古い順)
     var pendingMarks: [AnkiClozeMarkChange] = []
+    /// まだサーバーに送っていない「子カードを作る」「下書きを子にする」(古い順)
+    var pendingOps: [AnkiChildOp] = []
 }
 
 extension AnkiCache {
@@ -129,6 +135,7 @@ extension AnkiCache {
         pending = try c.decodeIfPresent([AnkiReviewUpload].self, forKey: .pending) ?? []
         lastSyncedAt = try c.decodeIfPresent(Date.self, forKey: .lastSyncedAt)
         pendingMarks = try c.decodeIfPresent([AnkiClozeMarkChange].self, forKey: .pendingMarks) ?? []
+        pendingOps = try c.decodeIfPresent([AnkiChildOp].self, forKey: .pendingOps) ?? []
     }
 }
 
@@ -157,6 +164,8 @@ final class AnkiStore {
     private(set) var pending: [AnkiReviewUpload]
     /// まだ送っていない ★ のつけ外し
     private(set) var pendingMarks: [AnkiClozeMarkChange]
+    /// まだ送っていない「子カードを作る」「下書きを子にする」
+    private(set) var pendingOps: [AnkiChildOp]
     private(set) var lastSyncedAt: Date?
     private(set) var isSyncing = false
     private(set) var problem: String?
@@ -186,6 +195,7 @@ final class AnkiStore {
         snapshot = cache.snapshot
         pending = cache.pending
         pendingMarks = cache.pendingMarks
+        pendingOps = cache.pendingOps
         lastSyncedAt = cache.lastSyncedAt
     }
 
@@ -252,6 +262,117 @@ final class AnkiStore {
         return result
     }
 
+    // MARK: 子カード
+
+    /// サーバーが子カードに対応しているか(SQL 20261215010000_anki_child_cards.sql を実行したか)
+    var supportsChildren: Bool { snapshot.presets.contains { $0.childSuggestAgainStreak != nil } }
+
+    /// カードのデッキのプリセット
+    func preset(forCard card: AnkiCard) -> AnkiPreset {
+        deck(id: card.deckId).map { queue().preset(for: $0) } ?? .fallback
+    }
+
+    func card(id: UUID) -> AnkiCard? { snapshot.cards.first { $0.id == id } }
+
+    /// その親の子カード(順番どおり)
+    func children(of parentId: UUID) -> [AnkiCard] {
+        snapshot.cards.filter { $0.parentCardId == parentId }
+            .sorted { ($0.childOrder ?? Int.max, $0.id.uuidString) < ($1.childOrder ?? Int.max, $1.id.uuidString) }
+    }
+
+    /// その親の、まだ子にしていない下書き(12/12〜14 に分けた小さいカード。順番どおり)
+    func drafts(of parentId: UUID) -> [AnkiCard] {
+        snapshot.cards.filter { $0.draftParentCardId == parentId && $0.parentCardId == nil }
+            .sorted { ($0.childOrder ?? Int.max, $0.id.uuidString) < ($1.childOrder ?? Int.max, $1.id.uuidString) }
+    }
+
+    /// 子の進み具合(「子 3 枚: 2 枚覚えた」)。覚えた = 復習になり、間隔がプリセットの日数以上
+    struct ChildProgress: Equatable {
+        var total: Int
+        var learned: Int
+        var remaining: Int { max(total - learned, 0) }
+    }
+
+    func childProgress(of parent: AnkiCard) -> ChildProgress? {
+        let kids = children(of: parent.id).filter { !$0.state.suspended }
+        guard !kids.isEmpty else { return nil }
+        let days = preset(forCard: parent).childGraduateDays
+        let learned = kids.filter { $0.state.stage == .review && $0.state.intervalDays >= days }.count
+        return ChildProgress(total: kids.count, learned: learned)
+    }
+
+    /// 子を覚えているあいだ休んでいる親
+    var pausedParents: [AnkiCard] {
+        snapshot.cards.filter { $0.state.parentPaused && !$0.state.suspended }
+    }
+
+    /// 子カードを作る。端末ですぐ作って(親は休む)、裏でサーバーに送る(電波がなければ、あとで送る)
+    func makeChildren(parent: AnkiCard, parts: [AnkiChildPart]) {
+        guard !parts.isEmpty, snapshot.cards.contains(where: { $0.id == parent.id }) else { return }
+        let op = AnkiChildOp(id: UUID(), kind: .makeChildren, at: now(), parentCardId: parent.id, parts: parts)
+        Self.applyLocally(op, to: &snapshot)
+        pendingOps.append(op)
+        save()
+        Task { await push() }
+    }
+
+    /// 前に分けたカード(下書き)を子にする
+    func useDrafts(parent: AnkiCard) {
+        guard !drafts(of: parent.id).isEmpty else { return }
+        let op = AnkiChildOp(id: UUID(), kind: .useDrafts, at: now(), parentCardId: parent.id)
+        Self.applyLocally(op, to: &snapshot)
+        pendingOps.append(op)
+        save()
+        Task { await push() }
+    }
+
+    /// 「子カードを作る」「下書きを子にする」を、端末のデータにのせる(サーバーの anki_children_add /
+    /// anki_drafts_attach と同じ結果になるように)。同じものを 2 回のせても 1 回分
+    static func applyLocally(_ op: AnkiChildOp, to snap: inout AnkiSnapshot) {
+        guard let p = snap.cards.firstIndex(where: { $0.id == op.parentCardId }) else { return }
+        let parent = snap.cards[p]
+        var changed = false
+        switch op.kind {
+        case .makeChildren:
+            let parentNote = snap.notes.first { $0.id == parent.noteId }
+            let tags = Array(Set((parentNote?.tags ?? []) + ["子カード"]).subtracting(["leech"])).sorted()
+            for part in op.parts where !snap.cards.contains(where: { $0.id == part.cardId }) {
+                snap.notes.append(AnkiNote(id: part.noteId, noteType: "Basic+++",
+                                           fields: ["Front": part.front, "Back": part.back], tags: tags))
+                var state = AnkiCardState(stage: .new)
+                state.childState = AnkiCardState.childActive
+                snap.cards.append(AnkiCard(id: part.cardId, noteId: part.noteId, deckId: parent.deckId,
+                                           newPosition: parent.newPosition, version: 1, state: state,
+                                           parentCardId: parent.id, childOrder: part.childOrder))
+                for (i, k) in part.keywords.enumerated() {
+                    snap.keywords.append(AnkiKeyword(id: UUID(), cardId: part.cardId, text: k.text, aliases: k.aliases,
+                                                     match: k.match, required: k.required, sortOrder: (i + 1) * 10))
+                }
+                changed = true
+            }
+        case .useDrafts:
+            let today = AnkiDay.key(of: op.at)
+            for i in snap.cards.indices where snap.cards[i].draftParentCardId == parent.id && snap.cards[i].parentCardId == nil {
+                snap.cards[i].parentCardId = parent.id
+                var s = snap.cards[i].state
+                s.suspended = false
+                s.childState = AnkiCardState.childActive
+                s.buriedUntil = nil
+                switch s.stage {
+                case .review: s.dueDay = min(s.dueDay ?? today, today)
+                case .learning, .relearning: s.dueAt = min(s.dueAt ?? op.at, op.at)
+                case .new: break
+                }
+                snap.cards[i].state = s
+                changed = true
+            }
+        }
+        if changed {
+            snap.cards[p].state.parentPaused = true
+            snap.cards[p].state.againStreak = 0
+        }
+    }
+
     /// カードの 4 つのボタンの結果
     func outcomes(for card: AnkiCard) -> [AnkiOutcome] {
         let q = queue()
@@ -270,10 +391,17 @@ final class AnkiStore {
 
     // MARK: 答える・取り消す
 
-    /// ボタンを押したとき。端末のカードをすぐ書きかえ、記録を送る列に入れる
-    func answer(card: AnkiCard, outcome: AnkiOutcome, details: AnkiAnswerDetails) {
-        guard let index = snapshot.cards.firstIndex(where: { $0.id == card.id }) else { return }
+    /// ボタンを押したとき。端末のカードをすぐ書きかえ、記録を送る列に入れる。
+    /// 子カードのしくみで知らせることがあれば返す(「子カードを作りますか?」など)
+    @discardableResult
+    func answer(card: AnkiCard, outcome: AnkiOutcome, details: AnkiAnswerDetails) -> AnkiAnswerEvent? {
+        guard let index = snapshot.cards.firstIndex(where: { $0.id == card.id }) else { return nil }
         let before = snapshot.cards[index].state
+        // 子カードのしくみ: もう一度の回数・親の休み・子の状態(サーバーの列が無いあいだは、何もしない)
+        let family: AnkiFamily.Result = supportsChildren
+            ? AnkiFamily.afterAnswer(card: snapshot.cards[index], state: outcome.state, rating: outcome.rating,
+                                     cards: snapshot.cards, preset: preset(forCard: snapshot.cards[index]), now: now())
+            : AnkiFamily.Result(state: outcome.state)
         let note = self.note(for: card)
         let date = now()
         let missing = details.keywordResults.filter { !$0.found }.map(\.keyword)
@@ -295,7 +423,8 @@ final class AnkiStore {
             insertEvents: details.typing.insertEvents, largestInsert: details.typing.largestInsert,
             typedChars: details.typing.typedChars, finalChars: details.typedText.count,
             deletedChars: details.typing.deletedChars,
-            kind: kind, before: before, after: outcome.state, device: deviceName, appVersion: appVersion)
+            kind: kind, before: before, after: family.state, device: deviceName, appVersion: appVersion)
+        if !family.changes.isEmpty { upload.family = family.changes }
         if outcome.leech {
             upload.addTags = ["leech"]
             if let n = snapshot.notes.firstIndex(where: { $0.id == card.noteId }),
@@ -303,7 +432,8 @@ final class AnkiStore {
                 snapshot.notes[n].tags.append("leech")
             }
         }
-        snapshot.cards[index].state = outcome.state
+        snapshot.cards[index].state = family.state
+        applyFamily(family.changes)
         snapshot.todayReviews.append(AnkiTodayReview(
             id: upload.id, cardId: card.id, deckId: card.deckId, kind: kind, rating: outcome.rating,
             reviewedAt: date, msTotal: details.msTotal, beforeStage: before.stage, undoesReviewId: nil))
@@ -311,6 +441,19 @@ final class AnkiStore {
         undoStack.insert(upload.id, at: 0)
         save()
         Task { await push() }
+        return family.event
+    }
+
+    /// 親・子の変化を、端末のカードにのせる(休み・子の状態・もう一度の回数・出る日時だけ)
+    private func applyFamily(_ changes: [AnkiFamilyChange], to target: inout AnkiSnapshot) {
+        for change in changes {
+            guard let i = target.cards.firstIndex(where: { $0.id == change.cardId }) else { continue }
+            target.cards[i].state.takeFamilyFields(from: change.after)
+        }
+    }
+
+    private func applyFamily(_ changes: [AnkiFamilyChange]) {
+        applyFamily(changes, to: &snapshot)
     }
 
     /// いちばん最近の答えを取り消す(記録は消さず、「取り消し」の記録を足す)。取り消したカードを返す
@@ -324,10 +467,15 @@ final class AnkiStore {
         undoStack.removeFirst()
         let date = now()
         let current = snapshot.cards[index].state
-        let upload = AnkiReviewUpload(
+        var upload = AnkiReviewUpload(
             id: UUID(), cardId: cardId, deckId: original.deckId, reviewedAt: date, rating: 0,
             kind: "undo", before: current, after: restored, device: deviceName, appVersion: appVersion,
             undoesReviewId: target)
+        // その答えで変わった親・子も、もとにもどす
+        if let family = original.family, !family.isEmpty {
+            upload.family = family.map(\.reversed)
+            applyFamily(upload.family ?? [])
+        }
         snapshot.cards[index].state = restored
         snapshot.todayReviews.append(AnkiTodayReview(
             id: upload.id, cardId: cardId, deckId: original.deckId, kind: "undo", rating: 0,
@@ -354,17 +502,28 @@ final class AnkiStore {
             // ★ は別に読む(SQL をまだ実行していないなどで読めなくても、ほかのデータは使えるように)
             let marks = (try? await api.fetchAnkiClozeMarks()) ?? snapshot.clozeMarks
             fresh.clozeMarks = Self.applying(pendingMarks, to: marks)
-            // 送れていない答えは、読んだデータの上にもう一度のせる(電波がないあいだの答えを消さない)
+            // 送れていない「子カードを作る」と答えは、読んだデータの上にもう一度のせる
+            // (電波がないあいだに作った子カード・答えを消さない)。古い順に
+            var opIndex = 0
             for upload in pending {
+                while opIndex < pendingOps.count, pendingOps[opIndex].at <= upload.reviewedAt {
+                    Self.applyLocally(pendingOps[opIndex], to: &fresh)
+                    opIndex += 1
+                }
                 guard let cardId = upload.cardId, let after = upload.after,
                       let i = fresh.cards.firstIndex(where: { $0.id == cardId }) else { continue }
                 fresh.cards[i].state = after
+                applyFamily(upload.family ?? [], to: &fresh)
                 if !fresh.todayReviews.contains(where: { $0.id == upload.id }) {
                     fresh.todayReviews.append(AnkiTodayReview(
                         id: upload.id, cardId: cardId, deckId: upload.deckId, kind: upload.kind, rating: upload.rating,
                         reviewedAt: upload.reviewedAt, msTotal: upload.msTotal, beforeStage: upload.before?.stage,
                         undoesReviewId: upload.undoesReviewId))
                 }
+            }
+            while opIndex < pendingOps.count {
+                Self.applyLocally(pendingOps[opIndex], to: &fresh)
+                opIndex += 1
             }
             snapshot = fresh
             lastSyncedAt = now()
@@ -384,8 +543,26 @@ final class AnkiStore {
         defer { isPushing = false }
         var needsRefresh = false
         await pushMarks()
-        while !pending.isEmpty {
-            let batch = Array(pending.prefix(100))
+        while !pending.isEmpty || !pendingOps.isEmpty {
+            // 「子カードを作る」は、それより前の答えを送ってから送る(順番どおりに)
+            if let op = pendingOps.first, pending.first.map({ $0.reviewedAt >= op.at }) ?? true {
+                do {
+                    try await api.sendAnkiChildOp(op)
+                    pendingOps.removeAll { $0.id == op.id }
+                    needsRefresh = true
+                    save()
+                    continue
+                } catch {
+                    if !ErrorText.isNetworkError(error) {
+                        problem = "子カードをサーバーに送れませんでした(この端末には残っています)。"
+                            + "SQL(20261215010000_anki_child_cards.sql)を実行したか確かめてください。"
+                            + "(\(ErrorText.message(for: error)))"
+                    }
+                    return
+                }
+            }
+            let limit = pendingOps.first?.at
+            let batch = Array(pending.prefix { limit == nil || $0.reviewedAt < limit! }.prefix(100))
             do {
                 let results = try await api.submitAnkiReviews(batch)
                 let done = Set(results.map(\.reviewId))
@@ -438,6 +615,7 @@ final class AnkiStore {
         snapshot = AnkiSnapshot()
         pending = []
         pendingMarks = []
+        pendingOps = []
         markProblem = nil
         lastSyncedAt = nil
         undoStack = []
@@ -447,7 +625,8 @@ final class AnkiStore {
 
     private func save() {
         guard let fileURL else { return }
-        let cache = AnkiCache(snapshot: snapshot, pending: pending, lastSyncedAt: lastSyncedAt, pendingMarks: pendingMarks)
+        let cache = AnkiCache(snapshot: snapshot, pending: pending, lastSyncedAt: lastSyncedAt, pendingMarks: pendingMarks,
+                              pendingOps: pendingOps)
         guard let data = try? JSONEncoder().encode(cache) else { return }
         try? FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? data.write(to: fileURL, options: .atomic)

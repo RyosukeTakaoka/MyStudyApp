@@ -730,9 +730,9 @@ Mac の Anki から **「鑑定評価基準」デッキ(子デッキもふくむ
 | テーブル | 中身 |
 |---|---|
 | `anki_decks` | デッキ(`name` は `鑑定評価基準::完璧に覚える系::総論5章` の形)。`new_limit` = このデッキだけの新規の上限 |
-| `anki_presets` | Anki のオプション(1 日の新規 10、学習ステップ 1分・10分、再学習ステップ 1分(12/11 に 10分から変更)、目標の想起率 0.94 など) |
+| `anki_presets` | Anki のオプション(1 日の新規 10、学習ステップ 1分・10分、再学習ステップ 1分(12/11 に 10分から変更)、目標の想起率 0.94 など)。子カードの決まり: `child_suggest_again_streak`(何回続けて「もう一度」で子カードをすすめるか。初期 2)・`child_graduate_interval_days`(子の間隔が何日以上で「覚えた」とするか。初期 2) |
 | `anki_notes` | ノート(`fields` に `{"Front":"…","Back":"…"}` の HTML、`tags`)。消したものは `deleted_at` が入る |
-| `anki_cards` | カード(`stage` = new / learning / review / relearning、`due_day` = 次の日、`stability`・`difficulty` = FSRS) |
+| `anki_cards` | カード(`stage` = new / learning / review / relearning、`due_day` = 次の日、`stability`・`difficulty` = FSRS)。12/15 から子カードの列: `parent_card_id`(子なら親のカード)・`child_order`(何枚目の子か)・`child_state`(`active` = 覚えている途中 / `resting` = 親に戻ったので休み)・`parent_paused`(子を覚えているあいだ親が休んでいる)・`draft_parent_card_id`(前に分けた下書きの元のカード)・`again_streak`(続けて「もう一度」を押した回数) |
 | `anki_card_keywords` | カードごとのキーワード(`text`、`aliases` = 言いかえ、`match`、`required`) |
 | `anki_reviews` | 答えた記録(打った文・判定・どのボタン・かかった時間・バックグラウンドの時間・貼り付けの量など) |
 | `anki_change_log` | 関数で変えた記録 |
@@ -745,6 +745,8 @@ Mac の Anki から **「鑑定評価基準」デッキ(子デッキもふくむ
 select * from anki_decks('ユーザーのid');
 -- Anki と同じ検索の書き方(deck: tag: is:due prop:ivl>10 rated:7:1 "文字" など)
 select * from anki_search('ユーザーのid', 'deck:鑑定評価基準::完璧に覚える系 is:due', 50);
+--   子カード用: is:child(子) is:parent(子のある親) is:paused(子を覚えていて休んでいる親) is:resting(休んでいる子) is:draft(子にしていない下書き)
+--   is:due は、休んでいる親・子を入れない
 -- 昨日(または指定した日)の答えのふりかえり。早すぎる・短すぎる・貼り付け・前と同じ答え・夜中、の目印つき
 select anki_daily_report('ユーザーのid');                 -- 引数なし = 昨日
 select anki_daily_report('ユーザーのid', '2026-12-09');
@@ -752,6 +754,9 @@ select anki_daily_report('ユーザーのid', '2026-12-09');
 select * from anki_forecast('ユーザーのid', null, 7);
 -- 1 枚の中身・キーワード・答えの歴史
 select anki_card_detail('ユーザーのid', 'カードのid');
+-- 子カードのようす(親ごとに 1 行。親の id を入れるとその親だけ)
+select * from anki_children('ユーザーのid');
+select * from anki_children('ユーザーのid', '親のカードのid');
 -- よく抜けるキーワード / 長く見ていないカード / リーチ(何度も忘れる)カード / 似ているカード
 select * from anki_weak_keywords('ユーザーのid', 14, 30);
 select * from anki_stale_cards('ユーザーのid', 14, 10, true);
@@ -789,9 +794,46 @@ select * from anki_set_steps('ユーザーのid', '鑑定評価基準（ラン�
 -- 1 周目は Again を最後に(12/15 本人の希望): その日の復習と新規を出し終えるまで、「もう一度」のカードを出さない。
 --   2 周目からは再学習ステップ(10 分)どおり。false で元にもどる
 select * from anki_set_again_after_first_pass('ユーザーのid', '鑑定評価基準（ランク順）', true);
+-- 1 日の新規の数を変える(直接 update しないで、これを使う。0〜9999)
+select * from anki_set_new_per_day('ユーザーのid', '鑑定評価基準（ランク順）', 12);
+-- 子カードの決まりを変える(何回続けて Again ですすめるか・子の間隔が何日以上で「覚えた」か)。null の方は変えない
+select * from anki_set_child_rules('ユーザーのid', '鑑定評価基準（ランク順）', 2, 2);
 -- チャットで出した 1 問の結果を残す('正解' / '△' / '間違い'。△・間違いは翌日に出す)
 select anki_record_quiz('ユーザーのid', 'カードのid', 'ユーザーの答え', '間違い', 'メモ');
 ```
+
+### 子カード(長いカードを分けて覚え、あとで親に戻る)— 12/15 から
+
+長い条文を 1 枚で覚えきれないとき、**答えの一部ずつの「子カード」** を作って覚え、覚えたら元の **「親カード」** に戻るしくみです。
+(マイグレーション `20261215010000_anki_child_cards.sql` を SQL Editor で実行したあとから使えます)
+
+1. 親で **「もう一度」を 2 回続けて** 押すと、アプリが「子カードを作りますか?」とすすめます(**自動では作りません**。作るのはユーザー)
+2. 子を作ると、**親は休み**(`parent_paused = true`)。子(`child_state = 'active'`)だけが出ます。**親の FSRS の記録(stability・difficulty・間隔・reps・lapses)は変えません**
+3. 一時停止していない子が全部「復習」になり、**間隔が 2 日以上**になったら、**親が次の日に戻ってきます**(親は `due` だけが変わる)
+4. 親が戻ると、子は休み(`child_state = 'resting'`)
+5. 戻った親でまた **「もう一度」が 2 回続く** と、休んでいた子がその日のうちに戻り、親はまた休みます
+6. 子の新規は、デッキの「1 日の新規」の上限に**数えません**(親を覚えるための分なので)
+
+- 「2 回」「2 日」はプリセットの値(`anki_set_child_rules` で変えられる)
+- 子カードのタグは、親のタグ + `子カード`。デッキは親と同じ。孫(子の子)は作れません
+- 前に Mac の Anki で分けたカード(`split_card` の記録)は「下書き」(`draft_parent_card_id`)として残してあり、
+  アプリでも `anki_use_drafts_as_children` でも、そのまま子にできます(一時停止がとけて今日から出ます)
+- **ユーザーが自分で一時停止したカードは、自動で再開しません**(下書きを子にするときだけ、ユーザーの操作で再開)
+
+```sql
+-- 親を子カードに分ける(表・裏は HTML。改行は <br>。表を書かなければ「親の表(1/3)」。キーワードを書かなければ、親のキーワードのうち裏に出てくるものをコピー)
+select * from anki_make_children('ユーザーのid', '親のカードのid', '[
+  {"back": "不動産の価格は、…<b>法則性</b>を認めることができる。", "keywords": ["法則性"]},
+  {"front": "最有効使用の原則(2/2)<br>前のカードの終わり：<br>…<br>→ 続きは？", "back": "…"}
+]');
+-- 前に分けた下書きを、そのまま子にする(子にした枚数が返る。下書きがなければ 0)
+select anki_use_drafts_as_children('ユーザーのid', '親のカードのid');
+-- 下書きがあるカードを探す
+select * from anki_search('ユーザーのid', 'is:draft', 50);
+```
+
+- 子を作る・下書きを使うのは、**ユーザーが頼んだときだけ** にしてください(すすめるのは OK)
+- 子の答え・親が戻る・子が戻る、の変化は `anki_change_log`(`child_family`・`anki_make_children`・`anki_use_drafts_as_children`)に残ります
 
 ### 間違いメモの書き方(採点に入れないため)
 
