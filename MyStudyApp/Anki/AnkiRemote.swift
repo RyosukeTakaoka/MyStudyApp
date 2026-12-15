@@ -39,6 +39,31 @@ extension RemoteAPI: AnkiAPI {
             .execute()
     }
 
+    func sendAnkiChildOp(_ op: AnkiChildOp) async throws {
+        switch op.kind {
+        case .makeChildren:
+            try await supabase
+                .rpc("anki_app_make_children",
+                     params: MakeChildrenParams(p_parent_card_id: op.parentCardId, p_parts: op.parts, p_at: op.at))
+                .execute()
+        case .useDrafts:
+            try await supabase
+                .rpc("anki_app_use_drafts", params: UseDraftsParams(p_parent_card_id: op.parentCardId, p_at: op.at))
+                .execute()
+        }
+    }
+
+    private struct MakeChildrenParams: Encodable, Sendable {
+        let p_parent_card_id: UUID
+        let p_parts: [AnkiChildPart]
+        let p_at: Date
+    }
+
+    private struct UseDraftsParams: Encodable, Sendable {
+        let p_parent_card_id: UUID
+        let p_at: Date
+    }
+
     private struct MarkParams: Encodable, Sendable {
         let p_marks: [AnkiClozeMarkChange]
     }

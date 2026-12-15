@@ -42,6 +42,16 @@ struct AnkiStudyView: View {
     @State private var toast: Toast?
     /// この画面が見えているか(ほかのタブにいるあいだに、アプリの出入りで数え始めないように)
     @State private var isVisible = false
+    /// 「子カードに分ける」画面を開いている親
+    @State private var splitParent: AnkiCard?
+    /// 「もう一度」が続いたので、子カードを作るかたずねている親
+    @State private var suggestion: Suggestion?
+
+    private struct Suggestion: Identifiable {
+        let id = UUID()
+        var parent: AnkiCard
+        var drafts: Int
+    }
 
     private struct Toast: Equatable, Identifiable {
         let id = UUID()
@@ -99,6 +109,29 @@ struct AnkiStudyView: View {
                 if streak.isRunning, Int(streak.seconds(at: now)) % 30 == 0 { streak.save() }
             }
         }
+        .sheet(item: $splitParent) { parent in
+            AnkiSplitView(store: store, parent: parent) {
+                // 親は休みに入るので、今のカードが親なら次へ進む
+                if card?.id == parent.id { loadNext() }
+            }
+        }
+        .alert("子カードに分けますか?", isPresented: Binding(
+            get: { suggestion != nil }, set: { if !$0 { suggestion = nil } }), presenting: suggestion) { s in
+            Button("子カードに分ける") { splitParent = s.parent }
+            if s.drafts > 0 {
+                Button("前に分けた \(s.drafts) 枚を子にする") {
+                    store.useDrafts(parent: s.parent)
+                    if card?.id == s.parent.id { loadNext() }
+                    showToast(Toast(text: "子カード \(s.drafts) 枚を今日から出します", systemImage: "square.split.2x1",
+                                    color: .orange))
+                }
+            }
+            Button("今はしない", role: .cancel) {}
+        } message: { s in
+            Text("「\(String(AnkiHTML.plain(store.note(for: s.parent)?.front ?? "").prefix(30)))」で「もう一度」が"
+                 + "\(store.preset(forCard: s.parent).childAgainThreshold) 回続きました。小さいカードに分けて覚えると、"
+                 + "覚えたあとでこのカードに戻ってきます。")
+        }
         .navigationTitle(deck?.shortName ?? "Anki")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -142,6 +175,7 @@ struct AnkiStudyView: View {
         HStack {
             if let deck { AnkiCountsView(counts: store.queue().counts(for: deck)) }
             Spacer()
+            if let card { familyLabel(card) }
             if let card, let note = store.note(for: card), note.tags.contains("leech") {
                 Label("リーチ", systemImage: "exclamationmark.triangle.fill")
                     .font(.caption).foregroundStyle(.orange)
@@ -151,6 +185,19 @@ struct AnkiStudyView: View {
                 AnkiStreakBar(streak: streak, now: streakNow, bounce: streakBounce)
                 cardTimer
             }
+        }
+    }
+
+    /// 子カードなら「子 2/3」、子のある親なら「子 3 枚: 2 枚覚えた」
+    @ViewBuilder
+    private func familyLabel(_ card: AnkiCard) -> some View {
+        if let parentId = card.parentCardId {
+            let total = store.children(of: parentId).count
+            Label("子 \(card.childOrder.map { String($0) } ?? "?")/\(total)", systemImage: "square.split.2x1")
+                .font(.caption).foregroundStyle(.orange)
+        } else if let progress = store.childProgress(of: card) {
+            Label("子 \(progress.total) 枚: \(progress.learned) 枚覚えた", systemImage: "square.split.2x1")
+                .font(.caption).foregroundStyle(.secondary)
         }
     }
 
@@ -242,6 +289,16 @@ struct AnkiStudyView: View {
                 // Anki の「入力して答える」と同じように、打てたところ = 緑、抜けたところ = 赤
                 Text("正しい答え(緑 = 打てた / 赤 = 抜けた)").font(.caption).foregroundStyle(.secondary)
                 AnkiCardHTML(html: AnkiMath.protecting(parts.answer, { AnkiDiff.markHTML($0, typed: typed) }) + parts.memo)
+            }
+            if store.supportsChildren, let card, !card.isChild {
+                Button {
+                    splitParent = card
+                } label: {
+                    Label("子カードに分ける", systemImage: "scissors")
+                        .font(.subheadline)
+                }
+                .buttonStyle(.bordered)
+                .tint(.orange)
             }
         }
     }
@@ -443,8 +500,20 @@ struct AnkiStudyView: View {
         details.msTotal = activeMs(until: now)
         details.msBackground = backgroundMs
         details.typing = typing
-        store.answer(card: card, outcome: outcome, details: details)
+        let event = store.answer(card: card, outcome: outcome, details: details)
         loadNext()
+        switch event {
+        case .suggestChildren(let parentId, let drafts):
+            if let parent = store.card(id: parentId) { suggestion = Suggestion(parent: parent, drafts: drafts) }
+        case .childrenWoken(let count):
+            showToast(Toast(text: "子カード \(count) 枚をもう一度出します(このカードはお休み)",
+                            systemImage: "square.split.2x1", color: .orange))
+        case .parentReturns:
+            showToast(Toast(text: "子を全部覚えました。元のカードが明日もどります", systemImage: "arrow.uturn.left.circle.fill",
+                            color: .green))
+        case nil:
+            break
+        }
     }
 
     private func undo() {
