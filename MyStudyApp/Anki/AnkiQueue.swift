@@ -7,6 +7,7 @@ import Foundation
 //   (鑑定評価基準: デッキだけの上限 5、プリセットは 10 → 1 日 5 枚まで)
 // ・今日すでに出した新規・復習の数は、今日の答えの記録から数える(取り消したものは数えない)
 // ・出す順: 時刻が来た学習中のカード → 復習(期日の古い順) → 新規(位置の小さい順) → 少し先の学習中のカード
+//   (プリセットの「1 周目は Again を最後に」がオンなら: 復習 → 新規 → 学習中のカード)
 struct AnkiQueue {
     var decks: [AnkiDeck]
     var presets: [UUID: AnkiPreset]
@@ -187,7 +188,10 @@ struct AnkiQueue {
     /// 次に出すカード。nil なら今日はおしまい
     func nextCard(in selected: AnkiDeck, excluding skip: Set<UUID> = []) -> AnkiCard? {
         let (ids, byId) = scope(selected)
-        if let card = intradayLearning(in: ids, until: now).first(where: { !skip.contains($0.id) }) { return card }
+        // 「1 周目は Again を最後に」がオンなら、今日の復習と新規が残っているあいだは学習中のカードを先に出さない
+        let firstPassFirst = preset(for: selected).againAfterFirstPass
+        if !firstPassFirst,
+           let card = intradayLearning(in: ids, until: now).first(where: { !skip.contains($0.id) }) { return card }
         let reviews = dueReviews(in: selected, ids: ids, byId: byId).filter { !skip.contains($0.id) }
         let news = newCards(in: selected, ids: ids, byId: byId).filter { !skip.contains($0.id) }
         let mix = preset(for: selected).newMix
@@ -202,6 +206,7 @@ struct AnkiQueue {
             }
         }()
         if let main { return main }
+        // 1 周目が終わったら(またはオフなら)学習中のカード。時刻の早い順(= 「もう一度」を押した順)
         return intradayLearning(in: ids, until: now.addingTimeInterval(AnkiQueue.learnAheadSeconds))
             .first { !skip.contains($0.id) }
     }

@@ -60,6 +60,9 @@ struct AnkiPreset: Codable, Equatable, Identifiable, Sendable {
     var newGatherPriority: Int     // 0 = デッキ順、1 = 位置の小さい順
     var reviewOrder: Int
     var newMix: Int                // 0 = 混ぜる、1 = 復習のあと、2 = 復習の前
+    /// その日の 1 周目(今日の復習と新規をすべて 1 回ずつ出し終えるまで)は、学習中のカードを出さない。
+    /// 「もう一度」を押したカードは 1 周目の最後にまとめて出る。2 周目からは再学習ステップ(10 分など)どおり
+    var againAfterFirstPass: Bool = false
 
     enum CodingKeys: String, CodingKey {
         case id, name
@@ -75,6 +78,7 @@ struct AnkiPreset: Codable, Equatable, Identifiable, Sendable {
         case newGatherPriority = "new_gather_priority"
         case reviewOrder = "review_order"
         case newMix = "new_mix"
+        case againAfterFirstPass = "again_after_first_pass"
     }
 
     /// プリセットが無いデッキに使う値(Anki の初期設定と同じ)
@@ -83,6 +87,28 @@ struct AnkiPreset: Codable, Equatable, Identifiable, Sendable {
         newPerDay: 20, reviewsPerDay: 200, learnSteps: [1, 10], relearnSteps: [10], desiredRetention: 0.9,
         fsrsParams: [], maxInterval: 36500, leechThreshold: 8, leechAction: 1, newGatherPriority: 0,
         reviewOrder: 0, newMix: 0)
+}
+
+extension AnkiPreset {
+    // 列が無いとき(端末に残っている前の読みこみ・まだ列を足していないデータベース)は false として読む
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        newPerDay = try c.decode(Int.self, forKey: .newPerDay)
+        reviewsPerDay = try c.decode(Int.self, forKey: .reviewsPerDay)
+        learnSteps = try c.decode([Double].self, forKey: .learnSteps)
+        relearnSteps = try c.decode([Double].self, forKey: .relearnSteps)
+        desiredRetention = try c.decode(Double.self, forKey: .desiredRetention)
+        fsrsParams = try c.decode([Double].self, forKey: .fsrsParams)
+        maxInterval = try c.decode(Int.self, forKey: .maxInterval)
+        leechThreshold = try c.decode(Int.self, forKey: .leechThreshold)
+        leechAction = try c.decode(Int.self, forKey: .leechAction)
+        newGatherPriority = try c.decode(Int.self, forKey: .newGatherPriority)
+        reviewOrder = try c.decode(Int.self, forKey: .reviewOrder)
+        newMix = try c.decode(Int.self, forKey: .newMix)
+        againAfterFirstPass = try c.decodeIfPresent(Bool.self, forKey: .againAfterFirstPass) ?? false
+    }
 }
 
 struct AnkiDeck: Codable, Equatable, Identifiable, Sendable {
