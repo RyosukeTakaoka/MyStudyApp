@@ -78,8 +78,14 @@ struct AnkiSplitView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(AnkiHTML.plain(note?.front ?? ""))
-                .font(.headline)
+            if AnkiMath.needsWebView(note?.front ?? "") {
+                // 数式・表があるときは HTML のまま(式の形で見せる)
+                AnkiCardHTML(html: "<div style=\"font-weight:600\">\(note?.front ?? "")</div>",
+                             fontSize: UIFont.preferredFont(forTextStyle: .body).pointSize)
+            } else {
+                Text(AnkiHTML.plain(note?.front ?? ""))
+                    .font(.headline)
+            }
             if let progress = store.childProgress(of: parent) {
                 Label("子 \(progress.total) 枚: \(progress.learned) 枚覚えた(あと \(progress.remaining) 枚)",
                       systemImage: "square.split.2x1")
@@ -98,10 +104,15 @@ struct AnkiSplitView: View {
             Label("前に分けたカード(\(drafts.count) 枚)があります", systemImage: "tray.full")
                 .font(.subheadline.weight(.semibold))
             ForEach(drafts) { draft in
-                Text(AnkiHTML.plain(store.note(for: draft)?.back ?? ""))
-                    .font(.caption)
-                    .lineLimit(2)
-                    .foregroundStyle(.secondary)
+                let back = store.note(for: draft)?.back ?? ""
+                if AnkiMath.needsWebView(back) {
+                    AnkiCardHTML(html: back, fontSize: UIFont.preferredFont(forTextStyle: .caption1).pointSize)
+                } else {
+                    Text(AnkiHTML.plain(back))
+                        .font(.caption)
+                        .lineLimit(2)
+                        .foregroundStyle(.secondary)
+                }
             }
             Button {
                 confirmDrafts = true
