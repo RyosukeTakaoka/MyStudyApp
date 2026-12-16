@@ -159,14 +159,23 @@ enum AlarmPlanner {
         return DayKey.date(dayKey: day, minutes: minutes, calendar: calendar)
     }
 
-    /// 学校のある日か(科目が「学校」の予定、または題名が「学校」「通学」「登校」で始まる・「→学校」をふくむ予定がある)。
-    /// 「明日(学校)の持ち物」のように、題名の途中に「学校」と書いてあるだけの予定は数えない
+    /// 学校のある日か。学校に行く予定(授業そのもの・通学)が時間つきである日だけ。
+    /// - 数える: 「学校」「学校(終業式)」「学校・見学会」、「学校→TAC:…」、「通学」「登校」で始まる予定、「→学校」をふくむ予定、
+    ///   題名に「授業」が入った予定(例「授業(補習)」。ただし「授業の復習」のような勉強の言葉があれば数えない)
+    /// - 数えない: 科目が「学校」でも、宿題・学校の問題集(例「数学Ⅱ 冬休み課題 6〜10問目」「論理表現Ⅱ Navibook」)。
+    ///   宿題は科目「学校」で入れる決まり(12/16)なので、科目で判断すると冬休みの TAC の日もアラームが止まってしまう
+    /// - 「明日(学校)の持ち物」のように、題名の途中に「学校」と書いてあるだけの予定も数えない
     static func isSchoolDay(day: String, items: [PlanItem]) -> Bool {
         items.contains { item in
             guard item.date == day, item.isBlock, !item.isSleep else { return false }
-            if item.subject == "学校" { return true }
+            let raw = item.title.trimmingCharacters(in: .whitespaces)
+            if StudyKind.isSchoolClass(raw) { return true }
             let title = normalized(item.title)
-            return title.hasPrefix("学校") || title.hasPrefix("通学") || title.hasPrefix("登校") || title.contains("→学校")
+            if title.hasPrefix("学校→") || title.hasPrefix("通学") || title.hasPrefix("登校") || title.contains("→学校") {
+                return true
+            }
+            let hasStudyWord = StudyKind.studyWords.contains(where: { item.title.contains($0) })
+            return title.contains("授業") && !hasStudyWord
         }
     }
 
