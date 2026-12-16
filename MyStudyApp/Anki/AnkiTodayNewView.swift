@@ -483,7 +483,7 @@ struct AnkiTodayNewView: View {
         let deckNames = Dictionary(store.snapshot.decks.map { ($0.id, $0.shortName) }, uniquingKeysWith: { a, _ in a })
         let subjectOf = Dictionary(store.snapshot.decks.map { ($0.id, $0.name.components(separatedBy: "::").first ?? $0.name) },
                                   uniquingKeysWith: { a, _ in a })
-        let list: [Item] = queue.todayCards().compactMap { card, kind in
+        let list: [Item] = queue.todayCards().compactMap { card, kind -> Item? in
             guard let note = notes[card.noteId] else { return nil }
             let answer = AnkiHTML.splitMemo(note.back).answer
             let back = AnkiHTML.plain(answer)
@@ -499,8 +499,7 @@ struct AnkiTodayNewView: View {
                         back: back,
                         backHTML: answer,
                         mathHTML: mathHTML,
-                        length: mathHTML == nil ? back.count : AnkiCloze.pieces(back, amount: 3)
-                            .reduce(0) { $0 + ($1.isMath ? AnkiMath.short($1.text, limit: .max).count : $1.text.count) },
+                        length: Self.displayLength(back),
                         kind: kind,
                         subject: subjectOf[card.deckId] ?? "")
         }
@@ -516,6 +515,16 @@ struct AnkiTodayNewView: View {
         for old in defaults.dictionaryRepresentation().keys where old.hasPrefix(Self.donePrefix) && old != Self.donePrefix + key {
             defaults.removeObject(forKey: old)
         }
+    }
+
+    /// 字数(式は、見た目に近い短い形で数える)
+    private static func displayLength(_ text: String) -> Int {
+        guard AnkiMath.contains(text) else { return text.count }
+        var total = 0
+        for piece in AnkiCloze.pieces(text, amount: 3) {
+            total += piece.isMath ? AnkiMath.short(piece.text, limit: .max).count : piece.text.count
+        }
+        return total
     }
 
     private func setDone(_ id: UUID, _ on: Bool) {
