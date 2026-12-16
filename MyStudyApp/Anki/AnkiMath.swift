@@ -14,6 +14,38 @@ enum AnkiMath {
         html.contains(#"\("#) || html.contains(#"\["#) || html.contains("$$")
     }
 
+    /// 文字だけにすると形がくずれるもの(数式・表・画像)があるか。あるときだけ WebView で見せる(軽くするため)
+    static func needsWebView(_ html: String) -> Bool {
+        contains(html) || html.range(of: "<table", options: .caseInsensitive) != nil
+            || html.range(of: "<img", options: .caseInsensitive) != nil
+    }
+
+    /// 式が数式の印で始まっているか(\( \[ $$)
+    static func isFormula(_ text: String) -> Bool {
+        text.hasPrefix(#"\("#) || text.hasPrefix(#"\["#) || text.hasPrefix("$$")
+    }
+
+    /// 式の元の文字を、ボタンに出せるくらい短く読みやすくする(例: \(\alpha_1=f_A(\beta_1)\) → α_1=f_A(β_1))
+    static func short(_ formula: String, limit: Int = 24) -> String {
+        var s = formula
+        for mark in [#"\("#, #"\)"#, #"\["#, #"\]"#, "$$"] { s = s.replacingOccurrences(of: mark, with: "") }
+        let words: [(String, String)] = [
+            ("alpha", "α"), ("beta", "β"), ("gamma", "γ"), ("Delta", "Δ"), ("delta", "δ"), ("varepsilon", "ε"),
+            ("epsilon", "ε"), ("eta", "η"), ("theta", "θ"), ("lambda", "λ"), ("mu", "μ"), ("pi", "π"),
+            ("sigma", "σ"), ("Sigma", "Σ"), ("ell", "ℓ"), ("times", "×"), ("cdot", "·"), ("circ", "°"),
+            ("le", "≤"), ("ge", "≥"), ("infty", "∞"), ("to", "→"), ("sum", "Σ"), ("left", ""), ("right", ""),
+        ]
+        // 長い名前から(\varepsilon を先に、など)。後ろが英字でないときだけ置きかえる
+        for (name, symbol) in words.sorted(by: { $0.0.count > $1.0.count }) {
+            s = s.replacingOccurrences(of: "\\\\\(name)(?![A-Za-z])", with: symbol, options: .regularExpression)
+        }
+        s = s.replacingOccurrences(of: #"\\[A-Za-z]+"#, with: "", options: .regularExpression)   // \dfrac \text など
+            .replacingOccurrences(of: "{", with: "")
+            .replacingOccurrences(of: "}", with: "")
+            .trimmingCharacters(in: .whitespaces)
+        return s.count > limit ? String(s.prefix(limit)) + "…" : s
+    }
+
     /// 式の部分(印もふくむ)を探す
     private static let pattern = try? NSRegularExpression(
         pattern: #"\\\(.*?\\\)|\\\[.*?\\\]|\$\$.*?\$\$"#,

@@ -26,11 +26,17 @@ struct AnkiTodayNewView: View {
         let noteId: UUID      // ★ はノートの言葉につける
         let deckName: String
         let front: String     // 表(文字だけ)
+        let frontHTML: String // 表(HTML)。数式・表・画像があるときはこちらを WebView で出す
         let back: String      // 裏の答え(文字だけ。メモは入れない)
         let backHTML: String  // 文字にすると空になるとき(画像だけのカードなど)用
+        /// 裏に数式があるカードだけ、WebView(KaTeX)の穴抜きにする。その HTML(穴の候補を全部入れたもの)
+        let mathHTML: String?
         let kind: AnkiQueue.TodayKind
         let subject: String   // いちばん上のデッキの名前(鑑定評価基準・民法・経済・会計・論点 など)
-        var isLong: Bool { back.count >= 120 }
+        /// 字数(式は、見た目に近い短い形で数える)
+        let length: Int
+        var isLong: Bool { length >= 120 }
+        var frontNeedsWeb: Bool { AnkiMath.needsWebView(frontHTML) }
     }
 
     @AppStorage("anki.today.mode") private var modeRaw = Mode.cloze.rawValue
@@ -48,13 +54,22 @@ struct AnkiTodayNewView: View {
     @State private var subjectFilter: String?
     /// true なら、★(苦手マーク)のあるカードだけ出す
     @State private var onlyMarked = false
+    /// true なら、Anki で今日の分がもう終わったカード(今日答えて、今日はもう出ない)を出さない
+    @AppStorage("anki.today.hideFinished") private var hideFinished = false
+    /// Anki で今日の分がもう終わったカード(画面を開いたときに数える)
+    @State private var finishedInAnki: Set<UUID> = []
 
     private var mode: Mode { Mode(rawValue: modeRaw) ?? .cloze }
     private var shownItems: [Item] {
         items.filter { item in
             (filter.map { item.kind == $0 } ?? true) && (subjectFilter.map { item.subject == $0 } ?? true)
                 && (!onlyMarked || !store.clozeMarks(noteId: item.noteId).isEmpty)
+                && (!hideFinished || !finishedInAnki.contains(item.id))
         }
+    }
+    /// 「今日終わったカードを除く」だけをかけたカード(メニューの数字は、これで数える)
+    private var baseItems: [Item] {
+        hideFinished ? items.filter { !finishedInAnki.contains($0.id) } : items
     }
     /// 科目の一覧(出てくる順)
     private var subjects: [String] {
@@ -92,11 +107,7 @@ struct AnkiTodayNewView: View {
         .navigationTitle("今日覚えるカード")
         .navigationBarTitleDisplayMode(.inline)
         .environment(\.openURL, OpenURLAction { url in
-            guard url.scheme == "ankicloze",
-                  let id = UUID(uuidString: url.host() ?? ""),
-                  let n = Int(url.lastPathComponent) else { return .systemAction }
-            withAnimation(.easeOut(duration: 0.15)) { toggleBlank(id, n) }
-            return .handled
+            handleClozeURL(url) ? .handled : .systemAction
         })
         .onAppear { load() }
     }
@@ -142,24 +153,28 @@ struct AnkiTodayNewView: View {
                         Picker("種類", selection: $filter) {
                             Text("全部の種類").tag(AnkiQueue.TodayKind?.none)
                             ForEach([AnkiQueue.TodayKind.new, .learning, .review], id: \.self) { kind in
-                                Text("\(kind.title) \(items.filter { $0.kind == kind }.count)").tag(Optional(kind))
+                                Text("\(kind.title) \(baseItems.filter { $0.kind == kind }.count)").tag(Optional(kind))
                             }
                         }
                     }
+                    Section("Anki の進み") {
+                        Toggle("今日終わったカードを除く(\(items.filter { finishedInAnki.contains($0.id) }.count)枚)",
+                               isOn: $hideFinished)
+                    }
                     Section("苦手マーク") {
-                        Toggle("★ のあるカードだけ(\(items.filter { !store.clozeMarks(noteId: $0.noteId).isEmpty }.count)枚)",
+                        Toggle("★ のあるカードだけ(\(baseItems.filter { !store.clozeMarks(noteId: $0.noteId).isEmpty }.count)枚)",
                                isOn: $onlyMarked)
                     }
                     Section("科目") {
                         Picker("科目", selection: $subjectFilter) {
                             Text("全部の科目").tag(String?.none)
                             ForEach(subjects, id: \.self) { subject in
-                                Text("\(subject) \(items.filter { $0.subject == subject }.count)").tag(Optional(subject))
+                                Text("\(subject) \(baseItems.filter { $0.subject == subject }.count)").tag(Optional(subject))
                             }
                         }
                     }
                 } label: {
-                    Label(filterLabel, systemImage: filter == nil && subjectFilter == nil && !onlyMarked
+                    Label(filterLabel, systemImage: filter == nil && subjectFilter == nil && !onlyMarked && !hideFinished
                           ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
                         .font(.subheadline.weight(.semibold))
                 }
@@ -183,7 +198,8 @@ struct AnkiTodayNewView: View {
 
     /// しぼりこみボタンの文字(「全部」「民法・復習」など)
     private var filterLabel: String {
-        let parts = [onlyMarked ? "★" : nil, subjectFilter, filter?.title].compactMap { $0 }
+        let parts = [hideFinished ? "終わった分を除く" : nil, onlyMarked ? "★" : nil, subjectFilter, filter?.title]
+            .compactMap { $0 }
         return parts.isEmpty ? "全部" : parts.joined(separator: "・")
     }
 
@@ -191,7 +207,7 @@ struct AnkiTodayNewView: View {
     private var kindSummary: String {
         [AnkiQueue.TodayKind.new, .learning, .review]
             .map { kind in
-                "\(kind.title) \(items.filter { item in item.kind == kind && (subjectFilter.map { item.subject == $0 } ?? true) }.count)"
+                "\(kind.title) \(baseItems.filter { item in item.kind == kind && (subjectFilter.map { item.subject == $0 } ?? true) }.count)"
             }
             .joined(separator: "・")
     }
@@ -227,7 +243,7 @@ struct AnkiTodayNewView: View {
                         .background(Capsule().fill(Color.orange.opacity(0.2)))
                         .foregroundStyle(.orange)
                 }
-                Text("\(item.back.count)字")
+                Text("\(item.length)字")
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(.secondary)
                 let markCount = store.clozeMarks(noteId: item.noteId).count
@@ -248,12 +264,27 @@ struct AnkiTodayNewView: View {
                 }
                 .buttonStyle(.borderless)
             }
-            Text(item.front)
-                .font(.headline)
-                .fixedSize(horizontal: false, vertical: true)
+            if item.frontNeedsWeb {
+                // 数式・表・画像のある表は、HTML のまま(太字の見出しらしさは残す)
+                AnkiCardHTML(html: "<div style=\"font-weight:600\">\(item.frontHTML)</div>", fontSize: Self.bodySize)
+            } else {
+                Text(item.front)
+                    .font(.headline)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Divider()
             if item.back.isEmpty {
                 AnkiCardHTML(html: item.backHTML)
+            } else if let html = item.mathHTML {
+                // 数式のあるカード: 全文も穴抜きも同じ WebView。切りかえ・穴の開け閉め・★ は JavaScript で見た目だけ変える
+                VStack(alignment: .leading, spacing: 8) {
+                    AnkiCardHTML(html: html, script: mathState(item), fontSize: Self.bodySize) { url in
+                        handleClozeURL(url)
+                    }
+                    if mode == .cloze {
+                        clozeFooter(item)
+                    }
+                }
             } else {
                 switch mode {
                 case .full:
@@ -272,24 +303,57 @@ struct AnkiTodayNewView: View {
         .background(RoundedRectangle(cornerRadius: 12).fill(Color(.secondarySystemBackground)))
     }
 
+    /// まわりの .body と同じ文字の大きさ(WebView 用)
+    private static var bodySize: CGFloat { UIFont.preferredFont(forTextStyle: .body).pointSize }
+
     // MARK: 穴抜き
 
-    private func clozeView(_ item: Item) -> some View {
+    /// 穴抜きの今の状態(どれが穴か・どれを開けたか・★)
+    private struct ClozeInfo {
+        var pieces: [AnkiCloze.Piece]
+        var blanks: [Int]
+        var shown: Set<Int>
+        var marked: Set<AnkiClozeWord>
+    }
+
+    private func clozeInfo(_ item: Item) -> ClozeInfo {
         let marked = store.clozeMarks(noteId: item.noteId)
         let pieces = AnkiCloze.pieces(item.back, amount: clozeAmount, marked: marked)
         let blanks = pieces.compactMap(\.blank)
         let shown = (revealed[item.id] ?? []).intersection(blanks)
-        // ★ をつけ外しできる言葉: 答えを見た(開けた)穴だけ。
-        // 閉じている穴の言葉はここに出さない(出すと答えが見えてしまうので)
-        let markable = pieces.filter { piece in
-            guard let n = piece.blank else { return false }
-            return shown.contains(n)
-        }
+        return ClozeInfo(pieces: pieces, blanks: blanks, shown: shown, marked: marked)
+    }
+
+    /// 数式のあるカードの見た目(JavaScript)。全文なら穴なしで ★ の言葉だけ印
+    private func mathState(_ item: Item) -> String {
+        let info = clozeInfo(item)
+        let markedIndexes = Set(AnkiCloze.pieces(item.back, amount: 3)
+            .filter { $0.blank != nil && info.marked.contains($0.clozeWord) }
+            .compactMap(\.blank))
+        return AnkiClozeHTML.state(full: mode == .full, blanks: Set(info.blanks), open: info.shown, marked: markedIndexes)
+    }
+
+    private func clozeView(_ item: Item) -> some View {
+        let info = clozeInfo(item)
         return VStack(alignment: .leading, spacing: 8) {
-            Text(clozeText(item, pieces: pieces, shown: shown, marked: marked))
+            Text(clozeText(item, pieces: info.pieces, shown: info.shown, marked: info.marked))
                 .font(.body)
                 .lineSpacing(6)
                 .fixedSize(horizontal: false, vertical: true)
+            clozeFooter(item)
+        }
+    }
+
+    /// 穴の下: ★ のボタンと「見た穴 n/m」「穴を戻す」
+    private func clozeFooter(_ item: Item) -> some View {
+        let info = clozeInfo(item)
+        // ★ をつけ外しできる言葉: 答えを見た(開けた)穴だけ。
+        // 閉じている穴の言葉はここに出さない(出すと答えが見えてしまうので)
+        let markable = info.pieces.filter { piece in
+            guard let n = piece.blank else { return false }
+            return info.shown.contains(n)
+        }
+        return VStack(alignment: .leading, spacing: 8) {
             if !markable.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("苦手な穴に ★(押すとつく・外れる)")
@@ -297,18 +361,18 @@ struct AnkiTodayNewView: View {
                         .foregroundStyle(.secondary)
                     AnkiFlowLayout(spacing: 6) {
                         ForEach(markable, id: \.blank) { piece in
-                            markChip(item, piece, isMarked: marked.contains(piece.clozeWord))
+                            markChip(item, piece, isMarked: info.marked.contains(piece.clozeWord))
                         }
                     }
                 }
             }
-            if !blanks.isEmpty {
+            if !info.blanks.isEmpty {
                 HStack {
-                    Text("見た穴 \(shown.count)/\(blanks.count)")
+                    Text("見た穴 \(info.shown.count)/\(info.blanks.count)")
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                     Spacer()
-                    if !shown.isEmpty {
+                    if !info.shown.isEmpty {
                         Button("穴を戻す") { withAnimation { revealed[item.id] = [] } }
                             .font(.caption.weight(.semibold))
                             .buttonStyle(.borderless)
@@ -326,14 +390,14 @@ struct AnkiTodayNewView: View {
                 store.setClozeMark(noteId: item.noteId, word: piece.clozeWord, on: !isMarked)
             }
         } label: {
-            Label(piece.text, systemImage: isMarked ? "star.fill" : "star")
+            Label(piece.label, systemImage: isMarked ? "star.fill" : "star")
                 .font(.footnote.weight(isMarked ? .semibold : .regular))
                 .padding(.horizontal, 8).padding(.vertical, 4)
                 .background(Capsule().fill(isMarked ? Color.orange.opacity(0.22) : Color.secondary.opacity(0.12)))
                 .foregroundStyle(isMarked ? Color.orange : Color.secondary)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(isMarked ? "\(piece.text) の ★ を外す" : "\(piece.text) に ★ をつける")
+        .accessibilityLabel(isMarked ? "\(piece.label) の ★ を外す" : "\(piece.label) に ★ をつける")
     }
 
     /// 全文: ★ の言葉だけ色をつける
@@ -382,6 +446,16 @@ struct AnkiTodayNewView: View {
         return out
     }
 
+    /// 穴(ankicloze://カードのid/穴の番号)を押したとき。文字の穴も、数式のカードの WebView の穴もここに来る
+    @discardableResult
+    private func handleClozeURL(_ url: URL) -> Bool {
+        guard url.scheme == AnkiClozeHTML.scheme,
+              let id = UUID(uuidString: url.host() ?? ""),
+              let n = Int(url.lastPathComponent) else { return false }
+        withAnimation(.easeOut(duration: 0.15)) { toggleBlank(id, n) }
+        return true
+    }
+
     private func toggleBlank(_ id: UUID, _ n: Int) {
         var set = revealed[id] ?? []
         if set.contains(n) { set.remove(n) } else { set.insert(n) }
@@ -409,18 +483,28 @@ struct AnkiTodayNewView: View {
         let deckNames = Dictionary(store.snapshot.decks.map { ($0.id, $0.shortName) }, uniquingKeysWith: { a, _ in a })
         let subjectOf = Dictionary(store.snapshot.decks.map { ($0.id, $0.name.components(separatedBy: "::").first ?? $0.name) },
                                   uniquingKeysWith: { a, _ in a })
-        let list: [Item] = queue.todayCards().compactMap { card, kind in
+        let list: [Item] = queue.todayCards().compactMap { card, kind -> Item? in
             guard let note = notes[card.noteId] else { return nil }
             let answer = AnkiHTML.splitMemo(note.back).answer
+            let back = AnkiHTML.plain(answer)
+            // 数式のあるカードだけ、穴の候補を全部入れた HTML を先に作っておく(穴を押しても作り直さない)
+            let mathHTML = AnkiMath.contains(back)
+                ? AnkiClozeHTML.body(cardId: card.id, pieces: AnkiCloze.pieces(back, amount: 3))
+                : nil
             return Item(id: card.id,
                         noteId: card.noteId,
                         deckName: deckNames[card.deckId] ?? "",
                         front: AnkiHTML.plain(note.front),
-                        back: AnkiHTML.plain(answer),
+                        frontHTML: note.front,
+                        back: back,
                         backHTML: answer,
+                        mathHTML: mathHTML,
                         kind: kind,
-                        subject: subjectOf[card.deckId] ?? "")
+                        subject: subjectOf[card.deckId] ?? "",
+                        length: Self.displayLength(back))
         }
+        // Anki で今日の分がもう終わったカード(しぼり込み「今日終わったカードを除く」用)
+        finishedInAnki = queue.finishedToday()
         // 長いカード(120字以上)を先に。ほかは Anki に出る順のまま
         items = list.enumerated()
             .sorted { ($0.element.isLong ? 0 : 1, $0.offset) < ($1.element.isLong ? 0 : 1, $1.offset) }
@@ -433,54 +517,18 @@ struct AnkiTodayNewView: View {
         }
     }
 
+    /// 字数(式は、見た目に近い短い形で数える)
+    private static func displayLength(_ text: String) -> Int {
+        guard AnkiMath.contains(text) else { return text.count }
+        var total = 0
+        for piece in AnkiCloze.pieces(text, amount: 3) {
+            total += piece.isMath ? AnkiMath.short(piece.text, limit: .max).count : piece.text.count
+        }
+        return total
+    }
+
     private func setDone(_ id: UUID, _ on: Bool) {
         if on { done.insert(id) } else { done.remove(id) }
         UserDefaults.standard.set(done.map(\.uuidString), forKey: Self.donePrefix + dayKey)
     }
 }
-
-// MARK: - 穴の作り方
-
-/// 漢字・カタカナ(と数字)が 2 字以上続くところを「言葉」とみて、穴にする
-enum AnkiCloze {
-    struct Piece {
-        let text: String
-        /// 穴の番号(穴でなければ nil)
-        let blank: Int?
-        /// その言葉が、裏の答えの中で何回目か(★ を覚えておくのに使う。穴でなければ 0)
-        var occurrence = 0
-
-        var clozeWord: AnkiClozeWord { AnkiClozeWord(word: text, occurrence: occurrence) }
-    }
-
-    private static let word = try? NSRegularExpression(pattern: "[\\p{Han}\\p{Katakana}ー々ヶ0-9０-９]{2,}")
-
-    /// amount: 1 = 3 つに 1 つ、2 = 2 つに 1 つ、3 = 全部。
-    /// marked(★ をつけた言葉)は、穴の量にかかわらず必ず穴にする
-    static func pieces(_ text: String, amount: Int, marked: Set<AnkiClozeWord> = []) -> [Piece] {
-        guard let word else { return [Piece(text: text, blank: nil)] }
-        let ns = text as NSString
-        let matches = word.matches(in: text, range: NSRange(location: 0, length: ns.length))
-        let step = amount >= 3 ? 1 : (amount == 2 ? 2 : 3)
-        var pieces: [Piece] = []
-        var cursor = 0
-        var seen: [String: Int] = [:]
-        for (k, match) in matches.enumerated() {
-            let r = match.range
-            let w = ns.substring(with: r)
-            let occurrence = seen[w, default: 0]
-            seen[w] = occurrence + 1
-            guard k % step == 0 || marked.contains(AnkiClozeWord(word: w, occurrence: occurrence)) else { continue }
-            if r.location > cursor {
-                pieces.append(Piece(text: ns.substring(with: NSRange(location: cursor, length: r.location - cursor)), blank: nil))
-            }
-            pieces.append(Piece(text: w, blank: k, occurrence: occurrence))
-            cursor = r.location + r.length
-        }
-        if cursor < ns.length {
-            pieces.append(Piece(text: ns.substring(from: cursor), blank: nil))
-        }
-        return pieces
-    }
-}
-

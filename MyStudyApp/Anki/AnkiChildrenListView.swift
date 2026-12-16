@@ -20,10 +20,17 @@ struct AnkiChildrenListView: View {
                     }
                 } header: {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(AnkiHTML.plain(store.note(for: parent)?.front ?? ""))
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.primary)
-                            .textCase(nil)
+                        let front = store.note(for: parent)?.front ?? ""
+                        if AnkiMath.needsWebView(front) {
+                            // 数式・表があるときは HTML のまま(式の形で見せる)
+                            AnkiCardHTML(html: "<div style=\"font-weight:600\">\(front)</div>",
+                                         fontSize: UIFont.preferredFont(forTextStyle: .subheadline).pointSize)
+                        } else {
+                            Text(AnkiHTML.plain(front))
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.primary)
+                                .textCase(nil)
+                        }
                         if let progress = store.childProgress(of: parent) {
                             Text("子 \(progress.total) 枚: \(progress.learned) 枚覚えた(あと \(progress.remaining) 枚)")
                                 .font(.caption)
@@ -47,9 +54,14 @@ struct AnkiChildrenListView: View {
             Image(systemName: learned ? "checkmark.circle.fill" : "circle")
                 .foregroundStyle(learned ? Color.green : Color.secondary)
             VStack(alignment: .leading, spacing: 2) {
-                Text(AnkiHTML.plain(store.note(for: child)?.back ?? ""))
-                    .font(.callout)
-                    .lineLimit(3)
+                let back = store.note(for: child)?.back ?? ""
+                if AnkiMath.needsWebView(back) {
+                    AnkiCardHTML(html: back, fontSize: UIFont.preferredFont(forTextStyle: .callout).pointSize)
+                } else {
+                    Text(AnkiHTML.plain(back))
+                        .font(.callout)
+                        .lineLimit(3)
+                }
                 Text(status(child))
                     .font(.caption)
                     .foregroundStyle(.secondary)

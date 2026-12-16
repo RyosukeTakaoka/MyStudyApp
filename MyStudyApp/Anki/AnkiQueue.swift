@@ -189,6 +189,28 @@ struct AnkiQueue {
         return result
     }
 
+    /// Anki で今日の分がもう終わったカード(「今日覚えるカード」のしぼり込み用)。
+    /// = 今日(4:00 区切り)に 1 回以上答えていて、今日のうちにはもう出ないカード。
+    ///   学習中・再学習中で、今日の終わり(次の日の 4:00)までにまた出るカード(1 分後・10 分後など)は、まだ終わっていない。
+    ///   期日が今日以前のまま残っている復習・学習中のカード(取り消したあとなど)も、まだ終わっていない
+    func finishedToday() -> Set<UUID> {
+        let cardById = Dictionary(cards.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let endOfDay = Date(timeIntervalSince1970: Double(AnkiDay.number(of: now) + 1) * 86400 - 5 * 3600)
+        let today = todayKey
+        var result = Set<UUID>()
+        for id in Set(validToday.compactMap(\.cardId)) {
+            guard let card = cardById[id] else { continue }
+            if isAvailable(card) {
+                let state = card.state
+                if state.stage == .new { continue }
+                if state.stage == .learning || state.stage == .relearning, let due = state.dueAt, due <= endOfDay { continue }
+                if state.dueAt == nil, let day = state.dueDay, day <= today { continue }
+            }
+            result.insert(id)
+        }
+        return result
+    }
+
     /// デッキ一覧に出す数(新規・学習中・復習)
     func counts(for selected: AnkiDeck) -> Counts {
         let (ids, byId) = scope(selected)
