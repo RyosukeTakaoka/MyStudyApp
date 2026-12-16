@@ -499,9 +499,9 @@ struct AnkiTodayNewView: View {
                         back: back,
                         backHTML: answer,
                         mathHTML: mathHTML,
-                        length: Self.displayLength(back),
                         kind: kind,
-                        subject: subjectOf[card.deckId] ?? "")
+                        subject: subjectOf[card.deckId] ?? "",
+                        length: Self.displayLength(back))
         }
         // Anki で今日の分がもう終わったカード(しぼり込み「今日終わったカードを除く」用)
         finishedInAnki = queue.finishedToday()
