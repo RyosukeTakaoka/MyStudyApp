@@ -149,7 +149,8 @@ enum AnkiClozeHTML {
     /// 色は「今日覚えるカード」の文字の穴と同じ(閉じた穴 = アクセント色、開けた穴 = 黄色、★ = オレンジ)
     static let css = """
     .czbody { line-height: 1.75; }
-    a.cz { color: inherit; text-decoration: none; -webkit-tap-highlight-color: transparent; pointer-events: none; }
+    a.cz { color: inherit; text-decoration: none; -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none;
+           pointer-events: none; }
     a.cz .c { display: none; }
     a.cz.blank { pointer-events: auto; font-weight: 600; border-radius: 4px; padding: 0 1px; }
     a.cz.blank:not(.open) .c { display: inline; }

@@ -25,6 +25,7 @@ struct AnkiHTMLView: UIViewRepresentable {
         web.backgroundColor = .clear
         web.scrollView.isScrollEnabled = false
         web.scrollView.bounces = false
+        web.allowsLinkPreview = false   // 穴(リンク)を長押ししても、リンクのプレビューを出さない
         web.navigationDelegate = context.coordinator
         return web
     }

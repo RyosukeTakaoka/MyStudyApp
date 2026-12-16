@@ -33,7 +33,9 @@ struct AnkiTodayNewView: View {
         let mathHTML: String?
         let kind: AnkiQueue.TodayKind
         let subject: String   // いちばん上のデッキの名前(鑑定評価基準・民法・経済・会計・論点 など)
-        var isLong: Bool { back.count >= 120 }
+        /// 字数(式は、見た目に近い短い形で数える)
+        let length: Int
+        var isLong: Bool { length >= 120 }
         var frontNeedsWeb: Bool { AnkiMath.needsWebView(frontHTML) }
     }
 
@@ -241,7 +243,7 @@ struct AnkiTodayNewView: View {
                         .background(Capsule().fill(Color.orange.opacity(0.2)))
                         .foregroundStyle(.orange)
                 }
-                Text("\(item.back.count)字")
+                Text("\(item.length)字")
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(.secondary)
                 let markCount = store.clozeMarks(noteId: item.noteId).count
@@ -497,6 +499,8 @@ struct AnkiTodayNewView: View {
                         back: back,
                         backHTML: answer,
                         mathHTML: mathHTML,
+                        length: mathHTML == nil ? back.count : AnkiCloze.pieces(back, amount: 3)
+                            .reduce(0) { $0 + ($1.isMath ? AnkiMath.short($1.text, limit: .max).count : $1.text.count) },
                         kind: kind,
                         subject: subjectOf[card.deckId] ?? "")
         }
