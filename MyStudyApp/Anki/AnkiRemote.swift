@@ -39,6 +39,17 @@ extension RemoteAPI: AnkiAPI {
             .execute()
     }
 
+    func fetchAnkiAnswerHighlights() async throws -> [AnkiClozeMark] {
+        try await fetchAllRows("anki_answer_highlights", columns: "note_id, word, occurrence", orderBy: "note_id")
+    }
+
+    func setAnkiAnswerHighlights(_ changes: [AnkiClozeMarkChange]) async throws {
+        guard !changes.isEmpty else { return }
+        try await supabase
+            .rpc("anki_set_answer_highlights", params: MarkParams(p_marks: changes))
+            .execute()
+    }
+
     func sendAnkiChildOp(_ op: AnkiChildOp) async throws {
         switch op.kind {
         case .makeChildren:

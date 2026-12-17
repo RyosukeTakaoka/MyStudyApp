@@ -7,6 +7,9 @@ import WebKit
 // 「今日覚えるカード」の穴抜きでは、次の 2 つも使う:
 //   script  … ページの見た目だけを変える JavaScript(穴の開け閉め・★)。html が同じなら読みこみ直さず、これだけ実行する
 //   onCloze … ankicloze:// のリンク(穴)を押したときに呼ぶ。Safari には飛ばさない
+// 勉強画面の「正しい答え」では、ハイライト用に次も使う:
+//   onSelection   … 答えの中で文字を選んだ・選ぶのをやめたときに呼ぶ(選んだ文字と、その文字の何回目か)
+//   onHighlightMenu … 文字を選んだときに出るメニューの「ハイライト」を押したときに呼ぶ
 struct AnkiHTMLView: UIViewRepresentable {
     var html: String
     @Binding var height: CGFloat
@@ -14,13 +17,19 @@ struct AnkiHTMLView: UIViewRepresentable {
     /// 文字の大きさ(pt)。nil なら 18
     var fontSize: CGFloat? = nil
     var onCloze: ((URL) -> Void)? = nil
+    var onSelection: ((AnkiClozeWord?) -> Void)? = nil
+    var onHighlightMenu: (() -> Void)? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator(height: $height) }
 
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.dataDetectorTypes = []
-        let web = WKWebView(frame: .zero, configuration: config)
+        if onSelection != nil {
+            // 弱い参照で包む(WebView と Coordinator がおたがいを持ち続けないように)
+            config.userContentController.add(WeakMessageHandler(context.coordinator), name: AnkiAnswerHighlight.messageName)
+        }
+        let web = AnkiWebView(frame: .zero, configuration: config)
         web.isOpaque = false
         web.backgroundColor = .clear
         web.scrollView.isScrollEnabled = false
@@ -34,6 +43,8 @@ struct AnkiHTMLView: UIViewRepresentable {
         let coordinator = context.coordinator
         coordinator.height = $height
         coordinator.onCloze = onCloze
+        coordinator.onSelection = onSelection
+        (web as? AnkiWebView)?.highlightMenu = onHighlightMenu
         coordinator.script = script
         // 同じカードなら読みこみ直さない(数式のあるページは大きいので、元の HTML でくらべる)
         if coordinator.loaded != html {
@@ -48,12 +59,29 @@ struct AnkiHTMLView: UIViewRepresentable {
         }
     }
 
-    final class Coordinator: NSObject, WKNavigationDelegate {
+    static func dismantleUIView(_ web: WKWebView, coordinator: Coordinator) {
+        web.configuration.userContentController.removeScriptMessageHandler(forName: AnkiAnswerHighlight.messageName)
+    }
+
+    final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         var height: Binding<CGFloat>
         var loaded: String?
         var script: String?
         var applied: String?
         var onCloze: ((URL) -> Void)?
+        var onSelection: ((AnkiClozeWord?) -> Void)?
+
+        /// 答えの中で選んだところ(JavaScript から)
+        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard message.name == AnkiAnswerHighlight.messageName else { return }
+            let body = message.body as? [String: Any]
+            if let word = body?["word"] as? String, !word.isEmpty {
+                let occurrence = (body?["occurrence"] as? NSNumber)?.intValue ?? 0
+                onSelection?(AnkiClozeWord(word: word, occurrence: occurrence))
+            } else {
+                onSelection?(nil)
+            }
+        }
 
         init(height: Binding<CGFloat>) { self.height = height }
 
@@ -105,16 +133,40 @@ struct AnkiHTMLView: UIViewRepresentable {
     }
 }
 
+/// 文字を選んだときのメニューに「ハイライト」を足した WebView
+final class AnkiWebView: WKWebView {
+    var highlightMenu: (() -> Void)?
+
+    override func buildMenu(with builder: UIMenuBuilder) {
+        super.buildMenu(with: builder)
+        guard let highlightMenu, builder.system == .context, builder.menu(for: .standardEdit) != nil else { return }
+        let action = UIAction(title: "ハイライト", image: UIImage(systemName: "highlighter")) { _ in highlightMenu() }
+        builder.insertChild(UIMenu(title: "", options: .displayInline, children: [action]), atStartOfMenu: .standardEdit)
+    }
+}
+
+/// WKUserContentController は受け取る相手を強く持つので、弱い参照で包む
+private final class WeakMessageHandler: NSObject, WKScriptMessageHandler {
+    weak var target: WKScriptMessageHandler?
+    init(_ target: WKScriptMessageHandler) { self.target = target }
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        target?.userContentController(controller, didReceive: message)
+    }
+}
+
 /// 高さを自分で持つ版(ふつうはこちらを使う)
 struct AnkiCardHTML: View {
     var html: String
     var script: String? = nil
     var fontSize: CGFloat? = nil
     var onCloze: ((URL) -> Void)? = nil
+    var onSelection: ((AnkiClozeWord?) -> Void)? = nil
+    var onHighlightMenu: (() -> Void)? = nil
     @State private var height: CGFloat = 40
 
     var body: some View {
-        AnkiHTMLView(html: html, height: $height, script: script, fontSize: fontSize, onCloze: onCloze)
+        AnkiHTMLView(html: html, height: $height, script: script, fontSize: fontSize, onCloze: onCloze,
+                     onSelection: onSelection, onHighlightMenu: onHighlightMenu)
             .frame(height: height)
     }
 }

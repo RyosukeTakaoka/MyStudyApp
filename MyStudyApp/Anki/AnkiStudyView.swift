@@ -44,6 +44,8 @@ struct AnkiStudyView: View {
     @State private var isVisible = false
     /// 「子カードに分ける」画面を開いている親
     @State private var splitParent: AnkiCard?
+    /// 正しい答えの中で、いま指で選んでいるところ(ハイライト用)
+    @State private var highlightSelection: AnkiClozeWord?
     /// 「もう一度」が続いたので、子カードを作るかたずねている親
     @State private var suggestion: Suggestion?
 
@@ -152,6 +154,7 @@ struct AnkiStudyView: View {
             isVisible = false
             stopStreak()
         }
+        .onChange(of: card?.id) { _, _ in highlightSelection = nil }
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .active, let since = backgroundSince {
                 backgroundMs += Int(Date().timeIntervalSince(since) * 1000)
@@ -289,17 +292,19 @@ struct AnkiStudyView: View {
             if typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Text("正しい答え").font(.caption).foregroundStyle(.secondary)
                 // 数式の中には色をつけない(式が読めなくなるため)
-                AnkiCardHTML(html: AnkiMath.protecting(parts.answer, { html in
+                answerHTML(note: note, AnkiMath.protecting(parts.answer, { html in
                     AnkiHighlight.html(
                         html,
                         found: results.filter(\.found).map(\.keyword),
                         missing: results.filter { !$0.found }.map(\.keyword))
-                }) + parts.memo)
+                }), memo: parts.memo)
             } else {
                 // Anki の「入力して答える」と同じように、打てたところ = 緑、抜けたところ = 赤
                 Text("正しい答え(緑 = 打てた / 赤 = 抜けた)").font(.caption).foregroundStyle(.secondary)
-                AnkiCardHTML(html: AnkiMath.protecting(parts.answer, { AnkiDiff.markHTML($0, typed: typed) }) + parts.memo)
+                answerHTML(note: note, AnkiMath.protecting(parts.answer, { AnkiDiff.markHTML($0, typed: typed) }),
+                           memo: parts.memo)
             }
+            highlightControls(note: note)
             if store.supportsChildren, let card, !card.isChild {
                 Button {
                     splitParent = card
@@ -309,6 +314,74 @@ struct AnkiStudyView: View {
                 }
                 .buttonStyle(.bordered)
                 .tint(.orange)
+            }
+        }
+    }
+
+    // MARK: 答えのハイライト(気をつけようと思ったところ)
+
+    /// 正しい答え。指でなぞって選ぶと、黄色のハイライトをつけられる(次にこのカードが出たときも残る)
+    private func answerHTML(note: AnkiNote, _ answer: String, memo: String) -> some View {
+        AnkiCardHTML(html: AnkiAnswerHighlight.wrap(answer) + memo,
+                     script: AnkiAnswerHighlight.state(store.answerHighlights(noteId: note.id)),
+                     onSelection: { word in highlightSelection = word },
+                     onHighlightMenu: { addHighlight(note: note) })
+    }
+
+    private func addHighlight(note: AnkiNote) {
+        guard let word = highlightSelection else { return }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        store.setAnswerHighlight(noteId: note.id, word: word, on: true)
+        highlightSelection = nil
+    }
+
+    /// 「選んだところをハイライト」と、つけたハイライトの一覧(✕ で消す)
+    @ViewBuilder
+    private func highlightControls(note: AnkiNote) -> some View {
+        let marks = store.answerHighlights(noteId: note.id)
+        if let selection = highlightSelection {
+            let already = marks.contains(selection)
+            Button {
+                if already {
+                    store.setAnswerHighlight(noteId: note.id, word: selection, on: false)
+                    highlightSelection = nil
+                } else {
+                    addHighlight(note: note)
+                }
+            } label: {
+                Label(already ? "選んだところのハイライトを消す" : "選んだところをハイライト",
+                      systemImage: "highlighter")
+                    .font(.subheadline.weight(.semibold))
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.yellow)
+            .foregroundStyle(.black)
+        } else if marks.isEmpty {
+            Text("気をつけたいところは、答えを指でなぞって選ぶとハイライトできます(次にこのカードが出たときも残ります)")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
+        if !marks.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("ハイライト(前に気をつけようと思ったところ。✕ で消す)")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                AnkiFlowLayout(spacing: 6) {
+                    ForEach(marks, id: \.self) { mark in
+                        Button {
+                            store.setAnswerHighlight(noteId: note.id, word: mark, on: false)
+                        } label: {
+                            Label(mark.word.count > 24 ? String(mark.word.prefix(24)) + "…" : mark.word,
+                                  systemImage: "xmark")
+                                .font(.footnote)
+                                .padding(.horizontal, 8).padding(.vertical, 4)
+                                .background(Capsule().fill(Color.yellow.opacity(0.3)))
+                                .foregroundStyle(.primary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(mark.word) のハイライトを消す")
+                    }
+                }
             }
         }
     }
