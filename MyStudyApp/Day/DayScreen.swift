@@ -42,6 +42,8 @@ struct DayScreen: View {
 
     /// ログインしている人の id(タイマーをサーバーで共有するときに使う)
     private let userId: UUID
+    /// 「週・月」タブのやること(予定とつなぐときの選択肢)
+    private let planStore: PlanBoardStore
     /// 仮眠アラーム(イヤホンだけで鳴らす)
     @State private var nap = NapAlarm()
     @State private var showsNap = false
@@ -56,9 +58,10 @@ struct DayScreen: View {
     @State private var timerSyncAgain = false
 
     /// store: 予定のデータ。Anki タブからも記録を足す(円グラフ・完了のチェック)ので、外(MainTabView)で作って渡す
-    init(auth: AuthStore, userId: UUID, store: DayStore) {
+    init(auth: AuthStore, userId: UUID, store: DayStore, planStore: PlanBoardStore) {
         self.auth = auth
         self.userId = userId
+        self.planStore = planStore
         // @State の最初の値を、引数を使って作る書き方
         _store = State(initialValue: store)
     }
@@ -171,15 +174,19 @@ struct DayScreen: View {
             }
             // 予定を足す画面
             .sheet(isPresented: $showsAddItem) {
-                ItemEditorSheet(original: nil, date: store.selectedDate) { draft in
+                ItemEditorSheet(original: nil, date: store.selectedDate,
+                                weekGoals: planStore.goals(weekStart: DayKey.mondayOfWeek(store.selectedDate))) { draft in
                     store.addItem(date: draft.date, kind: draft.isBlock ? "block" : "task",
                                   startTime: draft.startTimeText, endTime: draft.endTimeText,
-                                  title: draft.trimmedTitle, subject: draft.subject, note: draft.noteOrNil)
+                                  title: draft.trimmedTitle, subject: draft.subject, note: draft.noteOrNil,
+                                  weekGoalTitle: draft.goalTitleOrNil, weekGoalBoxes: draft.goalBoxesToSave)
                 }
             }
             // 予定を直す画面
             .sheet(item: $editingItem) { item in
-                ItemEditorSheet(original: item, date: item.date, sessionEditing: SessionEditing(
+                ItemEditorSheet(original: item, date: item.date,
+                                weekGoals: planStore.goals(weekStart: DayKey.mondayOfWeek(item.date)),
+                                sessionEditing: SessionEditing(
                     load: { await store.sessions(for: item.id) },
                     save: { original, edited in store.updateSessions(itemId: item.id, original: original, edited: edited) }
                 )) { draft in

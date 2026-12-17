@@ -16,6 +16,8 @@ struct ItemEditorSheet: View {
     let onSave: (ItemDraft) -> Void
     /// 実績の時刻を直す道具(直すときだけ)
     let sessionEditing: SessionEditing?
+    /// その週の「週・月の計画」のやること(つなぎ先の選択肢)
+    let weekGoals: [WeekGoal]
 
     @Environment(\.dismiss) private var dismiss
     @State private var draft: ItemDraft
@@ -24,10 +26,11 @@ struct ItemEditorSheet: View {
     @State private var loadedSessions: [StudySession]?
     @State private var sessionDrafts: [SessionDraft] = []
 
-    init(original: PlanItem?, date: String, sessionEditing: SessionEditing? = nil,
+    init(original: PlanItem?, date: String, weekGoals: [WeekGoal] = [], sessionEditing: SessionEditing? = nil,
          onSave: @escaping (ItemDraft) -> Void) {
         self.original = original
         self.date = date
+        self.weekGoals = weekGoals
         self.sessionEditing = sessionEditing
         self.onSave = onSave
         _draft = State(initialValue: original.map(ItemDraft.init(item:)) ?? ItemDraft(date: date))
@@ -64,6 +67,9 @@ struct ItemEditorSheet: View {
                         }
                     }
                 }
+
+                // 「週・月の計画」のどのやることにつなぐか
+                goalSection
 
                 // 実績の時刻(タイマーの記録)。直すと円グラフ・勉強時間・実績に反映される
                 if original != nil, sessionEditing != nil {
@@ -128,6 +134,107 @@ struct ItemEditorSheet: View {
                 }
             }
         }
+    }
+
+    // MARK: - 週・月の計画とつなぐ
+
+    private var goalSection: some View {
+        Section {
+            Picker("やること", selection: $draft.goalTitle) {
+                Text("つながない").tag("")
+                ForEach(goalGroups) { group in
+                    Section(group.name) {
+                        ForEach(group.goals) { goal in
+                            Text("\(goal.title)(\(goal.doneCount)/\(goal.targetCount))").tag(goal.title)
+                        }
+                    }
+                }
+                // 今つながっている題名が、端末にある今週のやることに無いとき(まだ読みこめていないなど)も、選べるように残す
+                if !draft.goalTitle.isEmpty && selectedGoal == nil {
+                    Text("\(draft.goalTitle)(計画に見つかりません)").tag(draft.goalTitle)
+                }
+            }
+            .pickerStyle(.navigationLink)
+
+            if let goal = selectedGoal, goal.targetCount > 1 {
+                goalBoxPicker(goal)
+            }
+        } header: {
+            Text("週・月の計画とつなぐ")
+        } footer: {
+            Text(goalFooter)
+        }
+        .onChange(of: draft.goalTitle) {
+            // ほかのやることに変えたら、選んでいた箱はやめる(箱の番号はやることごとにちがうため)
+            draft.goalBoxes = []
+        }
+    }
+
+    /// どの箱を埋めるか(おまかせ、または箱を選ぶ)
+    private func goalBoxPicker(_ goal: WeekGoal) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("チェックしたときに埋める箱")
+                .font(.subheadline)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    goalChip("おまかせ", isOn: draft.goalBoxes.isEmpty, isDone: false) {
+                        draft.goalBoxes = []
+                    }
+                    ForEach(1...goal.targetCount, id: \.self) { box in
+                        let number = goal.boxNumber(box)
+                        goalChip(goal.boxLabel(box, weekdays: true),
+                                 isOn: draft.goalBoxes.contains(number),
+                                 isDone: goal.doneBoxes.contains(box)) {
+                            draft.toggleGoalBox(number)
+                        }
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+        }
+    }
+
+    private func goalChip(_ text: String, isOn: Bool, isDone: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(text)
+                .font(.subheadline.monospacedDigit())
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .frame(minWidth: 36)
+                .foregroundStyle(isOn ? Color.white : Color.primary)
+                .background(isOn ? Color.accentColor : (isDone ? Color.green.opacity(0.25) : Color.secondary.opacity(0.12)),
+                            in: RoundedRectangle(cornerRadius: 8))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(text + (isDone ? "(できた)" : ""))
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+
+    /// 選んでいるやること(この週の計画に無ければ nil)
+    private var selectedGoal: WeekGoal? {
+        guard !draft.goalTitle.isEmpty else { return nil }
+        return weekGoals.first { $0.title == draft.goalTitle }
+    }
+
+    /// グループ(学校・鑑定士など)ごとにまとめたやること。グループは出てきた順
+    private var goalGroups: [GoalGroup] {
+        var names: [String] = []
+        for goal in weekGoals where !names.contains(goal.groupName) { names.append(goal.groupName) }
+        return names.map { name in GoalGroup(name: name, goals: weekGoals.filter { $0.groupName == name }) }
+    }
+
+    private var goalFooter: String {
+        if weekGoals.isEmpty && draft.goalTitle.isEmpty {
+            return "この週の「週・月の計画」のやることが、まだ端末にありません。「週・月」タブを開くと読みこまれます。"
+        }
+        var text = "つなぐと、この予定をチェックしたときに、そのやることの箱が埋まります(外すと戻ります)。"
+        if let selectedGoal, selectedGoal.targetCount > 1 {
+            text += "「おまかせ」なら、その曜日の箱か、まだの箱のいちばん小さい番号を埋めます。緑の箱はもうできた箱です。"
+        }
+        if original?.done == true {
+            text += "\nこの予定はチェック済みです。つなぎ先を変えると、前の箱を戻して、新しいつなぎ先の箱を埋めます。"
+        }
+        return text
     }
 
     private var sessionSection: some View {

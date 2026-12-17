@@ -221,6 +221,8 @@ private struct ItemUpsertRow: Encodable {
         case doneAt = "done_at"
         case actualMinutes = "actual_minutes"
         case actualOverride = "actual_override"
+        case weekGoalTitle = "week_goal_title"
+        case weekGoalBoxes = "week_goal_boxes"
     }
 
     func encode(to encoder: Encoder) throws {
@@ -241,6 +243,9 @@ private struct ItemUpsertRow: Encodable {
         try c.encode(item.note, forKey: .note)
         try c.encode(item.steps, forKey: .steps)
         try c.encode(item.cautions, forKey: .cautions)
+        // つながっている週のやること(アプリで選べる。チェックすると、その箱がサーバーで埋まる)
+        try c.encode(item.weekGoalTitle, forKey: .weekGoalTitle)
+        try c.encode(item.weekGoalBoxes, forKey: .weekGoalBoxes)
     }
 }
 
