@@ -278,9 +278,8 @@ struct AnkiTodayNewView: View {
             } else if let html = item.mathHTML {
                 // 数式のあるカード: 全文も穴抜きも同じ WebView。切りかえ・穴の開け閉め・★ は JavaScript で見た目だけ変える
                 VStack(alignment: .leading, spacing: 8) {
-                    AnkiCardHTML(html: html, script: mathState(item), fontSize: Self.bodySize) { url in
-                        handleClozeURL(url)
-                    }
+                    AnkiCardHTML(html: html, script: mathState(item), fontSize: Self.bodySize,
+                                 onCloze: { url in handleClozeURL(url) })
                     if mode == .cloze {
                         clozeFooter(item)
                     }

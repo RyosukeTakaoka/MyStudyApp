@@ -30,6 +30,7 @@ enum AnkiHTMLPage {
           .katex { font-size: 1.1em; }
           .katex-display { margin: 0.5em 0; overflow-x: auto; overflow-y: hidden; padding: 2px 0; }
           \(AnkiClozeHTML.css)
+          \(AnkiAnswerHighlight.css)
         </style>\(hasMath ? AnkiMath.headHTML : "")</head><body><div id="ankiwrap">\(body)</div>\(hasMath ? AnkiMath.renderScript : "")</body></html>
         """
     }
@@ -161,5 +162,139 @@ enum AnkiClozeHTML {
     a.cz.blank.mk.open { background: rgba(255,149,0,.35); }
     a.cz.mk::before { content: "★"; }
     body.czfull a.cz.mk { background: rgba(255,149,0,.25); font-weight: 600; border-radius: 4px; }
+    """
+}
+
+// MARK: - 答えのハイライト(気をつけようと思ったところ)
+
+/// 勉強画面の「正しい答え」で、指でなぞって選んだところに黄色のハイライトをつける。
+/// ハイライトは「答えの中の文字」と「その文字の何回目か」で覚える(anki_answer_highlights)。
+/// 文字の数え方: 答えの部分(id="ankians" の中)の文字を、数式(KaTeX)の中を除いてつなげたもの。
+/// 選ぶときも、ハイライトを描くときも、同じ数え方をする(JavaScript)
+enum AnkiAnswerHighlight {
+    /// メッセージの名前(選んだところを Swift に知らせる)
+    static let messageName = "ankiSelection"
+
+    /// 答えの HTML を包んで、ハイライト用の JavaScript をつける(メモは包まない)
+    static func wrap(_ answerHTML: String) -> String {
+        "<div id=\"ankians\">" + answerHTML + "</div>" + defineScript
+    }
+
+    /// ハイライトを描く JavaScript(今あるハイライトは消して、描き直す)
+    static func state(_ marks: [AnkiClozeWord]) -> String {
+        let items = marks
+            .sorted { ($0.word, $0.occurrence) < ($1.word, $1.occurrence) }
+            .map { "[" + jsString($0.word) + "," + String($0.occurrence) + "]" }
+        return "ankiHighlight([" + items.joined(separator: ",") + "])"
+    }
+
+    /// JavaScript の文字列にする(JSON と同じ書き方)
+    static func jsString(_ text: String) -> String {
+        guard let data = try? JSONSerialization.data(withJSONObject: [text]),
+              let json = String(data: data, encoding: .utf8) else { return "\"\"" }
+        return String(json.dropFirst().dropLast())
+    }
+
+    static let css = """
+    mark.hl { background: rgba(255, 214, 10, .55); color: inherit; border-radius: 3px; padding: 0 1px; }
+    @media (prefers-color-scheme: dark) { mark.hl { background: rgba(255, 214, 10, .38); } }
+    mark.ok mark.hl { box-shadow: inset 0 -2px 0 rgba(52,199,89,.9); }
+    mark.ng mark.hl { box-shadow: inset 0 -2px 0 rgba(255,59,48,.9); }
+    """
+
+    private static let defineScript = """
+    <script>
+    (function() {
+      function root() { return document.getElementById('ankians'); }
+      // 数える文字(数式の中・script を除く)
+      function textNodes() {
+        var r = root(); if (!r) return [];
+        var w = document.createTreeWalker(r, NodeFilter.SHOW_TEXT, { acceptNode: function(n) {
+          var p = n.parentElement;
+          return p && p.closest('.katex, script, style') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
+        }});
+        var list = [], n; while ((n = w.nextNode())) list.push(n); return list;
+      }
+      function positions(text, word) {
+        var out = [], i = 0;
+        if (!word) return out;
+        while ((i = text.indexOf(word, i)) >= 0) { out.push(i); i += word.length; }
+        return out;
+      }
+      function unwrap() {
+        var r = root(); if (!r) return;
+        r.querySelectorAll('mark.hl').forEach(function(m) {
+          var p = m.parentNode; while (m.firstChild) p.insertBefore(m.firstChild, m); p.removeChild(m); p.normalize();
+        });
+      }
+      function wrapRange(start, end) {
+        var nodes = textNodes(), base = 0, parts = [];
+        nodes.forEach(function(n) {
+          var len = n.data.length, s = Math.max(start, base), e = Math.min(end, base + len);
+          if (s < e) parts.push([n, s - base, e - base]);
+          base += len;
+        });
+        parts.forEach(function(p) {
+          var range = document.createRange();
+          range.setStart(p[0], p[1]); range.setEnd(p[0], p[2]);
+          var m = document.createElement('mark'); m.className = 'hl';
+          try { range.surroundContents(m); } catch (e) {}
+        });
+      }
+      function apply(marks) {
+        unwrap();
+        var text = textNodes().map(function(n) { return n.data; }).join('');
+        var ranges = [];
+        marks.forEach(function(m) {
+          var pos = positions(text, m[0])[m[1]];
+          if (pos !== undefined) ranges.push([pos, pos + m[0].length]);
+        });
+        // 後ろから包む(前の位置がずれないように)
+        ranges.sort(function(a, b) { return b[0] - a[0]; }).forEach(function(r) { wrapRange(r[0], r[1]); });
+      }
+      // ハイライトは数式を描いたあとに(数式の文字を分けないように)
+      window.ankiHighlight = function(marks) {
+        function run() {
+          apply(marks);
+          // ハイライトをつけたら、選んでいたところは外す
+          var s = window.getSelection(); if (s) s.removeAllRanges();
+        }
+        if (document.readyState === 'loading') {
+          document.addEventListener('DOMContentLoaded', run);
+        } else { run(); }
+      };
+      // 今選んでいるところ → {word, occurrence}(答えの外・空なら null)
+      window.ankiSelectionInfo = function() {
+        var sel = window.getSelection();
+        if (!sel || sel.isCollapsed || sel.rangeCount === 0) return null;
+        var range = sel.getRangeAt(0), nodes = textNodes(), base = 0, start = -1, end = -1;
+        nodes.forEach(function(n) {
+          var len = n.data.length;
+          if (range.intersectsNode(n)) {
+            var s = n === range.startContainer ? range.startOffset : 0;
+            var e = n === range.endContainer ? range.endOffset : len;
+            if (s < e) { if (start < 0) start = base + s; end = base + e; }
+          }
+          base += len;
+        });
+        if (start < 0 || end <= start) return null;
+        var text = nodes.map(function(n) { return n.data; }).join('');
+        while (start < end && /\\s/.test(text[start])) start++;
+        while (end > start && /\\s/.test(text[end - 1])) end--;
+        var word = text.slice(start, end);
+        if (!word || word.length > 500) return null;
+        var occurrence = positions(text, word).filter(function(p) { return p < start; }).length;
+        return { word: word, occurrence: occurrence };
+      };
+      var timer = null;
+      document.addEventListener('selectionchange', function() {
+        clearTimeout(timer);
+        timer = setTimeout(function() {
+          var h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.\(messageName);
+          if (h) h.postMessage(window.ankiSelectionInfo() || {});
+        }, 150);
+      });
+    })();
+    </script>
     """
 }
