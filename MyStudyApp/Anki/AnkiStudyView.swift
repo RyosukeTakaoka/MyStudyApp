@@ -173,7 +173,7 @@ struct AnkiStudyView: View {
 
     private var countsHeader: some View {
         HStack {
-            if let deck { AnkiCountsView(counts: store.queue().counts(for: deck)) }
+            if let deck { AnkiCountsView(counts: store.queue().counts(for: deck), current: currentKind) }
             Spacer()
             if let card { familyLabel(card) }
             if let card, let note = store.note(for: card), note.tags.contains("leech") {
@@ -185,6 +185,16 @@ struct AnkiStudyView: View {
                 AnkiStreakBar(streak: streak, now: streakNow, bounce: streakBounce)
                 cardTimer
             }
+        }
+    }
+
+    /// 今出ているカードの種類(新規 = 青、学習中・再学習中 = 赤、復習 = 緑)。上の数のどれに下線を引くか
+    private var currentKind: AnkiQueue.TodayKind? {
+        guard let card else { return nil }
+        switch card.state.stage {
+        case .new: return .new
+        case .learning, .relearning: return .learning
+        case .review: return .review
         }
     }
 

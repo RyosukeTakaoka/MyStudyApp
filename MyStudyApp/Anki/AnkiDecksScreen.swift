@@ -163,19 +163,32 @@ struct AnkiDecksScreen: View {
 /// 新規(青)・学習中(赤)・復習(緑)の数。Anki と同じ色
 struct AnkiCountsView: View {
     var counts: AnkiQueue.Counts
+    /// 今出ているカードの種類(勉強画面だけ)。その数に下線を引く(Anki と同じ。いまどの種類をやっているかわかるように)
+    var current: AnkiQueue.TodayKind? = nil
 
     var body: some View {
         HStack(spacing: 10) {
-            number(counts.new, .blue)
-            number(counts.learning, .red)
-            number(counts.review, .green)
+            number(counts.new, .blue, isCurrent: current == .new)
+            number(counts.learning, .red, isCurrent: current == .learning)
+            number(counts.review, .green, isCurrent: current == .review)
         }
         .font(.subheadline.monospacedDigit())
     }
 
-    private func number(_ n: Int, _ color: Color) -> some View {
+    private func number(_ n: Int, _ color: Color, isCurrent: Bool) -> some View {
         Text("\(n)")
+            .fontWeight(isCurrent ? .bold : .regular)
             .foregroundStyle(n > 0 ? color : Color.secondary.opacity(0.5))
             .frame(minWidth: 24, alignment: .trailing)
+            .overlay(alignment: .bottomTrailing) {
+                if isCurrent {
+                    // 数字の幅に合わせた太めの下線
+                    Text("\(n)").fontWeight(.bold).hidden()
+                        .overlay(alignment: .bottom) {
+                            Capsule().fill(color).frame(height: 2.5).offset(y: 3)
+                        }
+                }
+            }
+            .accessibilityLabel(isCurrent ? "\(n)(いまのカードの種類)" : "\(n)")
     }
 }
