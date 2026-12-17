@@ -64,14 +64,18 @@ final class AlarmCoordinator {
 
     private func applyOnce(now: Date) async {
         sessions = plannedSessions(now: now)
-        let planned = AlarmPlanner.alarms(for: sessions, now: now)
         #if canImport(AlarmKit)
         if #available(iOS 26.0, *) {
+            // 今 iPhone に入っている(鳴っている最中もふくむ)アラーム。鳴っている回には、次を重ねて予約しない
+            let alive = AlarmKitBridge.aliveIds()
+            let planned = AlarmPlanner.alarms(for: sessions, now: now, alive: alive)
+            AlarmLog.notePlan(planned, now: now)
             do {
                 try await AlarmKitBridge.apply(planned)
                 problem = nil
             } catch {
                 problem = "アラームを予約できませんでした(\(error.localizedDescription))。設定アプリ → MyStudyApp で「アラーム」がオンか確かめてください。"
+                AlarmLog.add("予約できなかった: \(error.localizedDescription)", now: now)
             }
         }
         #endif
@@ -93,12 +97,16 @@ final class AlarmCoordinator {
     /// ほかに鳴っている・すぐ鳴る同じ回のアラームは、予約し直しで消える
     func alarmStopped(alarmID: String, now: Date = Date()) async {
         let current = plannedSessions(now: now)
-        if let stopped = AlarmPlanner.alarms(for: current, now: now)
+        if let stopped = current.flatMap(AlarmPlanner.allAlarms(for:))
             .first(where: { $0.id.uuidString == alarmID }),
            stopped.fire <= now.addingTimeInterval(60) {
             // まだ鳴っていない先のアラームを、アプリが消したとき(予約し直し)には、ここに来ない
             let resume = AlarmPlanner.resumeDate(stoppedAt: max(now, stopped.fire), kind: stopped.kind)
             AlarmPrefs.setSnoozed(stopped.sessionId, until: resume)
+            AlarmLog.add("スヌーズ(\(AlarmLog.kindText(stopped.kind)) \(AlarmLog.clock(stopped.fire)) の分)→ \(AlarmLog.clock(resume)) にまた鳴らす", now: now)
+        } else {
+            // 見つからなくても、予約し直しで「次の1回」が入る(alarms の決まり)
+            AlarmLog.add("止めるボタン: どの回のアラームか見つからなかった(次の予定の時刻で鳴らす)", now: now)
         }
         await reschedule()
     }
@@ -112,6 +120,7 @@ final class AlarmCoordinator {
     func dismiss(sessionId: String, password: String) async -> Bool {
         guard AlarmPassword.verify(password) else { return false }
         AlarmPrefs.addDismissed(sessionId)
+        AlarmLog.add("パスワードで止めた(\(sessionId))")
         await reschedule()
         return true
     }
@@ -150,6 +159,11 @@ struct MyStudyAlarmData: AlarmMetadata {
 enum AlarmKitBridge {
     static var isDenied: Bool {
         AlarmManager.shared.authorizationState == .denied
+    }
+
+    /// 今 iPhone に入っているアラームの id(鳴る前・鳴っている最中)
+    static func aliveIds() -> Set<UUID> {
+        Set(((try? AlarmManager.shared.alarms) ?? []).map(\.id))
     }
 
     static func requestAuthorization() async -> Bool {

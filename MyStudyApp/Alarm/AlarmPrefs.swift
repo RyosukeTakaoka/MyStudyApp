@@ -80,6 +80,57 @@ enum AlarmPrefs {
     }
 }
 
+/// アラームの記録(何時に予約した・スヌーズを押した・止めた)。うまく鳴らなかったときに、あとで調べるため。
+/// この端末の中だけに、新しい 120 行まで残す(サーバーには送らない)
+enum AlarmLog {
+    private static let key = "alarm.log"
+    private static let lastPlanKey = "alarm.log.lastPlan"
+    static let limit = 120
+
+    /// 新しい順の記録
+    static func entries(_ defaults: UserDefaults = .standard) -> [String] {
+        (defaults.stringArray(forKey: key) ?? []).reversed()
+    }
+
+    static func add(_ text: String, now: Date = Date(), _ defaults: UserDefaults = .standard) {
+        var list = defaults.stringArray(forKey: key) ?? []
+        list.append("\(stamp(now)) \(text)")
+        if list.count > limit { list.removeFirst(list.count - limit) }
+        defaults.set(list, forKey: key)
+    }
+
+    static func clear(_ defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: key)
+        defaults.removeObject(forKey: lastPlanKey)
+    }
+
+    /// 予約の中身が前と変わったときだけ書く(アプリを開くたびに同じ行が増えないように)
+    static func notePlan(_ planned: [PlannedAlarm], now: Date, _ defaults: UserDefaults = .standard) {
+        let summary = planned.isEmpty
+            ? "予約なし"
+            : "予約: " + planned.sorted { $0.fire < $1.fire }
+                .map { "\(kindText($0.kind)) \(DayKey.shortText($0.day)) \(clock($0.fire))" }
+                .joined(separator: "、")
+        guard defaults.string(forKey: lastPlanKey) != summary else { return }
+        defaults.set(summary, forKey: lastPlanKey)
+        add(summary, now: now, defaults)
+    }
+
+    static func kindText(_ kind: AlarmKind) -> String { kind == .wake ? "起きる" : "家を出る" }
+
+    /// "6:32:10"
+    static func clock(_ date: Date, calendar: Calendar = DayKey.gregorian()) -> String {
+        let c = calendar.dateComponents([.hour, .minute, .second], from: date)
+        return String(format: "%d:%02d:%02d", c.hour ?? 0, c.minute ?? 0, c.second ?? 0)
+    }
+
+    /// "12/18 6:32:10"
+    private static func stamp(_ date: Date, calendar: Calendar = DayKey.gregorian()) -> String {
+        let c = calendar.dateComponents([.month, .day], from: date)
+        return "\(c.month ?? 0)/\(c.day ?? 0) \(clock(date, calendar: calendar))"
+    }
+}
+
 /// 自宅の場所(半径 100m の円の中心)。この端末の中だけに保存する
 struct HomePlace: Codable, Equatable {
     var latitude: Double

@@ -237,24 +237,37 @@ enum AlarmPlanner {
             }
     }
 
+    /// 予約するとき、これより近い時刻のものは「もう間に合わない」とみなして、その次を予約する
+    static let bookingMargin: TimeInterval = 5
+
+    /// その回のこれから鳴らす全部の時刻を、予約の形にしたもの(id は時刻と回の中の順番から決まる)
+    static func allAlarms(for session: AlarmSession) -> [PlannedAlarm] {
+        session.pendingFires.enumerated().map { index, fire in
+            let key = "\(session.id)|\(index)|\(Int(fire.timeIntervalSince1970))"
+            return PlannedAlarm(id: stableUUID(key), sessionId: session.id, kind: session.kind,
+                                day: session.day, fire: fire, index: index)
+        }
+    }
+
     /// iPhone に予約するアラーム。1つの回につき、予約するのは「次に鳴る1回」だけ。
     ///
     /// AlarmKit では、鳴っているアラームがあるときに次のアラームの時刻が来ると、
     /// 両方とも音が消えてしまう(鳴っている扱いのまま無音になる)。
     /// だから、同じ回のアラームを重ねて予約しない:
-    /// ・もう鳴った分(止めていない分)があれば、それは消さずに残し、次の分は予約しない
+    /// ・もう鳴った分が、まだ iPhone に残っている(alive = 鳴っている最中)なら、それは消さずに残し、次の分は予約しない
     ///   (止めずに放っておくと、1回目がずっと鳴り続ける)
+    /// ・もう鳴った分が iPhone に残っていなければ(止めた・鳴りやんだ・スヌーズの処理が動かなかった)、
+    ///   次の1回を予約する。前は「もう鳴った分がある回は、次を予約しない」決まりだったので、
+    ///   スヌーズの処理が動かなかったとき、その朝はもう二度と鳴らなかった(12/18 の朝)
     /// ・「スヌーズ」を押したら、押した時刻 + 間隔 の1回を予約する(alarmStopped)
-    static func alarms(for sessions: [AlarmSession], now: Date) -> [PlannedAlarm] {
+    ///
+    /// alive: 今 iPhone(AlarmKit)に入っているアラームの id(鳴っている最中のものもふくむ)
+    static func alarms(for sessions: [AlarmSession], now: Date, alive: Set<UUID>) -> [PlannedAlarm] {
         sessions.flatMap { session -> [PlannedAlarm] in
-            let fires = Array(session.pendingFires.enumerated())
-            let past = fires.filter { $0.element <= now }
-            let chosen = past.isEmpty ? Array(fires.prefix(1)) : past
-            return chosen.map { index, fire in
-                let key = "\(session.id)|\(index)|\(Int(fire.timeIntervalSince1970))"
-                return PlannedAlarm(id: stableUUID(key), sessionId: session.id, kind: session.kind,
-                                    day: session.day, fire: fire, index: index)
-            }
+            let all = allAlarms(for: session)
+            let ringing = all.filter { $0.fire <= now && alive.contains($0.id) }
+            if !ringing.isEmpty { return ringing }
+            return Array(all.filter { $0.fire > now.addingTimeInterval(bookingMargin) }.prefix(1))
         }
     }
 

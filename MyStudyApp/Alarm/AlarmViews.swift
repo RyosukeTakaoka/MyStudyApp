@@ -127,6 +127,7 @@ struct AlarmSettingsView: View {
                 wakeSection
                 leaveSection
                 upcomingSection
+                logSection
             }
             .navigationTitle("アラーム")
             .navigationBarTitleDisplayMode(.inline)
@@ -148,7 +149,34 @@ struct AlarmSettingsView: View {
             }
             .task {
                 await coordinator.reschedule()
+                logEntries = AlarmLog.entries()
             }
+        }
+    }
+
+    // MARK: 記録
+
+    /// アラームの記録(新しい順)。開いたとき・予約し直したあとに読み直す
+    @State private var logEntries: [String] = []
+
+    private var logSection: some View {
+        Section {
+            DisclosureGroup("記録を見る(\(logEntries.count)件)") {
+                if logEntries.isEmpty {
+                    Text("まだ記録はありません")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(Array(logEntries.prefix(60).enumerated()), id: \.offset) { _, line in
+                    Text(line)
+                        .font(.caption.monospacedDigit())
+                        .textSelection(.enabled)
+                }
+            }
+        } header: {
+            Text("アラームの記録")
+        } footer: {
+            Text("何時に予約したか・スヌーズを押したか・パスワードで止めたかを、この端末の中にだけ残します。うまく鳴らなかったときは、ここをスクリーンショットして Claude に見せてください。")
         }
     }
 
