@@ -215,12 +215,14 @@ final class DayStore {
 
     /// 予定を足す(アプリで入れた予定として。Claude の入れ直しでは消えない)
     func addItem(date: String, kind: String, startTime: String?, endTime: String?,
-                 title: String, subject: String, note: String?) {
+                 title: String, subject: String, note: String?,
+                 weekGoalTitle: String? = nil, weekGoalBoxes: [Int] = []) {
         let sameDay = local.items(on: [date]).map(\.item)
         let item = PlanItem(
             id: UUID(), date: date, kind: kind, startTime: startTime, endTime: endTime,
             title: title, subject: subject, sortOrder: (sameDay.map(\.sortOrder).max() ?? 0) + 10,
-            source: "app", done: false, doneAt: nil, actualMinutes: nil, note: note
+            source: "app", done: false, doneAt: nil, actualMinutes: nil, note: note,
+            weekGoalTitle: weekGoalTitle, weekGoalBoxes: weekGoalBoxes
         )
         saveEdited(item)
     }
@@ -261,7 +263,9 @@ final class DayStore {
             title: item.title, subject: item.subject,
             sortOrder: (tomorrowItems.map(\.sortOrder).max() ?? 0) + 10,
             source: "app", done: false, doneAt: nil, actualMinutes: nil, note: item.note,
-            steps: item.steps, cautions: item.cautions
+            steps: item.steps, cautions: item.cautions,
+            // つながっている週のやることも、そのまま明日の予定に付ける(週が変わって見つからなければ、箱は埋まらない)
+            weekGoalTitle: item.weekGoalTitle, weekGoalBoxes: item.weekGoalBoxes
         )
         saveEdited(copy)
 

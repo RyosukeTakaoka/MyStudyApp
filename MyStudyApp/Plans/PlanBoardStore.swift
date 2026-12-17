@@ -96,6 +96,13 @@ final class PlanBoardStore {
 
     var pendingCount: Int { cache.pending.count + (cache.pendingLabels?.count ?? 0) + (cache.pendingStarts?.count ?? 0) }
 
+    /// その週(月曜日の日付)のやること。予定とつなぐときの選択肢に使う(並びは「週・月」タブと同じ)
+    func goals(weekStart: String) -> [WeekGoal] {
+        cache.goals
+            .filter { $0.weekStart == weekStart }
+            .sorted { ($0.sortOrder, $0.title) < ($1.sortOrder, $1.title) }
+    }
+
     // MARK: - 操作
 
     /// 箱を押したとき: その箱だけが緑になる/戻る

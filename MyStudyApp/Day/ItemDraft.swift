@@ -12,6 +12,10 @@ struct ItemDraft: Equatable {
     var end: Date
     /// 手で直した実績(分)の入力欄。空ならタイマーの記録のまま
     var actualText = ""
+    /// つなぐ週のやることの題名("" = つながない)
+    var goalTitle = ""
+    /// 埋める箱(箱に出る番号。空なら「おまかせ」= その曜日の箱か、空いているいちばん小さい番号)
+    var goalBoxes: [Int] = []
 
     static let standardSubjects = ["鑑定理論", "行政法規", "民法", "経済", "会計", "学校", "その他", "生活"]
 
@@ -41,6 +45,8 @@ struct ItemDraft: Equatable {
         hasEnd = item.endMinutes != nil || !item.isBlock
         end = DayKey.date(dayKey: item.date, minutes: TimeOfDay.minutes(from: item.endTime) ?? min(startMinutes + 60, 23 * 60 + 59)) ?? Date()
         actualText = item.actualOverride.map(String.init) ?? ""
+        goalTitle = item.weekGoalTitle ?? ""
+        goalBoxes = item.weekGoalBoxes
     }
 
     /// 手で直した実績(分)。空・読めないときは nil(タイマーの記録のまま)
@@ -66,6 +72,20 @@ struct ItemDraft: Equatable {
     /// データベースに入れる形の時刻("16:30:00")
     var startTimeText: String? { isBlock ? Self.timeText(start) : nil }
     var endTimeText: String? { isBlock && hasEnd ? Self.timeText(end) : nil }
+    /// データベースに入れる形のつなぎ先(つながないなら nil と空)
+    var goalTitleOrNil: String? { goalTitle.isEmpty ? nil : goalTitle }
+    var goalBoxesToSave: [Int] { goalTitle.isEmpty ? [] : goalBoxes.sorted() }
+
+    /// 箱を押したとき: その箱を選ぶ・選ぶのをやめる(number は箱に出る番号)
+    mutating func toggleGoalBox(_ number: Int) {
+        if let index = goalBoxes.firstIndex(of: number) {
+            goalBoxes.remove(at: index)
+        } else {
+            goalBoxes.append(number)
+            goalBoxes.sort()
+        }
+    }
+
     var noteOrNil: String? {
         let trimmed = note.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
@@ -94,6 +114,8 @@ struct ItemDraft: Equatable {
         item.title = trimmedTitle
         item.subject = subject
         item.note = noteOrNil
+        item.weekGoalTitle = goalTitleOrNil
+        item.weekGoalBoxes = goalBoxesToSave
         return item
     }
 }

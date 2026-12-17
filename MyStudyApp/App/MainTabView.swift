@@ -38,7 +38,7 @@ struct MainTabView: View {
 
     var body: some View {
         TabView(selection: $tab) {
-            DayScreen(auth: auth, userId: userId, store: dayStore)
+            DayScreen(auth: auth, userId: userId, store: dayStore, planStore: planStore)
                 .tabItem { Label("今日", systemImage: "checklist") }
                 .tag(Tab.day)
 
