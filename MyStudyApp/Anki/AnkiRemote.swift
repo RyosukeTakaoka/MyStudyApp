@@ -50,6 +50,21 @@ extension RemoteAPI: AnkiAPI {
             .execute()
     }
 
+    func fetchAnkiLookupMarks() async throws -> [AnkiLookupMark] {
+        try await fetchAllRows("anki_lookup_marks", columns: "card_id, created_at", orderBy: "card_id")
+    }
+
+    func setAnkiLookupMarks(_ changes: [AnkiLookupMarkChange]) async throws {
+        guard !changes.isEmpty else { return }
+        try await supabase
+            .rpc("anki_set_lookup_marks", params: LookupParams(p_marks: changes))
+            .execute()
+    }
+
+    private struct LookupParams: Encodable, Sendable {
+        let p_marks: [AnkiLookupMarkChange]
+    }
+
     func sendAnkiChildOp(_ op: AnkiChildOp) async throws {
         switch op.kind {
         case .makeChildren:

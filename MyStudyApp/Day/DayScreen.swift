@@ -49,6 +49,10 @@ struct DayScreen: View {
     @State private var showsNap = false
     /// アラーム(朝起きる・TAC)の設定
     @State private var showsAlarm = false
+    /// 離れたら知らせる通知の設定
+    @State private var showsIdleNudge = false
+    /// 勉強のタイマーを止めたあとに出す「止めた理由」(選ばなくてもよい。数秒で消える)
+    @State private var pausePrompt: PausePrompt?
     /// 表示している日の夜の睡眠(ほかの予定と同じように一覧に出す)
     @State private var daySleeps: [SleepPlan] = []
     /// 上の帯(試験まで○日・次の答練・累計時間)
@@ -168,6 +172,31 @@ struct DayScreen: View {
             }
             .sheet(isPresented: $showsAlarm) {
                 AlarmSettingsView()
+            }
+            .sheet(isPresented: $showsIdleNudge) {
+                IdleNudgeSettingsView()
+            }
+            // 勉強のタイマーを止めたら、下に「止めた理由」を小さく出す
+            .overlay(alignment: .bottom) {
+                if let pausePrompt {
+                    PauseReasonBar(title: pausePrompt.title) { reason in
+                        store.setPauseReason(sessionId: pausePrompt.sessionId, reason: reason)
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        withAnimation { self.pausePrompt = nil }
+                    } onSkip: {
+                        withAnimation { self.pausePrompt = nil }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 8)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            // 何も選ばなければ、8秒で消す(選ばなくてよい)
+            .task(id: pausePrompt?.sessionId) {
+                guard pausePrompt != nil else { return }
+                try? await Task.sleep(for: .seconds(8))
+                guard !Task.isCancelled else { return }
+                withAnimation { pausePrompt = nil }
             }
             .sheet(isPresented: $showsFocusSettings, onDismiss: rescheduleFocus) {
                 FocusSettingsView(screenTime: screenTime)
@@ -476,6 +505,9 @@ struct DayScreen: View {
                 Button("集中モード(スクリーンタイム)…", systemImage: "lock.shield") {
                     showsFocusSettings = true
                 }
+                Button("離れたら知らせる…", systemImage: "bell.and.waves.left.and.right") {
+                    showsIdleNudge = true
+                }
                 Divider()
                 if !store.isToday {
                     Button("今日に戻る", systemImage: "calendar") {
@@ -630,7 +662,9 @@ struct DayScreen: View {
             timer.resume(itemId: itemId, now: Date())
         } else {
             // 一時停止までの区間を記録に残す
-            store.recordSession(timer.pause(itemId: itemId, now: Date()))
+            let session = timer.pause(itemId: itemId, now: Date())
+            store.recordSession(session)
+            askPauseReason(session)
             // 自動の集中モードは、一時停止を押したら終える(押したほうを優先)
             if StudyKind.isStudy(subject: running.subject, title: running.title) {
                 screenTime.endAutoByUser()
@@ -649,6 +683,8 @@ struct DayScreen: View {
         let stopped = timer.timer(for: itemId)
         guard let result = timer.stop(itemId: itemId, now: Date(), reason: reason ?? (markDone ? "done" : "stop")) else { return }
         store.recordSession(result.session)
+        // 「記録して終了」のときだけ、止めた理由を聞く(完了・自動で止まったときは聞かない)
+        if !markDone, reason == nil { askPauseReason(result.session) }
         LiveActivityController.end(itemId: itemId)
         // 自分で「完了」「記録して終了」を押したら、自動の集中モードも終える(自動タイマーが止まったときは別)
         if reason != "auto", let stopped, StudyKind.isStudy(subject: stopped.subject, title: stopped.title) {
@@ -657,6 +693,12 @@ struct DayScreen: View {
         updateFocusForTimers()
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         store.recordStudy(itemId: result.itemId, minutes: result.minutes, markDone: markDone)
+    }
+
+    /// 勉強のタイマーを止めたとき、止めた理由を1タップで選べるようにする(選ばなくてもよい)
+    private func askPauseReason(_ session: StudySession?) {
+        guard let session, StudyKind.isStudy(subject: session.subject, title: session.title) else { return }
+        withAnimation { pausePrompt = PausePrompt(sessionId: session.id, title: session.title) }
     }
 
     // MARK: - タイマーの共有(iPhone と iPad)

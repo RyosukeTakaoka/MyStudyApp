@@ -15,6 +15,8 @@ protocol PlanAPI: Sendable {
     func upsertSessions(_ sessions: [StudySession]) async throws
     /// 手で消したタイマーの記録を消す
     func deleteSessions(ids: [UUID]) async throws
+    /// タイマーの記録に「止めた理由」を書く。その行がまだサーバーに無ければ false
+    func setPauseReason(sessionId: UUID, reason: String) async throws -> Bool
     /// アプリで足した・直した予定を送る(id が同じ行があれば上書き)
     func upsertItems(_ items: [PlanItem]) async throws
     /// アプリで消した予定を消す

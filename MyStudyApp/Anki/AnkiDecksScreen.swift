@@ -35,6 +35,9 @@ struct AnkiDecksScreen: View {
             .navigationDestination(for: AnkiChildrenRoute.self) { _ in
                 AnkiChildrenListView(store: store)
             }
+            .navigationDestination(for: AnkiLookupRoute.self) { _ in
+                AnkiLookupListView(store: store)
+            }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { syncStatus }
                 ToolbarItem(placement: .topBarTrailing) {
@@ -106,6 +109,15 @@ struct AnkiDecksScreen: View {
                     }
                 } icon: {
                     Image(systemName: "text.book.closed.fill").foregroundStyle(.orange)
+                }
+            }
+            // 勉強中に「あとで調べる」を押したカード
+            NavigationLink(value: AnkiLookupRoute()) {
+                Label {
+                    Text("あとで調べる(\(store.lookupCards.count)枚)")
+                        .font(.subheadline)
+                } icon: {
+                    Image(systemName: "bookmark.fill").foregroundStyle(.blue)
                 }
             }
             // 子カードを覚えている親(自分の苦手)

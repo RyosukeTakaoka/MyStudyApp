@@ -15,6 +15,14 @@ enum AppSettings {
     /// 「週・月」タブの箱に、番号の代わりに曜日(名前)を出すか
     static let boxWeekdaysKey = "settings.boxWeekdays"
 
+    /// 離れたら知らせる通知の「何分で知らせるか」(0 = 知らせない。保存が無ければ 3分 = 初めからオン)
+    static let idleNudgeMinutesKey = "settings.idleNudgeMinutes"
+
+    /// 離れたら知らせる通知の分(0 = 知らせない)
+    static func idleNudgeMinutes(_ defaults: UserDefaults = .standard) -> Int {
+        defaults.object(forKey: idleNudgeMinutesKey) as? Int ?? IdleNudge.defaultMinutes
+    }
+
     /// 「自動タイマーはオフ・予定の時間は自動で集中モード」に1回だけ切りかえたか
     private static let focusAutoMigrationKey = "settings.migrated.focusAutoInsteadOfAutoTimer"
 

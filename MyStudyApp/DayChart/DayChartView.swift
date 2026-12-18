@@ -52,6 +52,9 @@ struct DayChartSection: View {
                         .foregroundStyle(.secondary)
                 }
 
+                // 勉強の予定の中で、タイマーが動いていた分・離れていた分
+                idleSummary
+
                 // 科目ごとの合計
                 ForEach(timeline.subjectTotals) { total in
                     HStack {
@@ -93,6 +96,67 @@ struct DayChartSection: View {
         .sheet(isPresented: $showsDetail) {
             DayChartDetailView(dayKey: dayKey, timeline: shown)
         }
+    }
+
+    // MARK: 離れていた時間
+
+    /// 「勉強の予定の中でタイマーが動いていた分 / 予定の分」と「離れていた分(3分以上の空白の合計)」
+    /// 責めるためではなく、次にどう戻るかを考える材料として出す
+    @ViewBuilder
+    private var idleSummary: some View {
+        let stats = idleStats
+        if stats.plannedMinutes > 0 {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Label("勉強の予定の中で動いていた分", systemImage: "timer")
+                        .font(.subheadline)
+                    Spacer()
+                    Text("\(NowNext.durationText(stats.activeMinutes)) / \(NowNext.durationText(stats.plannedMinutes))")
+                        .font(.subheadline.monospacedDigit())
+                }
+                ProgressView(value: Double(stats.activeMinutes), total: Double(max(stats.plannedMinutes, 1)))
+                    .tint(.green)
+                HStack {
+                    Label("離れていた分(3分以上の空白)", systemImage: "figure.walk")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text(stats.idleCount > 0
+                         ? "\(NowNext.durationText(stats.idleMinutes))(\(stats.idleCount)回)"
+                         : "なし")
+                        .font(.subheadline.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                if dayKey == DayKey.today() {
+                    Text("今の時刻までの分です")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.vertical, 2)
+        }
+    }
+
+    /// 勉強の予定(ごはん・休憩・生活を除く)と、勉強の記録(Anki タブの記録・動いているタイマーもふくむ)から計算する
+    private var idleStats: IdleStats {
+        let now = Date()
+        let today = DayKey.today(now: now)
+        guard dayKey <= today else { return .empty }   // 先の日は、まだ数えない
+        var intervals = timeline.segments
+            .filter { StudyKind.isStudy(subject: $0.subject, title: $0.title) }
+            .map { (start: $0.startMinute, end: $0.endMinute) }
+        if dayKey == today {
+            // まだ記録になっていない、いま動いているタイマーの分も入れる
+            let nowMinute = Double(DayKey.minutesOfDay(now))
+            for running in TimerWidgetKind.savedTimers() where !running.isPaused
+                && StudyKind.isStudy(subject: running.subject, title: running.title) {
+                let start = DayKey.string(from: running.startedAt) == today
+                    ? Double(DayKey.minutesOfDay(running.startedAt)) : 0
+                intervals.append((start: start, end: nowMinute))
+            }
+            return IdleStats.compute(plans: plans, studyIntervals: intervals, upTo: nowMinute)
+        }
+        return IdleStats.compute(plans: plans, studyIntervals: intervals)
     }
 
     /// 予定の輪(予定を直したら、読み直さなくてもすぐ描き直す)

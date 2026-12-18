@@ -78,6 +78,12 @@ struct MainTabView: View {
         .onChange(of: scenePhase) { _, phase in
             appIsActive = phase == .active
             updateAnkiRecording()
+            // 離れたら知らせる通知: 裏に回ったら予約し、前に戻ったら取り消す
+            if phase == .background {
+                scheduleIdleNudges()
+            } else if phase == .active {
+                IdleNudgeScheduler.cancelAll()
+            }
             if phase == .active {
                 Task { await planStore.sync() }
                 // 電波がないあいだに答えた Anki の記録を送る
@@ -104,6 +110,17 @@ struct MainTabView: View {
     }
 
     // MARK: - Anki タブ → 円グラフ・予定の完了
+
+    /// 裏に回ったときに「離れたら知らせる」通知を予約する
+    /// (予約が終わるまでの数秒だけ、iOS に裏での実行を延ばしてもらう)
+    private func scheduleIdleNudges() {
+        let ankiOpen = ankiStore.openDeckId != nil
+        let task = UIApplication.shared.beginBackgroundTask(withName: "idle-nudge")
+        Task {
+            await IdleNudgeScheduler.scheduleForBackground(ankiStudyOpen: ankiOpen)
+            if task != .invalid { UIApplication.shared.endBackgroundTask(task) }
+        }
+    }
 
     /// Anki タブを開いていて、アプリが前に出ているあいだだけ数える。やめたら記録を残す。
     /// 勉強の予定のタイマーが動いているあいだは数えない(タイマーの記録と同じ時間を、二重に数えないため)
