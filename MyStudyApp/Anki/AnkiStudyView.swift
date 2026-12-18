@@ -44,6 +44,8 @@ struct AnkiStudyView: View {
     @State private var isVisible = false
     /// 「子カードに分ける」画面を開いている親
     @State private var splitParent: AnkiCard?
+    /// 「穴抜きで見る」で開いているカード(今の答えと同じカードの穴抜き)
+    @State private var clozeCard: AnkiCard?
     /// 正しい答えの中で、いま指で選んでいるところ(ハイライト用)
     @State private var highlightSelection: AnkiClozeWord?
     /// 「もう一度」が続いたので、子カードを作るかたずねている親
@@ -109,6 +111,17 @@ struct AnkiStudyView: View {
                 handle(streak.tick(at: now))
                 streakNow = now
                 if streak.isRunning, Int(streak.seconds(at: now)) % 30 == 0 { streak.save() }
+            }
+        }
+        // 今の答えと同じカードの穴抜き(「今日覚えるカード」の穴抜きと同じ。★ も同じ)
+        .sheet(item: $clozeCard, onDismiss: { markActivity() }) { target in
+            NavigationStack {
+                AnkiTodayNewView(store: store, focusCardId: target.id)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("閉じる") { clozeCard = nil }
+                        }
+                    }
             }
         }
         .sheet(item: $splitParent) { parent in
@@ -290,7 +303,7 @@ struct AnkiStudyView: View {
             // 📝 のメモ(線の下)は採点に使わない。色をつけずに、そのまま下に出す
             let parts = AnkiHTML.splitMemo(note.back)
             if typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Text("正しい答え").font(.caption).foregroundStyle(.secondary)
+                answerHeader("正しい答え")
                 // 数式の中には色をつけない(式が読めなくなるため)
                 answerHTML(note: note, AnkiMath.protecting(parts.answer, { html in
                     AnkiHighlight.html(
@@ -300,7 +313,7 @@ struct AnkiStudyView: View {
                 }), memo: parts.memo)
             } else {
                 // Anki の「入力して答える」と同じように、打てたところ = 緑、抜けたところ = 赤
-                Text("正しい答え(緑 = 打てた / 赤 = 抜けた)").font(.caption).foregroundStyle(.secondary)
+                answerHeader("正しい答え(緑 = 打てた / 赤 = 抜けた)")
                 answerHTML(note: note, AnkiMath.protecting(parts.answer, { AnkiDiff.markHTML($0, typed: typed) }),
                            memo: parts.memo)
             }
@@ -406,6 +419,24 @@ struct AnkiStudyView: View {
                         .accessibilityLabel("\(mark.word) のハイライトを消す")
                     }
                 }
+            }
+        }
+    }
+
+    /// 「正しい答え」の見出し。右に「穴抜きで見る」(このカードの答えを穴抜きにして確かめる)
+    private func answerHeader(_ title: String) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title).font(.caption).foregroundStyle(.secondary)
+            Spacer(minLength: 8)
+            if let card {
+                Button {
+                    clozeCard = card
+                } label: {
+                    Label("穴抜きで見る", systemImage: "rectangle.dashed")
+                        .font(.caption.weight(.semibold))
+                }
+                .buttonStyle(.borderless)
+                .accessibilityHint("このカードの答えを穴抜きにして、穴を押して答え合わせできます")
             }
         }
     }
