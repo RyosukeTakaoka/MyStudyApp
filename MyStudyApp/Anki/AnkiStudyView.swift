@@ -305,17 +305,41 @@ struct AnkiStudyView: View {
                            memo: parts.memo)
             }
             highlightControls(note: note)
-            if store.supportsChildren, let card, !card.isChild {
-                Button {
-                    splitParent = card
-                } label: {
-                    Label("子カードに分ける", systemImage: "scissors")
-                        .font(.subheadline)
+            HStack(spacing: 8) {
+                if let card {
+                    lookupButton(card: card)
                 }
-                .buttonStyle(.bordered)
-                .tint(.orange)
+                if store.supportsChildren, let card, !card.isChild {
+                    Button {
+                        splitParent = card
+                    } label: {
+                        Label("子カードに分ける", systemImage: "scissors")
+                            .font(.subheadline)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(.orange)
+                }
             }
         }
+    }
+
+    // MARK: あとで調べる
+
+    /// 「あとで調べる」のしるしをつける・外す(答えのボタンはいつもどおり押す。しるしをつけるだけ)
+    /// つけたカードは、Anki タブの上の「あとで調べる」に並ぶ
+    private func lookupButton(card: AnkiCard) -> some View {
+        let marked = store.isMarkedForLookup(cardId: card.id)
+        return Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            store.setLookup(cardId: card.id, on: !marked)
+        } label: {
+            Label(marked ? "あとで調べる ✓" : "あとで調べる",
+                  systemImage: marked ? "bookmark.fill" : "bookmark")
+                .font(.subheadline)
+        }
+        .buttonStyle(.bordered)
+        .tint(marked ? .blue : .secondary)
+        .accessibilityLabel(marked ? "あとで調べるのしるしを外す" : "あとで調べるのしるしをつける")
     }
 
     // MARK: 答えのハイライト(気をつけようと思ったところ)

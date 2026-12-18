@@ -111,6 +111,18 @@ extension RemoteAPI {
             .execute()
     }
 
+    func setPauseReason(sessionId: UUID, reason: String) async throws -> Bool {
+        struct Row: Decodable { let id: UUID }
+        // 書けた行を返してもらい、行がまだ無かった(0行)かどうかを見分ける
+        let rows: [Row] = try await supabase
+            .from("study_sessions")
+            .update(["pause_reason": reason], returning: .representation)
+            .eq("id", value: sessionId.uuidString)
+            .execute()
+            .value
+        return !rows.isEmpty
+    }
+
     func deleteSessions(ids: [UUID]) async throws {
         guard !ids.isEmpty else { return }
         try await supabase

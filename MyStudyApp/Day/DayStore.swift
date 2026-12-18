@@ -57,6 +57,8 @@ final class DayStore {
     private let edits: ItemEditQueue
     /// まだ送っていない、タイマーの記録の手直し(時刻を直した・足した・消した)
     private let sessionEdits: SessionEditQueue
+    /// まだ送っていない「止めた理由」
+    private let pauseReasons: PauseReasonQueue
     /// グラフ用に残しておくタイマーの記録(テストでは nil にできる)
     private let history: SessionHistory?
     /// 今の時刻を返す関数(テストのときに時刻を固定できるようにしている)
@@ -84,6 +86,7 @@ final class DayStore {
         self.sessions = sessions ?? SessionQueue()
         self.edits = edits ?? ItemEditQueue()
         self.sessionEdits = sessionEdits ?? SessionEditQueue()
+        self.pauseReasons = PauseReasonQueue()
         // 省略されたら、ふつうの保存場所を使う(keepsHistory = false ならグラフ用の記録を残さない。テスト用)
         self.history = history ?? (keepsHistory ? SessionHistory.shared : nil)
         self.now = now
@@ -307,6 +310,12 @@ final class DayStore {
         requestSync()
     }
 
+    /// 勉強のタイマーを止めた理由を残す(1タップで選んだとき)。送るのは次の同期のとき
+    func setPauseReason(sessionId: UUID, reason: PauseReason) {
+        pauseReasons.set(sessionId: sessionId, reason: reason, at: now())
+        requestSync()
+    }
+
     /// その予定のタイマーの記録(実績の時刻を手で直す画面用)。
     /// サーバーから読めればサーバーの記録、読めなければ端末に残っている記録。まだ送っていない分・手直しも入れる
     func sessions(for itemId: UUID) async -> [StudySession] {
@@ -476,6 +485,26 @@ final class DayStore {
         reloadFromLocal()
     }
 
+    /// 止めた理由を送る。タイマーの記録の行がまだ無ければ、次の同期でもう一度ためす(7日たったら捨てる)
+    /// SQL(pause_reason の列)をまだ実行していないなどで送れなくても、ほかの同期はそのまま続ける
+    private func pushPauseReasons() async {
+        pauseReasons.dropOlder(than: now().addingTimeInterval(-7 * 24 * 3600))
+        var sent: Set<UUID> = []
+        for entry in pauseReasons.pending {
+            // 記録そのものをまだ送っていなければ、あとで
+            guard !sessions.contains(id: entry.sessionId) else { continue }
+            do {
+                if try await api.setPauseReason(sessionId: entry.sessionId, reason: entry.reason.rawValue) {
+                    sent.insert(entry.sessionId)
+                }
+            } catch {
+                print("止めた理由を送れませんでした: \(error)")
+                break
+            }
+        }
+        if !sent.isEmpty { pauseReasons.remove(sessionIds: sent) }
+    }
+
     /// 送る: 端末にたまっている「未送信」の変更を、サーバーへ送る
     private func pushPendingChanges() async throws {
         // アプリで足した・直した・消した予定(チェックより先に送る。新しい予定がサーバーに無いとチェックを送れないため)
@@ -515,6 +544,10 @@ final class DayStore {
             guard !isStopped else { return }
             sessionEdits.remove(unsentSessionEdits)
         }
+
+        // 止めた理由(送れなくても、ほかの同期は止めない)
+        await pushPauseReasons()
+        guard !isStopped else { return }
 
         for pending in local.pendingItems() {
             try await api.updateProgress(

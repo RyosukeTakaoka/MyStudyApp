@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // アプリの入口。React でいう index.js / main.jsx にあたるファイルです。
 // 「@main」が付いた型から、アプリが始まります。
@@ -39,6 +40,14 @@ struct MyStudyAppApp: App {
                 controller.endForTimer()
             }
             NotificationCenter.default.post(name: .studyTimerChangedFromWidget, object: nil)
+            // 離れたら知らせる通知: 再開したら取り消す。アプリが裏にあるまま止めたら、その時刻から予約し直す
+            Task { @MainActor in
+                if event.action == .resume {
+                    IdleNudgeScheduler.cancelAll()
+                } else if UIApplication.shared.applicationState != .active {
+                    await IdleNudgeScheduler.scheduleForBackground(ankiStudyOpen: false)
+                }
+            }
         }
     }
 

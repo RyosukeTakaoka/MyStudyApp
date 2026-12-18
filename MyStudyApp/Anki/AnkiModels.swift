@@ -425,3 +425,34 @@ struct AnkiClozeMarkChange: Codable, Equatable, Sendable {
         try c.encode(on, forKey: .on)
     }
 }
+
+/// 「あとで調べる」のしるし 1 つ(カードごと。anki_lookup_marks の 1 行)
+struct AnkiLookupMark: Codable, Equatable, Sendable {
+    var cardId: UUID
+    var createdAt: Date
+
+    enum CodingKeys: String, CodingKey {
+        case cardId = "card_id"
+        case createdAt = "created_at"
+    }
+}
+
+/// 「あとで調べる」をつける・外す 1 回分(anki_set_lookup_marks に送る形)
+struct AnkiLookupMarkChange: Codable, Equatable, Sendable {
+    var cardId: UUID
+    var on: Bool
+    /// つけた時刻(一覧の並び順に使う)
+    var at: Date
+
+    enum CodingKeys: String, CodingKey {
+        case on, at
+        case cardId = "card_id"
+    }
+}
+
+/// 「あとで調べる」の一覧の 1 行(カードと、しるしをつけた時刻)
+struct AnkiLookupEntry: Identifiable, Equatable {
+    var card: AnkiCard
+    var markedAt: Date
+    var id: UUID { card.id }
+}

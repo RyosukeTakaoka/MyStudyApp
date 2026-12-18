@@ -24,6 +24,7 @@ struct RootView: View {
                         WeekWidgetStore.write(.empty)
                         _ = TimerWidgetActions.takeEvents()
                         SessionQueue.clearSaved()
+                        PauseReasonQueue.clearSaved()
                         NotesStore.clearSaved()
                         AnkiStore.clearSaved()
                         ItemEditQueue.clearSaved()
