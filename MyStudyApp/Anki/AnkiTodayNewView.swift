@@ -5,10 +5,14 @@ import SwiftUI
 // 見せ方は 2 つで、上で切りかえる:
 //   全文   … 裏の答えをそのまま読む(区切って何も見ずに言う、のインプット用)
 //   穴抜き … 漢字・カタカナの言葉を穴にする。言ってから穴を押すと、その答えが見える(答え合わせ)
+// 勉強の画面(全文を打って答える方)の「穴抜きで見る」からは、そのカード 1 枚の穴抜きだけを出す(focusCardId)
 struct AnkiTodayRoute: Hashable {}
 
 struct AnkiTodayNewView: View {
     let store: AnkiStore
+    /// これがあると、そのカード 1 枚だけを穴抜きで出す(勉強の画面の「穴抜きで見る」から開いたとき)。
+    /// ★ はノートにつくので、「今日覚えるカード」の一覧と同じ ★ が見える・つけられる
+    var focusCardId: UUID? = nil
 
     enum Mode: String, CaseIterable, Identifiable {
         case full, cloze
@@ -59,9 +63,14 @@ struct AnkiTodayNewView: View {
     /// Anki で今日の分がもう終わったカード(画面を開いたときに数える)
     @State private var finishedInAnki: Set<UUID> = []
 
-    private var mode: Mode { Mode(rawValue: modeRaw) ?? .cloze }
+    /// 1 枚だけの穴抜き(勉強の画面から開いた)か
+    private var isFocus: Bool { focusCardId != nil }
+    /// 1 枚だけのときは、いつも穴抜き(全文はいま勉強の画面で見たところなので)
+    private var mode: Mode { isFocus ? .cloze : (Mode(rawValue: modeRaw) ?? .cloze) }
     private var shownItems: [Item] {
-        items.filter { item in
+        // 1 枚だけのときは、しぼり込みをかけない(今日終わったカードでも出す)
+        if isFocus { return items }
+        return items.filter { item in
             (filter.map { item.kind == $0 } ?? true) && (subjectFilter.map { item.subject == $0 } ?? true)
                 && (!onlyMarked || !store.clozeMarks(noteId: item.noteId).isEmpty)
                 && (!hideFinished || !finishedInAnki.contains(item.id))
@@ -82,8 +91,18 @@ struct AnkiTodayNewView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
-                header
-                if items.isEmpty {
+                if isFocus {
+                    Text("穴に入る言葉を言ってから、穴を押して答え合わせ。苦手な穴は、開けたときに下に出る言葉を押すと ★ がつきます(「今日覚えるカード」と同じ ★ です)。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    header
+                }
+                if items.isEmpty, isFocus {
+                    ContentUnavailableView("このカードは穴抜きにできません",
+                                           systemImage: "rectangle.dashed",
+                                           description: Text("答えに文字が無いカード(画像だけなど)です。"))
+                } else if items.isEmpty {
                     ContentUnavailableView("今日出るカードはありません",
                                            systemImage: "checkmark.seal",
                                            description: Text("新規も復習も、今日の分はありません。"))
@@ -104,7 +123,7 @@ struct AnkiTodayNewView: View {
             .padding()
         }
         .safeAreaInset(edge: .top) { controls }
-        .navigationTitle("今日覚えるカード")
+        .navigationTitle(isFocus ? "穴抜き" : "今日覚えるカード")
         .navigationBarTitleDisplayMode(.inline)
         .environment(\.openURL, OpenURLAction { url in
             handleClozeURL(url) ? .handled : .systemAction
@@ -116,10 +135,12 @@ struct AnkiTodayNewView: View {
 
     private var controls: some View {
         VStack(spacing: 6) {
-            Picker("見せ方", selection: $modeRaw) {
-                ForEach(Mode.allCases) { Text($0.title).tag($0.rawValue) }
+            if !isFocus {
+                Picker("見せ方", selection: $modeRaw) {
+                    ForEach(Mode.allCases) { Text($0.title).tag($0.rawValue) }
+                }
+                .pickerStyle(.segmented)
             }
-            .pickerStyle(.segmented)
             if mode == .cloze {
                 HStack(spacing: 8) {
                     Spacer()
@@ -255,14 +276,17 @@ struct AnkiTodayNewView: View {
                         .foregroundStyle(.orange)
                 }
                 Spacer()
-                Button {
-                    withAnimation { setDone(item.id, !isDone) }
-                } label: {
-                    Label("覚えた", systemImage: isDone ? "checkmark.circle.fill" : "circle")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(isDone ? Color.green : Color.secondary)
+                // 「覚えた」は「今日覚えるカード」の一覧のチェック。1 枚だけのときは出さない
+                if !isFocus {
+                    Button {
+                        withAnimation { setDone(item.id, !isDone) }
+                    } label: {
+                        Label("覚えた", systemImage: isDone ? "checkmark.circle.fill" : "circle")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(isDone ? Color.green : Color.secondary)
+                    }
+                    .buttonStyle(.borderless)
                 }
-                .buttonStyle(.borderless)
             }
             if item.frontNeedsWeb {
                 // 数式・表・画像のある表は、HTML のまま(太字の見出しらしさは残す)
@@ -482,7 +506,7 @@ struct AnkiTodayNewView: View {
         let deckNames = Dictionary(store.snapshot.decks.map { ($0.id, $0.shortName) }, uniquingKeysWith: { a, _ in a })
         let subjectOf = Dictionary(store.snapshot.decks.map { ($0.id, $0.name.components(separatedBy: "::").first ?? $0.name) },
                                   uniquingKeysWith: { a, _ in a })
-        let list: [Item] = queue.todayCards().compactMap { card, kind -> Item? in
+        let makeItem = { (card: AnkiCard, kind: AnkiQueue.TodayKind) -> Item? in
             guard let note = notes[card.noteId] else { return nil }
             let answer = AnkiHTML.splitMemo(note.back).answer
             let back = AnkiHTML.plain(answer)
@@ -502,6 +526,21 @@ struct AnkiTodayNewView: View {
                         subject: subjectOf[card.deckId] ?? "",
                         length: Self.displayLength(back))
         }
+        let todayCards = queue.todayCards()
+        // 1 枚だけ(勉強の画面から開いた)。今日のカードに無くても出す。答えに文字が無ければ出さない
+        if let focusCardId {
+            dayKey = key
+            let todayKind = todayCards.first(where: { $0.card.id == focusCardId })?.kind
+            if let card = store.snapshot.cards.first(where: { $0.id == focusCardId }),
+               let item = makeItem(card, todayKind ?? Self.kind(of: card)),
+               !item.back.isEmpty {
+                items = [item]
+            } else {
+                items = []
+            }
+            return
+        }
+        let list: [Item] = todayCards.compactMap { makeItem($0.card, $0.kind) }
         // Anki で今日の分がもう終わったカード(しぼり込み「今日終わったカードを除く」用)
         finishedInAnki = queue.finishedToday()
         // 長いカード(120字以上)を先に。ほかは Anki に出る順のまま
@@ -513,6 +552,15 @@ struct AnkiTodayNewView: View {
         // 前の日の「覚えた」は使わないので消す
         for old in defaults.dictionaryRepresentation().keys where old.hasPrefix(Self.donePrefix) && old != Self.donePrefix + key {
             defaults.removeObject(forKey: old)
+        }
+    }
+
+    /// カードの今の段階から、新規・学習中・復習を決める(今日のカードに入っていないとき用)
+    private static func kind(of card: AnkiCard) -> AnkiQueue.TodayKind {
+        switch card.state.stage {
+        case .new: .new
+        case .learning, .relearning: .learning
+        case .review: .review
         }
     }
 
