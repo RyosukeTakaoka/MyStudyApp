@@ -331,24 +331,6 @@ struct AnkiStudyView: View {
         }
     }
 
-    /// 「正しい答え」の見出し。右に「穴抜きで見る」(このカードの答えを穴抜きにして確かめる)
-    private func answerHeader(_ title: String) -> some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(title).font(.caption).foregroundStyle(.secondary)
-            Spacer(minLength: 8)
-            if let card {
-                Button {
-                    clozeCard = card
-                } label: {
-                    Label("穴抜きで見る", systemImage: "rectangle.dashed")
-                        .font(.caption.weight(.semibold))
-                }
-                .buttonStyle(.borderless)
-                .accessibilityHint("このカードの答えを穴抜きにして、穴を押して答え合わせできます")
-            }
-        }
-    }
-
     // MARK: 答えのハイライト(気をつけようと思ったところ)
 
     /// 正しい答え。指でなぞって選ぶと、黄色のハイライトをつけられる(次にこのカードが出たときも残る)
@@ -413,6 +395,24 @@ struct AnkiStudyView: View {
                         .accessibilityLabel("\(mark.word) のハイライトを消す")
                     }
                 }
+            }
+        }
+    }
+
+    /// 「正しい答え」の見出し。右に「穴抜きで見る」(このカードの答えを穴抜きにして確かめる)
+    private func answerHeader(_ title: String) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title).font(.caption).foregroundStyle(.secondary)
+            Spacer(minLength: 8)
+            if let card {
+                Button {
+                    clozeCard = card
+                } label: {
+                    Label("穴抜きで見る", systemImage: "rectangle.dashed")
+                        .font(.caption.weight(.semibold))
+                }
+                .buttonStyle(.borderless)
+                .accessibilityHint("このカードの答えを穴抜きにして、穴を押して答え合わせできます")
             }
         }
     }
