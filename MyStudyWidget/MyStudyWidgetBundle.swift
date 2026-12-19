@@ -9,5 +9,6 @@ struct MyStudyWidgetBundle: WidgetBundle {
         TimerWidget()        // 勉強タイマー(一時停止・完了・終了のボタンつき)
         WeekWidget()         // 今週の計画(箱の進み具合)
         StudyLiveActivity()  // ライブアクティビティ(タイマー中の表示)
+        AnkiAwayLiveActivity()  // 離脱タイマー(Anki の画面から離れている時間)
     }
 }

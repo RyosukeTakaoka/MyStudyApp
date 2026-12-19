@@ -161,11 +161,14 @@ struct AnkiStudyView: View {
             store.openDeckId = deckId
             isVisible = true
             startStreak()
+            // 離脱タイマー: ホーム画面に行ったり画面を閉じたりしたら、ダイナミックアイランドで数える
+            AnkiAwayActivityController.screenOpened(deckName: deck?.shortName ?? "Anki")
         }
         .onDisappear {
             if store.openDeckId == deckId { store.openDeckId = nil }
             isVisible = false
             stopStreak()
+            AnkiAwayActivityController.screenClosed()
         }
         .onChange(of: card?.id) { _, _ in highlightSelection = nil }
         .onChange(of: scenePhase) { _, newPhase in
@@ -179,8 +182,14 @@ struct AnkiStudyView: View {
             guard isVisible else { return }
             if newPhase == .background {
                 stopStreak()
-            } else if newPhase == .active, !streak.isRunning {
-                startStreak()
+                AnkiAwayActivityController.left()
+            } else if newPhase == .active {
+                if !streak.isRunning { startStreak() }
+                let away = AnkiAwayActivityController.returned()
+                if away >= 60 {
+                    showToast(Toast(text: "おかえりなさい(離脱 \(Int(away) / 60)分)", systemImage: "arrow.uturn.backward.circle",
+                                    color: .orange))
+                }
             }
         }
     }

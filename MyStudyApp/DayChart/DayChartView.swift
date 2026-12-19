@@ -71,6 +71,8 @@ struct DayChartSection: View {
                             .foregroundStyle(total.isStudy ? Color.primary : Color.secondary)
                     }
                 }
+                // Anki の勉強画面から離れていた時間(離脱)の合計
+                ankiAwayRow
 
                 // 何時から何時まで勉強したか
                 ForEach(timeline.segments) { segment in
@@ -95,6 +97,28 @@ struct DayChartSection: View {
         .task(id: "\(dayKey)|\(refreshKey?.timeIntervalSince1970 ?? 0)") { await load() }
         .sheet(isPresented: $showsDetail) {
             DayChartDetailView(dayKey: dayKey, timeline: shown)
+        }
+    }
+
+    // MARK: 離脱(Anki の画面から離れていた時間)
+
+    /// 科目の合計と同じ形で「離脱 12分」を出す(この iPhone で数えた分)
+    @ViewBuilder
+    private var ankiAwayRow: some View {
+        let log = AnkiAwayLog()
+        let seconds = log.totalSeconds(on: dayKey)
+        let count = log.count(on: dayKey)
+        if seconds > 0 {
+            HStack {
+                SubjectTag(subject: "離脱")
+                Text("Anki の画面から離れていた時間(\(count)回)")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text(seconds < 60 ? "1分未満" : NowNext.durationText(Int(seconds / 60)))
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(Color.orange)
+            }
         }
     }
 

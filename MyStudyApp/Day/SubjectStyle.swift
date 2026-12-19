@@ -12,6 +12,7 @@ enum SubjectStyle {
         case "会計": return .purple
         case "学校": return .pink
         case "生活": return .brown   // 食事・お風呂・移動など(勉強ではない予定)
+        case "離脱": return .orange  // Anki の画面から離れていた時間(円グラフの下に合計だけ出す)
         default: return .gray
         }
     }
