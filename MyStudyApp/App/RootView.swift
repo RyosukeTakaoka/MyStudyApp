@@ -15,6 +15,8 @@ struct RootView: View {
                         SwiftDataStore.shared.deleteEverything()
                         WidgetBridge.clear()
                         LiveActivityController.endAll()
+                        AnkiAwayActivityController.endAll()
+                        AnkiAwayLog().clear()
                         StudyTimer().cancelAll()
                         ScreenTimeController.resetAll()
                         PlanBoardStore.clearSaved()

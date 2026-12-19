@@ -59,6 +59,8 @@ struct MainTabView: View {
                 .tag(Tab.notes)
         }
         .task { await planStore.sync() }
+        // アプリを開き直したとき、前に残っていた離脱タイマーの表示を片づける
+        .task { AnkiAwayActivityController.cleanUpIfStudyClosed(isStudyOpen: ankiStore.openDeckId != nil) }
         // Anki タブを開いている時間を数える(タブを切りかえた・開いたデッキが変わった・アプリを閉じた で区切る)
         .onChange(of: tab) { _, newTab in
             updateAnkiRecording(tab: newTab)
@@ -83,6 +85,8 @@ struct MainTabView: View {
                 scheduleIdleNudges()
             } else if phase == .active {
                 IdleNudgeScheduler.cancelAll()
+                // Anki の勉強画面が開いていないのに離脱タイマーが残っていたら消す
+                AnkiAwayActivityController.cleanUpIfStudyClosed(isStudyOpen: ankiStore.openDeckId != nil)
             }
             if phase == .active {
                 Task { await planStore.sync() }
