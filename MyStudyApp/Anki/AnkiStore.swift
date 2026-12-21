@@ -250,6 +250,14 @@ final class AnkiStore {
     }
 
     func note(for card: AnkiCard) -> AnkiNote? { snapshot.notes.first { $0.id == card.noteId } }
+
+    /// カードの解説(HTML)。子カードで自分の解説が空なら、親カードのノートの解説を使う
+    func explanation(for card: AnkiCard) -> String {
+        let own = note(for: card)?.explanation ?? ""
+        if !AnkiExplanationView.isBlank(own) { return own }
+        guard let parentId = card.parentCardId, let parent = self.card(id: parentId) else { return own }
+        return note(for: parent)?.explanation ?? ""
+    }
     func deck(id: UUID) -> AnkiDeck? { snapshot.decks.first { $0.id == id } }
     func keywords(for card: AnkiCard) -> [AnkiKeyword] {
         snapshot.keywords.filter { $0.cardId == card.id }.sorted { $0.sortOrder < $1.sortOrder }

@@ -166,9 +166,9 @@ Mac の Anki ──(移行スクリプト scripts/anki_migrate/)──▶ Supaba
 | `anki_weak_keywords(user, days, limit)` | ★1 | よく抜けるキーワード |
 | `anki_stale_cards(user, min_days, limit, random)` | ★1 | 長くあいたカード(17:00 の 1 問) |
 | `anki_leeches(user)` | ★1 | リーチのカード |
-| `anki_add_notes(user, notes, options)` | ★1 | カードを足す(重複・似ているは止める。下の決まり) |
+| `anki_add_notes(user, notes, options)` | ★1 | カードを足す(重複・似ているは止める。下の決まり。`fields` に `解説` があれば一緒に入れる) |
 | `anki_find_similar(user, text, deck, limit)` | ★1 | 足す前に被りを探す |
-| `anki_update_note(user, note_id, fields, tags_add, tags_remove)` | ★1 | 中身・タグを直す |
+| `anki_update_note(user, note_id, fields, tags_add, tags_remove)` | ★1 | 中身・タグを直す(もとから無いフィールドは書けない。ただし `解説` だけは足せる・`""` で消せる。12/21) |
 | `anki_append_memo(user, note_id, memo)` | ★1 | 間違いメモを足す |
 | `anki_set_keywords(user, card_id, keywords)` / `_bulk` | ★1 | キーワードを入れる |
 | `anki_set_suspended(user, card_ids, bool)` | ★1 | 一時停止・解除 |
@@ -335,3 +335,23 @@ Mac の Anki ──(移行スクリプト scripts/anki_migrate/)──▶ Supaba
 - 文字の数え方: 答えの部分(メモの線より上)の文字を、数式(KaTeX)の中を除いてつなげたもの。選ぶときも描くときも同じ JavaScript で数える
 - ハイライトは、打った答えの色(緑・赤)の上にも重なる(赤・緑の下線で、もとの色もわかる)
 - 数式の中はハイライトしない
+
+---
+
+## 15. カードの「解説」(2026-12-21 追加)
+
+- `anki_notes.fields`(jsonb)に、`Front`(表)・`Back`(裏)と並べて **`解説`**(HTML)を入れる。テーブルの形は変えない
+- 中身: 出典(答練名・問題番号・ページ・「※問題文は解答例から復元」)、たとえ・考え方・式の作り方・参考の文・問題や採点基準の画像・「※」の注意書き。
+  **答えそのものでないものは全部ここ**。表・裏には書かない。表に配点も書かない(ヒントになる)
+- 12/21 に 323 枚へ入れ済み(表・裏から出典などを移したもの)
+- アプリ: `AnkiNote.explanation`(`fields["解説"]`)。`AnkiStore.explanation(for:)` は、子カードで自分の解説が空なら親カードのノートの解説を返す
+- 表示: 共通の部品 `AnkiExplanationView`(見出し「解説」・薄い背景の角丸の枠・中身は `AnkiCardHTML` なので数式・太字・`<br>`・画像が使える。空なら何も出さない)
+  - 勉強画面: 答えを見たあとだけ、答えとメモのすぐ下・ハイライトの操作の上
+  - 今日覚えるカード: 裏の下(この画面は裏がいつも見えているので、全文・穴抜きのどちらでも出る)
+  - あとで調べる: 「答えを見る」で開いたとき、答えの下
+  - 子カードを作る画面・子カードの一覧には出さない
+- **解説は、採点(`AnkiJudge` / `AnkiOnDevice` / キーワード)・打った答えの色分け(`AnkiDiff`)・ハイライト・穴抜き・子カードに分ける、のどれにも使わない**(どれも `note.back` だけを見る)
+- 関数(`20261221000000_anki_explanation.sql`): `anki_update_note` は `解説` だけ無くても足せる・空文字で消す。`anki_add_notes` は `解説` も入れる。
+  `anki_children_add` は前から表と裏だけを入れる(子のノートに解説は入れない)。`anki_card_detail` は `fields` をそのまま返す
+- 検索: ふつうの言葉は `fields::text` を見るので解説の中も見つかる。`解説:*言葉*` で解説だけを探せる(`*` が無いと「ぴったり同じ」)
+- 📝・【間違いメモ】(裏の線の下)はこれまでどおり。解説とは別のもの

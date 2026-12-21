@@ -51,6 +51,7 @@ struct AnkiLookupListView: View {
             if isOpen {
                 Divider()
                 cardText(AnkiHTML.splitMemo(note?.back ?? "").answer, font: .callout, weight: .regular)
+                AnkiExplanationView(html: store.explanation(for: card))
             }
 
             HStack {

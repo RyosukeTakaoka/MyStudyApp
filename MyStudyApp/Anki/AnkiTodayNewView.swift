@@ -35,6 +35,8 @@ struct AnkiTodayNewView: View {
         let backHTML: String  // 文字にすると空になるとき(画像だけのカードなど)用
         /// 裏に数式があるカードだけ、WebView(KaTeX)の穴抜きにする。その HTML(穴の候補を全部入れたもの)
         let mathHTML: String?
+        /// 解説(HTML)。子カードで自分の解説が無いときは親の解説。裏の下の別の枠に出すだけ(穴抜きには使わない)
+        let explanation: String
         let kind: AnkiQueue.TodayKind
         let subject: String   // いちばん上のデッキの名前(鑑定評価基準・民法・経済・会計・論点 など)
         /// 字数(式は、見た目に近い短い形で数える)
@@ -320,6 +322,8 @@ struct AnkiTodayNewView: View {
                     clozeView(item)
                 }
             }
+            // 解説(出典・考え方など)。裏の下の別の枠。穴抜き・★ には使わない
+            AnkiExplanationView(html: item.explanation)
         }
         .padding()
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -522,6 +526,7 @@ struct AnkiTodayNewView: View {
                         back: back,
                         backHTML: answer,
                         mathHTML: mathHTML,
+                        explanation: store.explanation(for: card),
                         kind: kind,
                         subject: subjectOf[card.deckId] ?? "",
                         length: Self.displayLength(back))

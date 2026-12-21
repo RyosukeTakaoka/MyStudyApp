@@ -167,6 +167,9 @@ struct AnkiNote: Codable, Equatable, Identifiable, Sendable {
 
     var front: String { fields["Front"] ?? fields.sorted { $0.key < $1.key }.first?.value ?? "" }
     var back: String { fields["Back"] ?? "" }
+    /// 解説(出典・たとえ・考え方など、答えそのものでないもの)。HTML。
+    /// 答えを見たあとに答えの下の別の枠で出すだけで、採点・色づけ・ハイライト・穴抜きには使わない
+    var explanation: String { fields["解説"] ?? "" }
 }
 
 /// カードの「状態」(いつ出すか・どれくらい覚えているか)。
