@@ -107,12 +107,12 @@ struct DayChartSection: View {
 
     // MARK: 離脱(予定のタイマーなしでアプリを閉じていた時間)
 
-    /// 科目の合計と同じ形で「離脱 12分」を出す(この iPhone で数えた分)
+    /// 科目の合計と同じ形で「離脱 12分」を出す(円グラフに描いた離脱の区間から数える。ほかの端末の分もふくむ)
     @ViewBuilder
     private var ankiAwayRow: some View {
-        let log = AnkiAwayLog()
-        let seconds = log.totalSeconds(on: dayKey)
-        let count = log.count(on: dayKey)
+        let away = timeline.segments.filter { $0.subject == DayTimeline.awaySubject }
+        let seconds = DayReview.unionMinutes(away.map { ($0.startMinute, $0.endMinute) }) * 60
+        let count = away.count
         if seconds > 0 {
             HStack {
                 SubjectTag(subject: "離脱")

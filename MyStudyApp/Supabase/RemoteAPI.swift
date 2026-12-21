@@ -395,3 +395,66 @@ private struct ProgressUpdate: Encodable {
         try container.encode(actualOverride, forKey: .actualOverride)
     }
 }
+
+// MARK: - 離脱の共有(away_state: 1人 1 行)
+
+/// いちばん新しい離脱(どの端末で閉じたか・終わったか)
+struct AwayStateRow: Decodable, Sendable {
+    /// 閉じた時刻(サーバーの文字のまま。終わりを書くときの目印にも使う)
+    let since: String
+    let device: String?
+    /// 終わった時刻(まだ離脱中なら nil)
+    let endedAt: String?
+
+    enum CodingKeys: String, CodingKey {
+        case since, device
+        case endedAt = "ended_at"
+    }
+
+    var sinceDate: Date? { try? StudySession.parseDate(since) }
+}
+
+extension RemoteAPI {
+    func fetchAwayState() async throws -> AwayStateRow? {
+        let rows: [AwayStateRow] = try await supabase
+            .from("away_state")
+            .select("since, device, ended_at")
+            .limit(1)
+            .execute()
+            .value
+        return rows.first
+    }
+
+    /// アプリを閉じた: 離脱を始める(前の行は上書きする)
+    func startAwayState(since: Date, device: String) async throws {
+        struct Row: Encodable {
+            let since: String
+            let device: String
+            let updatedAt: String
+            func encode(to encoder: Encoder) throws {
+                var c = encoder.container(keyedBy: Keys.self)
+                try c.encode(since, forKey: .since)
+                try c.encode(device, forKey: .device)
+                try c.encodeNil(forKey: .endedAt)   // 前の離脱の終わりを消す
+                try c.encode(updatedAt, forKey: .updatedAt)
+            }
+            enum Keys: String, CodingKey { case since, device, endedAt = "ended_at", updatedAt = "updated_at" }
+        }
+        let style = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+        try await supabase
+            .from("away_state")
+            .upsert(Row(since: since.formatted(style), device: device, updatedAt: Date().formatted(style)),
+                    onConflict: "user_id", returning: .minimal)
+            .execute()
+    }
+
+    /// 離脱を終わりにする(sinceRaw: 読んだ行の since。その行がまだ同じときだけ書く)
+    func endAwayState(sinceRaw: String, endedAt: Date) async throws {
+        let style = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+        try await supabase
+            .from("away_state")
+            .update(["ended_at": endedAt.formatted(style), "updated_at": Date().formatted(style)], returning: .minimal)
+            .eq("since", value: sinceRaw)
+            .execute()
+    }
+}
