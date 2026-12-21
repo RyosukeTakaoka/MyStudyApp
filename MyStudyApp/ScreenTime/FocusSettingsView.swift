@@ -141,7 +141,7 @@ struct FocusSettingsView: View {
                 } label: {
                     dailyLimitRow(rule)
                 }
-                .tint(.primary)
+                .tint(Color.primary)
                 .disabled(!screenTime.isAuthorized)
                 if rule.isNiconico {
                     niconicoButton

@@ -255,8 +255,13 @@ enum DailyLimitShield {
         let store = ManagedSettingsStore(named: .dailyLimit)
         store.shield.applications = apps.isEmpty ? nil : apps
         store.shield.webDomains = webs.isEmpty ? nil : webs
-        store.shield.applicationCategories = categories.isEmpty ? nil : .specific(categories)
-        store.shield.webDomainCategories = categories.isEmpty ? nil : .specific(categories)
+        if categories.isEmpty {
+            store.shield.applicationCategories = nil
+            store.shield.webDomainCategories = nil
+        } else {
+            store.shield.applicationCategories = .specific(categories)
+            store.shield.webDomainCategories = .specific(categories)
+        }
     }
 
     static func clear() {
@@ -362,22 +367,19 @@ enum DailyLimitMonitor {
 
     /// 登録に失敗したときの、画面に出す理由
     static func message(for error: Error) -> String {
+        // DeviceActivityCenter.MonitoringError の種類ごとに、わかりやすい言葉にする
+        // (種類の名前で引くので、iOS が新しい種類を足しても、そのまま名前を出せる)
+        let known = [
+            "excessiveActivities": "監視の数が多すぎます(Apple の上限は 20 個)。自動の時間帯が多い日は、少し減らしてください。",
+            "intervalTooLong": "時間帯が長すぎます。",
+            "intervalTooShort": "時間帯が短すぎます。",
+            "invalidDateComponents": "時刻の指定がおかしいです。",
+            "unauthorized": "スクリーンタイムの許可がありません。",
+        ]
         let reason: String
         if let e = error as? DeviceActivityCenter.MonitoringError {
-            switch e {
-            case .excessiveActivities:
-                reason = "監視の数が多すぎます(Apple の上限は 20 個)。自動の時間帯が多い日は、少し減らしてください。"
-            case .intervalTooLong:
-                reason = "時間帯が長すぎます。"
-            case .intervalTooShort:
-                reason = "時間帯が短すぎます。"
-            case .invalidDateComponents:
-                reason = "時刻の指定がおかしいです。"
-            case .unauthorized:
-                reason = "スクリーンタイムの許可がありません。"
-            @unknown default:
-                reason = error.localizedDescription
-            }
+            let name = String(describing: e)
+            reason = known[name] ?? "\(name)(\(error.localizedDescription))"
         } else {
             reason = error.localizedDescription
         }
