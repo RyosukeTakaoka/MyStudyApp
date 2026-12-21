@@ -32,8 +32,8 @@ final class ScreenTimeController {
     /// 1日の使用上限の登録に失敗したときの理由(うまくいけば nil)
     private(set) var dailyLimitProblem: String?
 
-    private let center = DeviceActivityCenter()
-    private static let scheduledKey = "focus.scheduledBlocks"
+    // DeviceActivityCenter への頼みごとは、全部 DeviceActivityQueue(裏の列)で行う(画面を固まらせないため)
+    nonisolated private static let scheduledKey = "focus.scheduledBlocks"
 
     init() {
         isAuthorized = AuthorizationCenter.shared.authorizationStatus == .approved
@@ -93,7 +93,7 @@ final class ScreenTimeController {
         let active = flags.windowName
         flags.endBlocksByUser(now: now, blocks: blocks)
         if let active, FocusPlan.kind(fromName: active) == "block" {
-            center.stopMonitoring([DeviceActivityName(active)])
+            DeviceActivityQueue.async { $0.stopMonitoring([DeviceActivityName(active)]) }
         }
         save()
         FocusShield.sync()
@@ -122,7 +122,11 @@ final class ScreenTimeController {
     /// 監視 "limit.daily" を登録する(決まりが変わったときだけ登録しなおす)
     func registerDailyLimits(now: Date = Date()) {
         guard isAuthorized else { return }
-        dailyLimitProblem = DailyLimitMonitor.register(now: now)
+        // 登録は裏の列で。失敗の理由だけ、あとで画面に出す
+        DeviceActivityQueue.async { _ in
+            let problem = DailyLimitMonitor.register(now: now)
+            Task { @MainActor [weak self] in self?.dailyLimitProblem = problem }
+        }
     }
 
     /// 決まりを足す・直す(きびしくする分はすぐ、ゆるめる分は翌日 0:00 から)
@@ -174,15 +178,17 @@ final class ScreenTimeController {
         else { return }
         let name = DeviceActivityName(PermanentBlockList.niconicoActivityName)
         let schedule = Self.schedule(start: start, end: start.addingTimeInterval(20 * 60))
-        if center.activities.contains(name) {
-            // 前に 1/1 0:00 で登録してあれば、1/5 0:00 で登録しなおす(そのままだと 1/5 の合図が来ないため)。
-            // 1/1 に古い合図が来ても、PermanentBlock.apply() は日付を見るので何も起きない
-            if let registered = center.schedule(for: name), Self.sameStart(registered.intervalStart, schedule.intervalStart) {
-                return
+        DeviceActivityQueue.async { center in
+            if center.activities.contains(name) {
+                // 前に 1/1 0:00 で登録してあれば、1/5 0:00 で登録しなおす(そのままだと 1/5 の合図が来ないため)。
+                // 1/1 に古い合図が来ても、PermanentBlock.apply() は日付を見るので何も起きない
+                if let registered = center.schedule(for: name), Self.sameStart(registered.intervalStart, schedule.intervalStart) {
+                    return
+                }
+                center.stopMonitoring([name])
             }
-            center.stopMonitoring([name])
+            try? center.startMonitoring(name, during: schedule)
         }
-        try? center.startMonitoring(name, during: schedule)
     }
 
     /// 常時ブロックするアプリを足す(外すことはできない)
@@ -249,7 +255,7 @@ final class ScreenTimeController {
     /// 予定の時間の集中モード(自動)がまだ続いていれば、そちらに切りかえる
     func endForTimer() {
         guard let name = flags.windowName, FocusPlan.kind(fromName: name) == "timer" else { return }
-        center.stopMonitoring([DeviceActivityName(name)])
+        DeviceActivityQueue.async { $0.stopMonitoring([DeviceActivityName(name)]) }
         flags.finish(name: name, now: Date(), blocks: FocusBlockStore.load(AppGroup.defaults))
         save()
         FocusShield.sync()
@@ -258,7 +264,7 @@ final class ScreenTimeController {
     /// 今かかっている集中モードを、今すぐ終える
     func endNow() {
         if let name = flags.windowName {
-            center.stopMonitoring([DeviceActivityName(name)])
+            DeviceActivityQueue.async { $0.stopMonitoring([DeviceActivityName(name)]) }
             if FocusPlan.kind(fromName: name) == "block" {
                 flags.dismissed.append(name)
             }
@@ -287,19 +293,22 @@ final class ScreenTimeController {
             errorMessage = nil
             return
         }
-        // 前の手動・タイマーの監視は止める(予定ブロックの監視は残す)
-        if let old, FocusPlan.kind(fromName: old) != "block" {
-            center.stopMonitoring([DeviceActivityName(old)])
-        }
+        let stopOld = old.flatMap { FocusPlan.kind(fromName: $0) != "block" ? $0 : nil }
         save()
         FocusShield.sync()   // すぐに制限をかける
+        errorMessage = nil
 
-        // 終わりの時刻に、アプリを閉じていても拡張機能が制限を外せるように登録する
-        do {
-            try center.startMonitoring(DeviceActivityName(name), during: Self.schedule(start: now, end: end))
-            errorMessage = nil
-        } catch {
-            errorMessage = "終わりの時刻の自動解除を登録できませんでした。アプリを開いて「今すぐ終える」で解除してください。\n\(error.localizedDescription)"
+        // 前の手動・タイマーの監視は止める(予定ブロックの監視は残す)。
+        // 終わりの時刻に、アプリを閉じていても拡張機能が制限を外せるように登録する(どちらも裏の列で)
+        let schedule = Self.schedule(start: now, end: end)
+        DeviceActivityQueue.async { center in
+            if let stopOld { center.stopMonitoring([DeviceActivityName(stopOld)]) }
+            do {
+                try center.startMonitoring(DeviceActivityName(name), during: schedule)
+            } catch {
+                let message = "終わりの時刻の自動解除を登録できませんでした。アプリを開いて「今すぐ終える」で解除してください。\n\(error.localizedDescription)"
+                Task { @MainActor [weak self] in self?.errorMessage = message }
+            }
         }
     }
 
@@ -313,7 +322,6 @@ final class ScreenTimeController {
             ? FocusPlan.blockWindows(items: items, now: now, dismissed: flags.dismissed)
             : []
         var newNames = windows.map(\.name)
-        let oldNames = AppGroup.defaults.stringArray(forKey: Self.scheduledKey) ?? []
         // 今かかっている自動の時間帯は、予定の終わりを過ぎても(自分で押すまで)続けるので、止めずに残す
         var keptWindows: [FocusPlan.Window] = []
         if let active = flags.windowName, FocusPlan.kind(fromName: active) == "block",
@@ -323,25 +331,47 @@ final class ScreenTimeController {
             keptWindows.append(saved)
         }
 
-        // なくなったものは止め、増えたものだけ登録する(登録済みのものはそのまま)
-        let removed = oldNames.filter { !newNames.contains($0) }
-        center.stopMonitoring(removed.map { DeviceActivityName($0) })
-        var registered = oldNames.filter { newNames.contains($0) }
-        var problems: [String] = []
-        for window in windows where !oldNames.contains(window.name) {
-            do {
-                try center.startMonitoring(DeviceActivityName(window.name), during: Self.schedule(start: window.start, end: window.end))
-                registered.append(window.name)
-            } catch {
-                let range = "\(window.start.formatted(date: .omitted, time: .shortened))〜\(window.end.formatted(date: .omitted, time: .shortened))"
-                problems.append("\(range): \(error.localizedDescription)")
+        // 監視の登録は裏の列で行う(係の返事を画面で待たない)。ここでは、登録できたものとして先に進める。
+        // 登録できなかったものがあれば、あとで(列の中で)記録から外し、理由を画面に出す
+        let registeredWindows = windows + keptWindows
+        FocusBlockStore.save(registeredWindows, AppGroup.defaults)
+        let newNamesForQueue = newNames
+        DeviceActivityQueue.async { center in
+            // 前に登録した名前は、列の中で読む・書く(続けて呼ばれても、前の登録の結果を見てから決められる)
+            let oldNames = AppGroup.defaults.stringArray(forKey: Self.scheduledKey) ?? []
+            // なくなったものは止め、増えたものだけ登録する(登録済みのものはそのまま)
+            let removed = oldNames.filter { !newNamesForQueue.contains($0) }
+            if !removed.isEmpty {
+                center.stopMonitoring(removed.map { DeviceActivityName($0) })
+            }
+            var registered = oldNames.filter { newNamesForQueue.contains($0) }
+            var failed: [String] = []
+            var problems: [String] = []
+            for window in windows where !oldNames.contains(window.name) {
+                do {
+                    try center.startMonitoring(DeviceActivityName(window.name), during: Self.schedule(start: window.start, end: window.end))
+                    registered.append(window.name)
+                } catch {
+                    failed.append(window.name)
+                    let range = "\(window.start.formatted(date: .omitted, time: .shortened))〜\(window.end.formatted(date: .omitted, time: .shortened))"
+                    problems.append("\(range): \(error.localizedDescription)")
+                }
+            }
+            AppGroup.defaults.set(registered, forKey: Self.scheduledKey)
+            if !failed.isEmpty {
+                // 重なったときの切りかえ用の記録(拡張機能も読む)から、登録できなかったものを外す
+                FocusBlockStore.save(FocusBlockStore.load(AppGroup.defaults).filter { !failed.contains($0.name) },
+                                     AppGroup.defaults)
+            }
+            let problem = problems.isEmpty ? nil : "自動の時間帯を登録できませんでした。\n" + problems.joined(separator: "\n")
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.registrationProblem = problem
+                if !failed.isEmpty {
+                    self.registeredBlocks.removeAll { failed.contains($0.name) }
+                }
             }
         }
-        registrationProblem = problems.isEmpty ? nil : "自動の時間帯を登録できませんでした。\n" + problems.joined(separator: "\n")
-        AppGroup.defaults.set(registered, forKey: Self.scheduledKey)
-        // 重なったときの切りかえ用に、登録できた時間帯を覚えておく(拡張機能も読む)
-        let registeredWindows = windows.filter { registered.contains($0.name) } + keptWindows
-        FocusBlockStore.save(registeredWindows, AppGroup.defaults)
 
         // 予定がチェックされたり消されたりして、かかっている予定ブロックの集中モードが不要になったら外す
         // (ほかに今かかるべき自動の時間帯があれば、そちらに切りかえる)
@@ -361,9 +391,12 @@ final class ScreenTimeController {
 
     /// 全部の集中モードを止めて、記録を消す
     static func resetAll() {
-        DeviceActivityCenter().stopMonitoring()
+        // 監視を全部止めて、登録した名前の記録を消す(裏の列で。rescheduleBlocks と順番が入れかわらないように、記録もこの列で消す)
+        DeviceActivityQueue.async { center in
+            center.stopMonitoring()
+            AppGroup.defaults.removeObject(forKey: scheduledKey)
+        }
         FocusFlagsStore.save(FocusFlags(), AppGroup.defaults)
-        AppGroup.defaults.removeObject(forKey: scheduledKey)
         FocusBlockStore.save([], AppGroup.defaults)
         FocusShield.clear()
         // 1日の使用上限: 監視は上の stopMonitoring() で止まる。止め方を外し、次の refresh() で登録しなおされるようにする。
@@ -379,11 +412,11 @@ final class ScreenTimeController {
     }
 
     /// 登録ずみの始まりと同じか(年・月・日・時・分をくらべる)
-    private static func sameStart(_ a: DateComponents, _ b: DateComponents) -> Bool {
+    nonisolated private static func sameStart(_ a: DateComponents, _ b: DateComponents) -> Bool {
         a.year == b.year && a.month == b.month && a.day == b.day && a.hour == b.hour && a.minute == b.minute
     }
 
-    private static func schedule(start: Date, end: Date) -> DeviceActivitySchedule {
+    nonisolated private static func schedule(start: Date, end: Date) -> DeviceActivitySchedule {
         let calendar = DayKey.gregorian()
         let parts: Set<Calendar.Component> = [.year, .month, .day, .hour, .minute, .second]
         return DeviceActivitySchedule(

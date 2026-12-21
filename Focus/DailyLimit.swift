@@ -95,23 +95,47 @@ enum DailyLimitStore {
         s.applicationTokens.isEmpty && s.webDomainTokens.isEmpty && s.categoryTokens.isEmpty
     }
 
-    /// ニコニコ動画の決まりが無ければ作る(今日が 1/4 以前で、まだ一度も作っていないときだけ)。作ったら true
+    /// ニコニコ動画の決まりを、決まった形(1日30分・1/4まで)にそろえる。何か変えたら true。
+    /// 常時ブロックと同じように、本人がアプリの中から長くする・消すことはできない(12/21 本人の希望。甘えないため)。
+    /// 無ければ作り、分や最後の日が変わっていれば元に戻し、ゆるめる待ち(長くする・消す)があれば捨てる。
+    /// 止めるアプリ・サイトを足す(きびしくする)のは、常時ブロックの「1月5日から止めるアプリ・サイト」でできる
     @discardableResult
     static func ensureNiconicoRule(today: String) -> Bool {
-        guard today <= niconicoLastDay, !defaults.bool(forKey: niconicoCreatedKey) else { return false }
+        guard today <= niconicoLastDay else { return false }
         defaults.set(true, forKey: niconicoCreatedKey)
         var list = rules()
-        guard !list.contains(where: { $0.isNiconico }) else { return false }
-        list.insert(DailyLimitRule(id: niconicoId, title: niconicoTitle, minutes: niconicoMinutes,
-                                   selection: FamilyActivitySelection(), lastDay: niconicoLastDay), at: 0)
-        saveRules(list)
-        return true
+        var changed = false
+        if let index = list.firstIndex(where: { $0.isNiconico }) {
+            var rule = list[index]
+            if rule.minutes != niconicoMinutes || rule.lastDay != niconicoLastDay || rule.title != niconicoTitle || rule.effectiveFrom != nil {
+                rule.minutes = niconicoMinutes
+                rule.lastDay = niconicoLastDay
+                rule.title = niconicoTitle
+                rule.effectiveFrom = nil
+                list[index] = rule
+                changed = true
+            }
+        } else {
+            list.insert(DailyLimitRule(id: niconicoId, title: niconicoTitle, minutes: niconicoMinutes,
+                                       selection: FamilyActivitySelection(), lastDay: niconicoLastDay), at: 0)
+            changed = true
+        }
+        if changed { saveRules(list) }
+        let waiting = pending()
+        let kept = waiting.filter { !$0.rule.isNiconico }
+        if kept.count != waiting.count {
+            savePending(kept)
+            changed = true
+        }
+        return changed
     }
 
     // MARK: 変え方(きびしくするのはすぐ、ゆるめるのは翌日から)
 
     /// 決まりを足す・直す。きびしくする分はすぐ効かせ、ゆるめる分は翌日 0:00 からの待ちにする
     static func upsert(_ edited: DailyLimitRule, today: String) {
+        // ニコニコ動画の決まりは変えられない(止めるアプリ・サイトを足すのは、常時ブロックのほうで)
+        guard !edited.isNiconico else { return }
         var list = rules()
         var waiting = pending().filter { $0.rule.id != edited.id }
         guard let index = list.firstIndex(where: { $0.id == edited.id }) else {
@@ -145,7 +169,8 @@ enum DailyLimitStore {
 
     /// 決まりを消す(翌日 0:00 から。今日はこのまま)
     static func removeTomorrow(id: String, today: String) {
-        guard let rule = rules().first(where: { $0.id == id }) else { return }
+        // ニコニコ動画の決まりは消せない(1/4 を過ぎると自動で外れる)
+        guard id != niconicoId, let rule = rules().first(where: { $0.id == id }) else { return }
         var waiting = pending().filter { $0.rule.id != id }
         var later = rule
         later.effectiveFrom = DayKey.adding(1, to: today)
@@ -159,7 +184,7 @@ enum DailyLimitStore {
         var list = rules()
         let before = list
         var waiting: [DailyLimitPending] = []
-        for change in pending() {
+        for change in pending() where !change.rule.isNiconico {   // ニコニコ動画はゆるめない
             guard let from = change.rule.effectiveFrom, from <= today else {
                 waiting.append(change)
                 continue
