@@ -29,8 +29,6 @@ struct MainTabView: View {
     @Environment(\.scenePhase) private var scenePhase
     /// アプリが前から下がったときに、Anki の予定の時間の記録をしていたら、その予定(閉じたら集中モードを終えるため)
     @State private var ankiLinkedWhenLeaving: UUID?
-    /// 最後に Anki(タブか勉強画面)から離れた時刻(アプリを閉じたとき、離脱とみなすかを決めるのに使う)
-    @State private var ankiLastSeen: Date?
     /// 鳴っているアラーム(パスワードを入れるまで、画面をふさぐ)
     @State private var alarmLock: AlarmSession?
 
@@ -63,18 +61,17 @@ struct MainTabView: View {
                 .tag(Tab.notes)
         }
         .task { await planStore.sync() }
-        // アプリを開き直したとき、前に残っていた離脱タイマーの表示を片づける
-        .task { AnkiAwayActivityController.cleanUpIfStudyClosed(isStudyOpen: ankiStore.openDeckId != nil) }
+        // アプリを開いたとき: 前に離れたまま終わっていた分を記録に入れ、離脱タイマーの表示を用意する
+        .task {
+            AnkiAwayActivityController.returned()
+            AnkiAwayActivityController.prepare()
+        }
         // Anki タブを開いている時間を数える(タブを切りかえた・開いたデッキが変わった・アプリを閉じた で区切る)
-        .onChange(of: tab) { oldTab, newTab in
-            if oldTab == .anki { ankiLastSeen = Date() }
+        .onChange(of: tab) { _, newTab in
             updateAnkiRecording(tab: newTab)
             completeAnkiBlocksIfFinished()
         }
-        .onChange(of: ankiStore.openDeckId) { oldId, _ in
-            if oldId != nil { ankiLastSeen = Date() }
-            updateAnkiRecording()
-        }
+        .onChange(of: ankiStore.openDeckId) { _, _ in updateAnkiRecording() }
         // カードに答えるたびに、今日のカードが全部終わったか確かめる
         .onChange(of: ankiStore.snapshot.todayReviews.count) { _, _ in completeAnkiBlocksIfFinished() }
         // 30 秒ごとに、Anki の記録を今の予定に合わせて区切る・カードが終わったか確かめる
@@ -83,6 +80,8 @@ struct MainTabView: View {
                 try? await Task.sleep(for: .seconds(30))
                 updateAnkiRecording()
                 if tab == .anki { completeAnkiBlocksIfFinished() }
+                // タイマーを始めた・止めたら、離脱タイマーの表示を消す・用意する
+                if appIsActive { AnkiAwayActivityController.prepare() }
             }
         }
         .onChange(of: scenePhase) { _, phase in
@@ -96,14 +95,15 @@ struct MainTabView: View {
                 }
                 ankiLinkedWhenLeaving = nil
                 scheduleIdleNudges()
-                startAnkiAwayIfNeeded()
+                // 予定のタイマーが動いていなければ、離脱として数え始める
+                AnkiAwayActivityController.left(place: currentPlace)
             } else if phase == .active {
                 IdleNudgeScheduler.cancelAll()
                 ankiLinkedWhenLeaving = nil
                 // 離脱していたら、離れていた分を記録に入れる(勉強画面が「おかえりなさい」を出す)
                 AnkiAwayActivityController.returned()
-                // Anki の勉強画面が開いていないのに離脱タイマーが残っていたら消す
-                AnkiAwayActivityController.cleanUpIfStudyClosed(isStudyOpen: ankiStore.openDeckId != nil)
+                // 次に閉じたときのために、離脱タイマーの表示を用意しておく
+                AnkiAwayActivityController.prepare()
             }
             if phase == .active {
                 Task { await planStore.sync() }
@@ -132,16 +132,16 @@ struct MainTabView: View {
 
     // MARK: - Anki タブ → 円グラフ・予定の完了
 
-    /// アプリを閉じたとき、離脱として数え始めるか決める:
-    /// 閉じる直前 2分以内に Anki のタブか勉強画面を開いていて、そのあとほかの予定のタイマーを始めていなければ離脱。
-    /// 次の予定(Anki 以外)の開始時刻で、離脱は終わりにする
-    private func startAnkiAwayIfNeeded(now: Date = Date()) {
-        let inAnki = tab == .anki || ankiStore.openDeckId != nil
-        guard AnkiAwayLog.shouldStart(now: now, inAnkiNow: inAnki, ankiLastSeen: ankiLastSeen,
-                                      timerStarts: AnkiAwayActivityController.otherTimerStarts()) else { return }
-        dayStore.refreshToday()
-        let until = AnkiAwayActivityController.nextPlanStart(items: dayStore.upcomingItems(days: 1), now: now)
-        AnkiAwayActivityController.left(until: until)
+    /// どこでアプリを閉じたか(離脱タイマーの表示に出す)
+    private var currentPlace: String {
+        if let id = ankiStore.openDeckId, let deck = ankiStore.deck(id: id) { return "Anki・\(deck.shortName)" }
+        switch tab {
+        case .day: return "今日"
+        case .plans: return "週・月"
+        case .exams: return "答練"
+        case .anki: return "Anki"
+        case .notes: return "資料"
+        }
     }
 
     /// 裏に回ったときに「離れたら知らせる」通知を予約する

@@ -1,10 +1,9 @@
 import Foundation
 
-// Anki から離れた(離脱した)時間の記録。
-// 離脱とみなすとき: アプリを閉じる(ホーム画面に行く・画面を消す)直前 2分以内に、Anki のタブ(デッキ一覧・
-// 勉強画面など)を開いていて、そのあと(アプリを閉じるまでに)ほかの予定のタイマーを始めていないとき。
-// 離脱の終わり: アプリに戻った時刻。ただし、そのあいだにほかの予定が始まったら(予定の開始時刻・
-// ほかの予定のタイマーを始めた時刻)、そこで終わりにする。
+// アプリから離れた(離脱した)時間の記録。
+// 離脱とみなすとき: アプリを閉じた(ホーム画面に行った・画面を消した)とき、予定のタイマーが1つも動いていないとき
+// (どの画面で閉じても。12/21 夜から。前は Anki の画面だけだった)。
+// 離脱の終わり: アプリに戻った時刻。ただし、離れているあいだに予定のタイマーを始めたら、その時刻で終わりにする。
 // ・1回ごとに「離れた時刻〜戻った時刻」を残し、日ごとの合計を出す(円グラフの下の「離脱」)
 // ・この端末の中だけに保存する(14日分)
 // ・1回は長くても 60分まで数える(Anki の画面のまま寝てしまったときなどに、何時間にもならないように)
@@ -24,20 +23,7 @@ struct AnkiAwayLog {
     static let pendingKey = "anki.away.since"
     /// 今離れている最中なら、そこで離脱を終わりにする時刻(次の予定の開始時刻)
     static let untilKey = "anki.away.until"
-    /// アプリを閉じる直前、この秒数のうちに Anki を開いていたら離脱とみなす
-    static let recentWindow: TimeInterval = 2 * 60
-
-    /// アプリを閉じたとき、離脱として数え始めるか。
-    /// inAnkiNow: 今 Anki のタブ(か勉強画面)を開いている。ankiLastSeen: 最後に Anki から離れた時刻。
-    /// timerStarts: 動いている、Anki 以外の予定のタイマーを始めた時刻
-    static func shouldStart(now: Date, inAnkiNow: Bool, ankiLastSeen: Date?, timerStarts: [Date]) -> Bool {
-        guard let lastAnki = inAnkiNow ? now : ankiLastSeen,
-              now.timeIntervalSince(lastAnki) <= recentWindow else { return false }
-        // Anki を見たあとで、ほかの予定のタイマーを始めていたら、その予定に移ったとみる
-        return !timerStarts.contains { $0 > lastAnki }
-    }
-
-    /// 戻ったときの、離脱の終わりの時刻(離れているあいだに始めたほかの予定のタイマーがあれば、その時刻)
+    /// 戻ったときの、離脱の終わりの時刻(離れているあいだに始めた予定のタイマーがあれば、その時刻)
     static func returnTime(now: Date, since: Date?, timerStarts: [Date]) -> Date {
         guard let since else { return now }
         return ([now] + timerStarts.filter { $0 > since }).min() ?? now

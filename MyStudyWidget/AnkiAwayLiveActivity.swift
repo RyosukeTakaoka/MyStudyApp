@@ -2,19 +2,19 @@ import ActivityKit
 import SwiftUI
 import WidgetKit
 
-// 離脱タイマー: Anki の勉強画面から離れている時間を、ダイナミックアイランドとロック画面に出します。
+// 離脱タイマー: アプリを閉じて(予定のタイマーなしで)離れている時間を、ダイナミックアイランドとロック画面に出します。
 // 数字は表示側が自動で進めるので、アプリが後ろに下がっていても動きます。
 struct AnkiAwayLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: AnkiAwayActivityAttributes.self) { context in
             // ロック画面・通知センターに出る表示
-            AnkiAwayLockView(deckName: context.attributes.deckName, state: context.state)
+            AnkiAwayLockView(state: context.state)
                 .padding()
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    Label(context.state.awayStart == nil ? "Anki 中" : "離脱",
-                          systemImage: context.state.awayStart == nil ? "rectangle.stack.fill" : "figure.walk.departure")
+                    Label(context.state.awayStart == nil ? "勉強中" : "離脱",
+                          systemImage: AwayStyle.icon(context.state))
                         .font(.caption.bold())
                         .foregroundStyle(AwayStyle.color(context.state))
                         .lineLimit(1)
@@ -28,7 +28,7 @@ struct AnkiAwayLiveActivity: Widget {
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(context.attributes.deckName)
+                        Text(AwayStyle.placeText(context.state))
                             .font(.headline)
                             .lineLimit(1)
                         AwayTodayLine(state: context.state)
@@ -36,7 +36,7 @@ struct AnkiAwayLiveActivity: Widget {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
             } compactLeading: {
-                Image(systemName: context.state.awayStart == nil ? "rectangle.stack.fill" : "figure.walk.departure")
+                Image(systemName: AwayStyle.icon(context.state))
                     .foregroundStyle(AwayStyle.color(context.state))
             } compactTrailing: {
                 AwayElapsedText(state: context.state)
@@ -44,7 +44,7 @@ struct AnkiAwayLiveActivity: Widget {
                     .foregroundStyle(AwayStyle.color(context.state))
                     .frame(maxWidth: 56)
             } minimal: {
-                Image(systemName: context.state.awayStart == nil ? "rectangle.stack.fill" : "figure.walk.departure")
+                Image(systemName: AwayStyle.icon(context.state))
                     .foregroundStyle(AwayStyle.color(context.state))
             }
         }
@@ -55,9 +55,19 @@ private enum AwayStyle {
     static func color(_ state: AnkiAwayActivityAttributes.ContentState) -> Color {
         state.awayStart == nil ? .green : .orange
     }
+
+    static func icon(_ state: AnkiAwayActivityAttributes.ContentState) -> String {
+        state.awayStart == nil ? "book.fill" : "figure.walk.departure"
+    }
+
+    /// 「Anki・民法 で閉じました」など
+    static func placeText(_ state: AnkiAwayActivityAttributes.ContentState) -> String {
+        guard let place = state.place, !place.isEmpty else { return "予定のタイマーなしで閉じています" }
+        return "\(place) で閉じました"
+    }
 }
 
-/// 離れてからの時間(毎回 0:00 から)。Anki の画面にいるときは「Anki」
+/// 離れてからの時間(毎回 0:00 から)。アプリにいるときは「勉強中」
 private struct AwayElapsedText: View {
     let state: AnkiAwayActivityAttributes.ContentState
 
@@ -66,7 +76,7 @@ private struct AwayElapsedText: View {
             // 上限を決めておく必要があるので、長めに 12時間にしている
             Text(timerInterval: start...start.addingTimeInterval(12 * 3600), countsDown: false)
         } else {
-            Text("Anki")
+            Text("勉強中")
         }
     }
 }
@@ -85,18 +95,17 @@ private struct AwayTodayLine: View {
 }
 
 private struct AnkiAwayLockView: View {
-    let deckName: String
     let state: AnkiAwayActivityAttributes.ContentState
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Label(state.awayStart == nil ? "Anki で勉強中" : "Anki から離れています",
-                      systemImage: state.awayStart == nil ? "rectangle.stack.fill" : "figure.walk.departure")
+                Label(state.awayStart == nil ? "勉強中" : "アプリから離れています",
+                      systemImage: AwayStyle.icon(state))
                     .font(.caption.bold())
                     .foregroundStyle(AwayStyle.color(state))
                 Spacer()
-                Text(deckName)
+                Text(state.place ?? "")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)

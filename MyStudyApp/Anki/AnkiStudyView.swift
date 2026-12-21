@@ -161,14 +161,11 @@ struct AnkiStudyView: View {
             store.openDeckId = deckId
             isVisible = true
             startStreak()
-            // 離脱タイマー: アプリを閉じたら、ダイナミックアイランドで数える
-            AnkiAwayActivityController.screenOpened(deckName: deck?.shortName ?? "Anki")
         }
         .onDisappear {
             if store.openDeckId == deckId { store.openDeckId = nil }
             isVisible = false
             stopStreak()
-            AnkiAwayActivityController.screenClosed()
         }
         .onChange(of: card?.id) { _, _ in highlightSelection = nil }
         .onChange(of: scenePhase) { _, newPhase in

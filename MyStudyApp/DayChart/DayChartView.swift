@@ -105,7 +105,7 @@ struct DayChartSection: View {
         .task(id: "\(dayKey)|\(refreshKey?.timeIntervalSince1970 ?? 0)") { await load() }
     }
 
-    // MARK: 離脱(Anki の画面から離れていた時間)
+    // MARK: 離脱(予定のタイマーなしでアプリを閉じていた時間)
 
     /// 科目の合計と同じ形で「離脱 12分」を出す(この iPhone で数えた分)
     @ViewBuilder
@@ -116,7 +116,7 @@ struct DayChartSection: View {
         if seconds > 0 {
             HStack {
                 SubjectTag(subject: "離脱")
-                Text("Anki の画面から離れていた時間(\(count)回)")
+                Text("タイマーなしでアプリを閉じていた時間(\(count)回)")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                 Spacer()
