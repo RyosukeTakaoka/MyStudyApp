@@ -112,7 +112,8 @@ struct DayTimeline: Equatable {
         var bySubject: [String: Double] = [:]
         var lifeMinutes = 0.0
         var classMinutes = 0.0
-        for piece in pieces {
+        for piece in pieces where piece.subject != DayTimeline.awaySubject {
+            // 離脱は「生活」には入れない(円グラフの下に、別の行で合計を出す)
             if StudyKind.isStudy(subject: piece.subject, title: piece.title) {
                 bySubject[piece.subject, default: 0] += piece.end - piece.start
             } else if StudyKind.isClass(subject: piece.subject, title: piece.title) {
@@ -139,6 +140,9 @@ struct DayTimeline: Equatable {
     }
 
     /// 0時からの分数 → "16:30"
+    /// 離脱(タイマーなしでアプリを閉じていた時間)の区間の科目・題名
+    static let awaySubject = "離脱"
+
     static func clock(_ minute: Double) -> String {
         let m = Int(minute.rounded())
         return String(format: "%d:%02d", m / 60, m % 60)

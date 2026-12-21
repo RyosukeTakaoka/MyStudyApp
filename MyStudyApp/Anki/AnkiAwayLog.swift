@@ -97,6 +97,33 @@ struct AnkiAwayLog {
         entries.filter { DayKey.string(from: $0.start, calendar: calendar) == dayKey }.count
     }
 
+    /// その日にかかっている離脱を、円グラフに描くための記録の形にする(題名・科目は「離脱」。この端末の中だけ)
+    func sessions(on dayKey: String, calendar: Calendar = DayKey.gregorian()) -> [StudySession] {
+        guard let noon = DayKey.date(from: dayKey, calendar: calendar) else { return [] }
+        let dayStart = calendar.startOfDay(for: noon)
+        guard let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart) else { return [] }
+        return entries
+            .filter { $0.end > dayStart && $0.start < dayEnd }
+            .map { entry in
+                StudySession(id: Self.sessionId(for: entry), itemId: Self.awayItemId, itemDate: dayKey,
+                             title: DayTimeline.awaySubject, subject: DayTimeline.awaySubject,
+                             startedAt: entry.start, endedAt: entry.end, endReason: "away")
+            }
+    }
+
+    /// 離脱の記録につける予定の id(どの予定にもつながらない、決まった id)
+    static let awayItemId = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
+
+    /// 離脱 1 回ごとの id(始まった時刻から決める。読みこみ直しても同じ id になる)
+    static func sessionId(for entry: Entry) -> UUID {
+        var ms = UInt64(max(0, entry.start.timeIntervalSince1970 * 1000))
+        var bytes = [UInt8](repeating: 0, count: 16)
+        bytes[0] = 0xA1; bytes[1] = 0x7A
+        for i in (8..<16).reversed() { bytes[i] = UInt8(ms & 0xFF); ms >>= 8 }
+        return UUID(uuid: (bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+                           bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]))
+    }
+
     /// ログアウトしたとき
     func clear() {
         defaults.removeObject(forKey: Self.entriesKey)

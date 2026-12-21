@@ -79,7 +79,7 @@ struct DayChartSection: View {
                             .foregroundStyle(total.isStudy ? Color.primary : Color.secondary)
                     }
                 }
-                // Anki の勉強画面から離れていた時間(離脱)の合計
+                // 離脱(タイマーなしでアプリを閉じていた時間)の合計
                 ankiAwayRow
 
                 // 何時から何時まで勉強したか
@@ -201,7 +201,8 @@ struct DayChartSection: View {
     /// iPhone に残っている記録を先に出し、サーバーの記録(この機能を入れる前の分など)を足す
     private func load() async {
         isLoading = true
-        let local = SessionHistory.shared.sessions(on: dayKey)
+        // 離脱(タイマーなしでアプリを閉じていた時間)も、外側の輪にオレンジで描く(この端末で数えた分)
+        let local = SessionHistory.shared.sessions(on: dayKey) + AnkiAwayLog().sessions(on: dayKey)
         timeline = DayTimeline.build(sessions: local, dayKey: dayKey)
         if let start = DayKey.date(dayKey: dayKey, minutes: 0),
            let end = DayKey.date(dayKey: DayKey.adding(1, to: dayKey), minutes: 0),
