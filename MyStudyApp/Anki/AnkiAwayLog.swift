@@ -6,15 +6,13 @@ import Foundation
 // 離脱の終わり: アプリに戻った時刻。ただし、離れているあいだに予定のタイマーを始めたら、その時刻で終わりにする。
 // ・1回ごとに「離れた時刻〜戻った時刻」を残し、日ごとの合計を出す(円グラフの下の「離脱」)
 // ・この端末の中だけに保存する(14日分)
-// ・1回は長くても 60分まで数える(Anki の画面のまま寝てしまったときなどに、何時間にもならないように)
+// ・1回の長さに上限はない(12/21 夜から。前は 60分まで)。寝ているあいだも離脱になる
 struct AnkiAwayLog {
     struct Entry: Codable, Equatable {
         var start: Date
         var end: Date
     }
 
-    /// 1回の離脱として数えるいちばん長い時間(秒)
-    static let maxSeconds: TimeInterval = 60 * 60
     /// これより短い離脱は数えない(通知を見て、すぐ戻ったときなど)
     static let minSeconds: TimeInterval = 5
     static let keepDays = 14
@@ -66,7 +64,7 @@ struct AnkiAwayLog {
         let until = pendingUntil ?? .distantFuture
         defaults.removeObject(forKey: Self.pendingKey)
         defaults.removeObject(forKey: Self.untilKey)
-        let end = min(date, until, since.addingTimeInterval(Self.maxSeconds))
+        let end = min(date, until)
         let seconds = end.timeIntervalSince(since)
         guard seconds >= Self.minSeconds else { return 0 }
         var list = entries
