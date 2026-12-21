@@ -422,23 +422,22 @@ struct AnkiTodayNewView: View {
         let info = clozeInfo(item)
         // ★ をつけ外しできる言葉: 答えを見た(開けた)穴だけ。
         // 閉じている穴の言葉はここに出さない(出すと答えが見えてしまうので)。
-        // ★ は「言葉」につける。ハイライトの穴は、穴の中の言葉ごとにボタンを出す
-        // (★ をつけた言葉は、ほかの穴の量にしても必ず穴になる)
-        var seen = Set<AnkiClozeWord>()
-        let markable = info.pieces
-            .filter { piece in piece.blank.map { info.shown.contains($0) } ?? false }
-            .flatMap(\.markableWords)
-            .filter { seen.insert($0.word).inserted }
+        // ★ をつけ外しできる穴: 答えを見た(開けた)穴だけ。
+        // ふつうの穴は言葉に、ハイライトの穴はハイライトひとまとまりに ★ をつける
+        var seen = Set<String>()
+        let markable = info.pieces.filter { piece in
+            guard let n = piece.blank, info.shown.contains(n), let word = piece.markWord else { return false }
+            return seen.insert("\(word.word)#\(word.occurrence)").inserted
+        }
         return VStack(alignment: .leading, spacing: 8) {
             if !markable.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(highlightMode ? "苦手な言葉に ★(押すとつく・外れる)" : "苦手な穴に ★(押すとつく・外れる)")
+                    Text("苦手な穴に ★(押すとつく・外れる)")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                     AnkiFlowLayout(spacing: 6) {
-                        ForEach(markable, id: \.word) { entry in
-                            markChip(item, word: entry.word, label: entry.label,
-                                     isMarked: info.marked.contains(entry.word))
+                        ForEach(markable, id: \.blank) { piece in
+                            markChip(item, piece, marked: info.marked)
                         }
                     }
                 }
@@ -460,11 +459,20 @@ struct AnkiTodayNewView: View {
     }
 
     /// ★ をつける・外すボタン(言葉 1 つ)
-    private func markChip(_ item: Item, word: AnkiClozeWord, label: String, isMarked: Bool) -> some View {
-        Button {
+    private func markChip(_ item: Item, _ piece: AnkiCloze.Piece, marked: Set<AnkiClozeWord>) -> some View {
+        let isMarked = piece.isMarked(in: marked)
+        let label = piece.isHighlight ? Self.shortLabel(piece.text) : piece.label
+        return Button {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             withAnimation(.easeOut(duration: 0.15)) {
-                store.setClozeMark(noteId: item.noteId, word: word, on: !isMarked)
+                if isMarked {
+                    // この穴についている ★ を全部外す(前の版で言葉ごとにつけた ★ も)
+                    for word in piece.markedWords(in: marked) {
+                        store.setClozeMark(noteId: item.noteId, word: word, on: false)
+                    }
+                } else if let word = piece.markWord {
+                    store.setClozeMark(noteId: item.noteId, word: word, on: true)
+                }
             }
         } label: {
             Label(label, systemImage: isMarked ? "star.fill" : "star")
@@ -475,6 +483,13 @@ struct AnkiTodayNewView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(isMarked ? "\(label) の ★ を外す" : "\(label) に ★ をつける")
+    }
+
+    /// ★ のボタンに出す文字(長いハイライトは、前と後ろだけにする)
+    private static func shortLabel(_ text: String) -> String {
+        let t = text.replacingOccurrences(of: "\n", with: " ")
+        guard t.count > 24 else { return t }
+        return String(t.prefix(14)) + "…" + String(t.suffix(8))
     }
 
     /// 全文: ★ の言葉だけ色をつける

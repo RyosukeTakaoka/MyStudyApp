@@ -59,25 +59,32 @@ enum AnkiCloze {
         var isMath: Bool { blank != nil && AnkiMath.isFormula(text) }
         /// ★ のボタンに出す文字(式は短く読みやすくする)
         var label: String { isMath ? AnkiMath.short(text) : text }
-        /// ハイライトからできた穴か(★ は穴そのものではなく、中の言葉につける)
+        /// ハイライトからできた穴か
         var isHighlight: Bool { (blank ?? 0) >= AnkiCloze.highlightBase }
-        /// ハイライトの穴の中にある言葉(★ をつけられる言葉。ほかの穴では空)
+        /// ハイライトの穴を作ったハイライト(重なったハイライトはつなげるので、2つ以上のこともある)。
+        /// ハイライトの穴の ★ は、言葉ごとではなく、このハイライト(ひとまとまり)につける
+        var highlightWords: [AnkiClozeWord] = []
+        /// ハイライトの穴の中にある言葉(前の版で言葉ごとにつけた ★ を見つけて、外すときにいっしょに外すため)
         var innerWords: [AnkiClozeWord] = []
 
-        /// この穴に ★ がついているか(ハイライトの穴は、中の言葉のどれかに ★ があれば)
+        /// この穴に ★ がついているか(ハイライトの穴は、ハイライトか、中の言葉に ★ があれば)
         func isMarked(in marked: Set<AnkiClozeWord>) -> Bool {
             guard blank != nil else { return false }
-            if isHighlight { return innerWords.contains { marked.contains($0) } }
+            if isHighlight { return !markedWords(in: marked).isEmpty }
             return marked.contains(clozeWord)
         }
 
-        /// ★ をつけ外しできる言葉と、ボタンに出す文字
-        var markableWords: [(word: AnkiClozeWord, label: String)] {
+        /// この穴の ★ のうち、ついているもの(★ を外すときは、これを全部外す)
+        func markedWords(in marked: Set<AnkiClozeWord>) -> [AnkiClozeWord] {
             guard blank != nil else { return [] }
-            if isHighlight {
-                return innerWords.map { ($0, AnkiMath.isFormula($0.word) ? AnkiMath.short($0.word) : $0.word) }
-            }
-            return [(clozeWord, label)]
+            if isHighlight { return (highlightWords + innerWords).filter { marked.contains($0) } }
+            return marked.contains(clozeWord) ? [clozeWord] : []
+        }
+
+        /// ★ をつけるときに使う印(ハイライトの穴は、最初のハイライト。ふつうの穴は言葉)
+        var markWord: AnkiClozeWord? {
+            guard blank != nil else { return nil }
+            return isHighlight ? highlightWords.first : clozeWord
         }
     }
 
@@ -117,13 +124,18 @@ enum AnkiCloze {
     }
 
     /// 穴の量「ハイライト」: ハイライトしたところ(と ★ の言葉)だけを穴にする。
+    /// ハイライトの穴の ★ は、ハイライトと同じ「言葉・何回目か」で anki_cloze_marks に入る(ハイライトひとまとまりに 1 つ)。
     /// ハイライトと ★ の言葉が重なったら、つなげて 1 つの穴にする(その穴はハイライトの穴として、番号は 10000 + 順番)
     static func pieces(_ text: String, highlights: [AnkiClozeWord], marked: Set<AnkiClozeWord> = []) -> [Piece] {
         let ns = text as NSString
-        struct Span { var start: Int; var end: Int; var isHighlight: Bool; var k: Int; var occurrence: Int }
+        struct Span {
+            var start: Int; var end: Int; var isHighlight: Bool; var k: Int; var occurrence: Int
+            var highlights: [AnkiClozeWord] = []
+        }
         var spans: [Span] = highlights.compactMap { mark in
             AnkiHighlightMap.range(of: mark, in: text).map {
-                Span(start: $0.location, end: $0.location + $0.length, isHighlight: true, k: 0, occurrence: 0)
+                Span(start: $0.location, end: $0.location + $0.length, isHighlight: true, k: 0, occurrence: 0,
+                     highlights: [mark])
             }
         }
         let allWords = words(in: text)
@@ -138,6 +150,7 @@ enum AnkiCloze {
             if var last = merged.last, span.start < last.end {
                 last.end = max(last.end, span.end)
                 last.isHighlight = last.isHighlight || span.isHighlight
+                last.highlights += span.highlights
                 merged[merged.count - 1] = last
             } else {
                 merged.append(span)
@@ -152,10 +165,11 @@ enum AnkiCloze {
             }
             let part = ns.substring(with: NSRange(location: span.start, length: span.end - span.start))
             if span.isHighlight {
-                // 穴の中の言葉(一部だけ重なる言葉も入れる)。★ はこの言葉につける
+                // 穴の中の言葉(一部だけ重なる言葉も入れる)
                 let inner = allWords.filter { $0.range.location < span.end && $0.range.location + $0.range.length > span.start }
                     .map { AnkiClozeWord(word: $0.word, occurrence: $0.occurrence) }
-                pieces.append(Piece(text: part, blank: highlightBase + highlightCount, innerWords: inner))
+                pieces.append(Piece(text: part, blank: highlightBase + highlightCount,
+                                    highlightWords: span.highlights, innerWords: inner))
                 highlightCount += 1
             } else {
                 pieces.append(Piece(text: part, blank: span.k, occurrence: span.occurrence))
