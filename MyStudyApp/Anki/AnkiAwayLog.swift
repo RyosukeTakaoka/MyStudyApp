@@ -1,21 +1,18 @@
 import Foundation
 
-// Anki から離れた(離脱した)時間の記録。
-// 離脱とみなすとき: アプリを閉じる(ホーム画面に行く・画面を消す)直前 2分以内に、Anki のタブ(デッキ一覧・
-// 勉強画面など)を開いていて、そのあと(アプリを閉じるまでに)ほかの予定のタイマーを始めていないとき。
-// 離脱の終わり: アプリに戻った時刻。ただし、そのあいだにほかの予定が始まったら(予定の開始時刻・
-// ほかの予定のタイマーを始めた時刻)、そこで終わりにする。
+// アプリから離れた(離脱した)時間の記録。
+// 離脱とみなすとき: アプリを閉じた(ホーム画面に行った・画面を消した)とき、予定のタイマーが1つも動いていないとき
+// (どの画面で閉じても。12/21 夜から。前は Anki の画面だけだった)。
+// 離脱の終わり: アプリに戻った時刻。ただし、離れているあいだに予定のタイマーを始めたら、その時刻で終わりにする。
 // ・1回ごとに「離れた時刻〜戻った時刻」を残し、日ごとの合計を出す(円グラフの下の「離脱」)
 // ・この端末の中だけに保存する(14日分)
-// ・1回は長くても 60分まで数える(Anki の画面のまま寝てしまったときなどに、何時間にもならないように)
+// ・1回の長さに上限はない(12/21 夜から。前は 60分まで)。寝ているあいだも離脱になる
 struct AnkiAwayLog {
     struct Entry: Codable, Equatable {
         var start: Date
         var end: Date
     }
 
-    /// 1回の離脱として数えるいちばん長い時間(秒)
-    static let maxSeconds: TimeInterval = 60 * 60
     /// これより短い離脱は数えない(通知を見て、すぐ戻ったときなど)
     static let minSeconds: TimeInterval = 5
     static let keepDays = 14
@@ -24,20 +21,7 @@ struct AnkiAwayLog {
     static let pendingKey = "anki.away.since"
     /// 今離れている最中なら、そこで離脱を終わりにする時刻(次の予定の開始時刻)
     static let untilKey = "anki.away.until"
-    /// アプリを閉じる直前、この秒数のうちに Anki を開いていたら離脱とみなす
-    static let recentWindow: TimeInterval = 2 * 60
-
-    /// アプリを閉じたとき、離脱として数え始めるか。
-    /// inAnkiNow: 今 Anki のタブ(か勉強画面)を開いている。ankiLastSeen: 最後に Anki から離れた時刻。
-    /// timerStarts: 動いている、Anki 以外の予定のタイマーを始めた時刻
-    static func shouldStart(now: Date, inAnkiNow: Bool, ankiLastSeen: Date?, timerStarts: [Date]) -> Bool {
-        guard let lastAnki = inAnkiNow ? now : ankiLastSeen,
-              now.timeIntervalSince(lastAnki) <= recentWindow else { return false }
-        // Anki を見たあとで、ほかの予定のタイマーを始めていたら、その予定に移ったとみる
-        return !timerStarts.contains { $0 > lastAnki }
-    }
-
-    /// 戻ったときの、離脱の終わりの時刻(離れているあいだに始めたほかの予定のタイマーがあれば、その時刻)
+    /// 戻ったときの、離脱の終わりの時刻(離れているあいだに始めた予定のタイマーがあれば、その時刻)
     static func returnTime(now: Date, since: Date?, timerStarts: [Date]) -> Date {
         guard let since else { return now }
         return ([now] + timerStarts.filter { $0 > since }).min() ?? now
@@ -80,7 +64,7 @@ struct AnkiAwayLog {
         let until = pendingUntil ?? .distantFuture
         defaults.removeObject(forKey: Self.pendingKey)
         defaults.removeObject(forKey: Self.untilKey)
-        let end = min(date, until, since.addingTimeInterval(Self.maxSeconds))
+        let end = min(date, until)
         let seconds = end.timeIntervalSince(since)
         guard seconds >= Self.minSeconds else { return 0 }
         var list = entries
@@ -109,6 +93,33 @@ struct AnkiAwayLog {
     /// その日の離脱の回数(その日に始まった回)
     func count(on dayKey: String, calendar: Calendar = DayKey.gregorian()) -> Int {
         entries.filter { DayKey.string(from: $0.start, calendar: calendar) == dayKey }.count
+    }
+
+    /// その日にかかっている離脱を、円グラフに描くための記録の形にする(題名・科目は「離脱」。この端末の中だけ)
+    func sessions(on dayKey: String, calendar: Calendar = DayKey.gregorian()) -> [StudySession] {
+        guard let noon = DayKey.date(from: dayKey, calendar: calendar) else { return [] }
+        let dayStart = calendar.startOfDay(for: noon)
+        guard let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart) else { return [] }
+        return entries
+            .filter { $0.end > dayStart && $0.start < dayEnd }
+            .map { entry in
+                StudySession(id: Self.sessionId(for: entry), itemId: Self.awayItemId, itemDate: dayKey,
+                             title: DayTimeline.awaySubject, subject: DayTimeline.awaySubject,
+                             startedAt: entry.start, endedAt: entry.end, endReason: "away")
+            }
+    }
+
+    /// 離脱の記録につける予定の id(どの予定にもつながらない、決まった id)
+    static let awayItemId = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
+
+    /// 離脱 1 回ごとの id(始まった時刻から決める。読みこみ直しても同じ id になる)
+    static func sessionId(for entry: Entry) -> UUID {
+        var ms = UInt64(max(0, entry.start.timeIntervalSince1970 * 1000))
+        var bytes = [UInt8](repeating: 0, count: 16)
+        bytes[0] = 0xA1; bytes[1] = 0x7A
+        for i in (8..<16).reversed() { bytes[i] = UInt8(ms & 0xFF); ms >>= 8 }
+        return UUID(uuid: (bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+                           bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]))
     }
 
     /// ログアウトしたとき

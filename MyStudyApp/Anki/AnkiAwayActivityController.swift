@@ -2,22 +2,26 @@ import ActivityKit
 import Foundation
 import UIKit
 
-// Anki から離れた時間(離脱)を数えて、ダイナミックアイランドに出す係。
+// アプリから離れた時間(離脱)を数えて、ダイナミックアイランドとロック画面に出す係。
 //
 // 離脱とみなすとき(くわしくは AnkiAwayLog):
-//   アプリを閉じる直前 2分以内に Anki のタブ(デッキ一覧・勉強画面など)を開いていて、
-//   そのあとほかの予定のタイマーを始めていないとき。次の予定が始まったら、そこで離脱は終わり。
-//   アプリを閉じた・戻ったの見張りは MainTabView がする(left / returned を呼ぶ)。
+//   アプリを閉じた(ホーム画面に行った・画面を消した)とき、予定のタイマーが1つも動いていなければ離脱。
+//   アプリに戻るまで数える(離れているあいだに予定のタイマーを始めたら、そこまで)。
+//   アプリを閉じた・戻ったの見張りは MainTabView がする(prepare / left / returned を呼ぶ)。
 //
 // 流れ:
-//   1. Anki の勉強画面を開いたら、ライブアクティビティを用意する(アプリが前に出ている間しか始められないため)
-//   2. アプリを閉じると「離脱 0:00」から数え始める(毎回 0 から)。勉強画面を開いていなければ、表示は出さずに記録だけする
-//   3. 戻ってきたら、離れていた時間を今日の「離脱」に足して、表示を「Anki 中」に戻す
-//   4. 勉強画面を閉じたら、表示を消す
+//   1. アプリが前に出ていて、タイマーが動いていないあいだ、ライブアクティビティを用意しておく
+//      (iOS の決まりで、アプリが前に出ている間しか始められないため。前に出ているあいだは、
+//       自分のアプリの表示はダイナミックアイランドに出ないので、じゃまにならない)
+//   2. アプリを閉じると「離脱 0:00」から数え始める(毎回 0 から)
+//   3. 戻ってきたら、離れていた時間を今日の「離脱」に足して、表示を「勉強中」に戻す
+//   4. タイマーが動いているときは、表示を消す(タイマーの表示を出すため)
 @MainActor
 enum AnkiAwayActivityController {
     /// ほかのタイマーの表示(動いているとき 100)より大きくして、ダイナミックアイランドにはこちらを先に出す
     private static let relevance: Double = 1000
+    /// 表示の名前(ActivityAttributes の deckName。表示中は変わらない)
+    private static let activityName = "MyStudyApp"
 
     private static var log: AnkiAwayLog { AnkiAwayLog() }
 
@@ -25,51 +29,40 @@ enum AnkiAwayActivityController {
         log.totalSeconds(on: DayKey.today(now: now))
     }
 
-    /// 動いている(一時停止していない)、Anki 以外の予定のタイマーを始めた時刻
-    static func otherTimerStarts() -> [Date] {
+    /// 動いている(一時停止していない)予定のタイマーを始めた時刻
+    static func runningTimerStarts() -> [Date] {
         TimerWidgetKind.savedTimers()
-            .filter { !$0.isPaused && !AnkiTimeRecorder.isAnki($0.title) }
+            .filter { !$0.isPaused }
             .map(\.startedAt)
     }
 
-    /// now より後に始まる、いちばん近い予定(Anki・完了ずみ以外の、時刻のある予定)の開始時刻
-    static func nextPlanStart(items: [PlanItem], now: Date) -> Date? {
-        items
-            .filter { $0.isBlock && !$0.done && !AnkiTimeRecorder.isAnki($0.title) }
-            .compactMap { item -> Date? in
-                guard let minutes = item.startMinutes else { return nil }
-                return DayKey.date(dayKey: item.date, minutes: minutes)
-            }
-            .filter { $0 > now }
-            .min()
-    }
-
-    /// 離れていた分を記録に入れる(ほかの予定のタイマーを始めていたら、その時刻まで)
+    /// 離れていた分を記録に入れる(離れているあいだにタイマーを始めていたら、その時刻まで)
     @discardableResult
     private static func closePending(now: Date = Date()) -> TimeInterval {
-        let end = AnkiAwayLog.returnTime(now: now, since: log.pendingSince, timerStarts: otherTimerStarts())
+        let end = AnkiAwayLog.returnTime(now: now, since: log.pendingSince, timerStarts: runningTimerStarts())
         return log.markReturned(at: end)
     }
 
-    /// 勉強画面を開いたとき
-    static func screenOpened(deckName: String) {
-        // 前に離れたまま終わっていた分があれば、ここで今日の記録に入れる
-        closePending()
+    /// アプリが前に出ているあいだに呼ぶ: タイマーが動いていなければ表示を用意し、動いていれば消す
+    static func prepare() {
+        guard runningTimerStarts().isEmpty else {
+            endAll()
+            return
+        }
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         let state = AnkiAwayActivityAttributes.ContentState(awayStart: nil, todayAwaySeconds: todaySeconds())
-        if let current = Activity<AnkiAwayActivityAttributes>.activities.first,
-           current.attributes.deckName == deckName {
+        let activities = Activity<AnkiAwayActivityAttributes>.activities
+        if let current = activities.first {
             update(current, state)
-            // 同じデッキの表示が2つ以上あれば、残りは消す
-            for extra in Activity<AnkiAwayActivityAttributes>.activities.dropFirst() {
+            // 2つ以上あれば、残りは消す
+            for extra in activities.dropFirst() {
                 Task { await extra.end(nil, dismissalPolicy: .immediate) }
             }
             return
         }
-        endAll()
         do {
             _ = try Activity.request(
-                attributes: AnkiAwayActivityAttributes(deckName: deckName),
+                attributes: AnkiAwayActivityAttributes(deckName: activityName),
                 content: ActivityContent(state: state, staleDate: nil, relevanceScore: relevance),
                 pushType: nil
             )
@@ -78,16 +71,28 @@ enum AnkiAwayActivityController {
         }
     }
 
-    /// アプリを閉じたとき(離脱とみなすときだけ MainTabView が呼ぶ)。until: 次の予定の開始時刻
-    static func left(until: Date?) {
+    /// アプリを閉じたとき。タイマーが動いていなければ離脱として数え始める。
+    /// place: どこで閉じたか(「Anki・民法」「今日」など。表示に出す)
+    static func left(place: String?) {
         let now = Date()
-        log.markLeft(at: now, until: until)
+        let task = UIApplication.shared.beginBackgroundTask(withName: "app-away")
+        guard runningTimerStarts().isEmpty else {
+            // 予定のタイマーが動いている: 離脱ではない。タイマーの表示を出すため、こちらは消す
+            Task {
+                for activity in Activity<AnkiAwayActivityAttributes>.activities {
+                    await activity.end(nil, dismissalPolicy: .immediate)
+                }
+                if task != .invalid { UIApplication.shared.endBackgroundTask(task) }
+            }
+            return
+        }
+        log.markLeft(at: now)
         let state = AnkiAwayActivityAttributes.ContentState(
             awayStart: log.pendingSince ?? now,
-            todayAwaySeconds: todaySeconds(now: now)
+            todayAwaySeconds: todaySeconds(now: now),
+            place: place
         )
         // アプリが後ろに下がっても、表示を直し終わるまで少しだけ動かしてもらう
-        let task = UIApplication.shared.beginBackgroundTask(withName: "anki-away")
         Task {
             for activity in Activity<AnkiAwayActivityAttributes>.activities {
                 await activity.update(ActivityContent(state: state, staleDate: nil, relevanceScore: relevance))
@@ -96,7 +101,7 @@ enum AnkiAwayActivityController {
         }
     }
 
-    /// 勉強画面に戻ってきたとき。今回離れていた秒数を返す(数えなかったら 0)
+    /// アプリに戻ってきたとき。今回離れていた秒数を返す(数えなかったら 0)
     @discardableResult
     static func returned() -> TimeInterval {
         guard log.pendingSince != nil else { return 0 }
@@ -104,25 +109,7 @@ enum AnkiAwayActivityController {
         if seconds > 0 {
             NotificationCenter.default.post(name: .ankiAwayReturned, object: nil, userInfo: ["seconds": seconds])
         }
-        let state = AnkiAwayActivityAttributes.ContentState(awayStart: nil, todayAwaySeconds: todaySeconds())
-        for activity in Activity<AnkiAwayActivityAttributes>.activities {
-            update(activity, state)
-        }
         return seconds
-    }
-
-    /// 勉強画面を閉じたとき(戻る・ほかのタブへ)
-    static func screenClosed() {
-        closePending()
-        endAll()
-    }
-
-    /// アプリが前に出たとき、勉強画面が開いていなければ、残っている表示を消す
-    /// (離れている間にアプリが終了して、表示だけ残っていたとき用)
-    static func cleanUpIfStudyClosed(isStudyOpen: Bool) {
-        guard !isStudyOpen else { return }
-        closePending()
-        endAll()
     }
 
     /// 表示を全部消す(ログアウトのときも使う)

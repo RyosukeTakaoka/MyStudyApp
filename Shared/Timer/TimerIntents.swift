@@ -1,4 +1,5 @@
 #if canImport(AppIntents) && canImport(ActivityKit)
+import ActivityKit
 import AppIntents
 import Foundation
 
@@ -26,6 +27,13 @@ struct ToggleTimerPauseIntent: LiveActivityIntent {
         guard let id = UUID(uuidString: itemId) else { return .result() }
         let timer = StudyTimer()   // 共有の場所に保存してあるタイマーを読む
         TimerWidgetActions.handle(TimerWidgetActions.togglePause(itemId: id, timer: timer, now: Date()))
+        // 再開してタイマーが動き出したら、離脱タイマーの表示は消す(タイマーの表示を出すため。
+        // 離脱の時間は、アプリに戻ったときに再開した時刻までで数える)
+        if TimerWidgetKind.savedTimers().contains(where: { !$0.isPaused }) {
+            for activity in Activity<AnkiAwayActivityAttributes>.activities {
+                await activity.end(nil, dismissalPolicy: .immediate)
+            }
+        }
         return .result()
     }
 }
