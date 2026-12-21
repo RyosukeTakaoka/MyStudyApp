@@ -3,7 +3,7 @@ import FamilyControls
 import Foundation
 import ManagedSettings
 
-// 常時ブロック(365日24時間): YouTube・X・Instagram・TikTok・Invidious(と 2027/1/1 からニコニコ動画)を、
+// 常時ブロック(365日24時間): YouTube・X・Instagram・TikTok・Invidious(と 2027/1/5 からニコニコ動画)を、
 // いつでも止めておく。集中モードとは別の制限(名前 "permanent")なので、集中モードを終えても、
 // ログアウトしても外れない。アプリの中には、外すボタンを置かない。
 // (アプリと、アプリを閉じていても動く監視の拡張機能の両方で使う)
@@ -33,7 +33,7 @@ enum PermanentBlockStore {
 
     /// 常時ブロックするアプリ(YouTube・X・Instagram・TikTok など。ユーザーが Apple の画面で選ぶ)
     static func apps() -> FamilyActivitySelection { load(appsKey) }
-    /// 2027/1/1 から止めるアプリ(ニコニコ動画)
+    /// 2027/1/5 から止めるアプリ・サイト(ニコニコ動画)。1/4 までは、1日の使用上限で数える対象にもなる
     static func niconicoApps() -> FamilyActivitySelection { load(niconicoAppsKey) }
 
     /// アプリを足す(外すことはできない: 前に選んだものと合わせる)
@@ -74,12 +74,14 @@ enum PermanentBlock {
         let today = DayKey.today(now: now)
         let store = ManagedSettingsStore(named: .permanent)
 
-        // サイト: 名前で止める(Safari などのブラウザで開けなくなる)
+        // サイト: 名前で止める(Safari などのブラウザで開けなくなる)。
+        // 1/4 までも、その日にニコニコ動画の1日の上限に達していれば、ニコニコのサイトを止める(ウェブのフィルタはここ1か所にまとめる)
         let domains = PermanentBlockList.domains(today: today, invidious: PermanentBlockStore.invidiousHosts,
-                                                 custom: PermanentBlockStore.customDomains)
+                                                 custom: PermanentBlockStore.customDomains,
+                                                 niconicoLimitReached: DailyLimitStore.niconicoLimitReached(today: today))
         store.webContent.blockedByFilter = .specific(Set(domains.map { WebDomain(domain: $0) }))
 
-        // アプリ: ユーザーが選んだアプリ(1月1日からはニコニコ動画のアプリも)
+        // アプリ: ユーザーが選んだアプリ(1月5日からはニコニコ動画のアプリも。1/4 までの上限で止めるのは DailyLimitShield)
         var apps = PermanentBlockStore.apps().applicationTokens
         var webTokens = PermanentBlockStore.apps().webDomainTokens
         if today >= PermanentBlockList.niconicoStartDay {
