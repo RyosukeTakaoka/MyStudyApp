@@ -326,6 +326,10 @@ struct AnkiStudyView: View {
                 answerHTML(note: note, AnkiMath.protecting(parts.answer, { AnkiDiff.markHTML($0, typed: typed) }),
                            memo: parts.memo)
             }
+            // 解説(出典・考え方など)。答えの下の別の枠。採点・色・ハイライトには使わない
+            if let card {
+                AnkiExplanationView(html: store.explanation(for: card))
+            }
             highlightControls(note: note)
             HStack(spacing: 8) {
                 if let card {
