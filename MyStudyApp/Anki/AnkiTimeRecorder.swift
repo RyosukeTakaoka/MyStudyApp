@@ -26,6 +26,8 @@ final class AnkiTimeRecorder {
     private var target: Target?
 
     var isRunning: Bool { startedAt != nil }
+    /// 今の記録がつながっている予定(題名に Anki がある予定)。無ければ nil
+    var linkedItemId: UUID? { startedAt == nil ? nil : target?.itemId }
 
     /// 数え始める(すでに数えていれば何もしない)
     func start(at now: Date, target newTarget: Target) {

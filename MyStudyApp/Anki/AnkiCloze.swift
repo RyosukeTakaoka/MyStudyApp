@@ -170,7 +170,8 @@ enum AnkiClozeHTML {
 /// 勉強画面の「正しい答え」で、指でなぞって選んだところに黄色のハイライトをつける。
 /// ハイライトは「答えの中の文字」と「その文字の何回目か」で覚える(anki_answer_highlights)。
 /// 文字の数え方: 答えの部分(id="ankians" の中)の文字を、数式(KaTeX)の中を除いてつなげたもの。
-/// 選ぶときも、ハイライトを描くときも、同じ数え方をする(JavaScript)
+/// 選ぶときも、ハイライトを描くときも、同じ数え方をする(JavaScript)。
+/// 写真(img)は選べないようにして、選ぶ範囲に入らないようにする(文字だけをハイライトする)
 enum AnkiAnswerHighlight {
     /// メッセージの名前(選んだところを Swift に知らせる)
     static let messageName = "ankiSelection"
@@ -196,6 +197,7 @@ enum AnkiAnswerHighlight {
     }
 
     static let css = """
+    #ankians img { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; pointer-events: none; }
     mark.hl { background: rgba(255, 214, 10, .55); color: inherit; border-radius: 3px; padding: 0 1px; }
     @media (prefers-color-scheme: dark) { mark.hl { background: rgba(255, 214, 10, .38); } }
     mark.ok mark.hl { box-shadow: inset 0 -2px 0 rgba(52,199,89,.9); }
@@ -268,13 +270,15 @@ enum AnkiAnswerHighlight {
         var sel = window.getSelection();
         if (!sel || sel.isCollapsed || sel.rangeCount === 0) return null;
         var range = sel.getRangeAt(0), nodes = textNodes(), base = 0, start = -1, end = -1;
+        // 選んだところの端が写真(img)のそばにあると、端が「文字」ではなく「入れ物」になる。
+        // そのときも文字の位置を正しく数えるように、文字ごとに「選んだところの前か・中か・後か」を比べる
         nodes.forEach(function(n) {
-          var len = n.data.length;
-          if (range.intersectsNode(n)) {
-            var s = n === range.startContainer ? range.startOffset : 0;
-            var e = n === range.endContainer ? range.endOffset : len;
-            if (s < e) { if (start < 0) start = base + s; end = base + e; }
-          }
+          var len = n.data.length, s, e;
+          if (n === range.startContainer) { s = range.startOffset; }
+          else { s = range.comparePoint(n, len) < 0 ? len : 0; }
+          if (n === range.endContainer) { e = range.endOffset; }
+          else { e = range.comparePoint(n, 0) > 0 ? 0 : len; }
+          if (s < e) { if (start < 0) start = base + s; end = base + e; }
           base += len;
         });
         if (start < 0 || end <= start) return null;

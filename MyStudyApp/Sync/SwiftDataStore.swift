@@ -143,6 +143,17 @@ final class SwiftDataStore: LocalStore {
 
     private init() {
         container = Self.makeContainer()
+        removeAllDuplicateItems()
+    }
+
+    /// 同じ予定(同じ id)が2つ以上入っていたら、1つにまとめる(前の版で、同期のたびに増えてしまった分の片づけ)
+    private func removeAllDuplicateItems() {
+        guard let all = try? context.fetch(FetchDescriptor<CachedItem>()) else { return }
+        var keeping: [UUID: CachedItem] = [:]
+        for model in Self.uniqueById(all) { keeping[model.id] = model }
+        guard keeping.count < all.count else { return }
+        removeDuplicates(all, keeping: keeping)
+        saveContext()
     }
 
     /// 保存場所を開く。こわれていて開けないときは、作り直す
@@ -177,11 +188,12 @@ final class SwiftDataStore: LocalStore {
         let descriptor = FetchDescriptor<CachedItem>(
             predicate: #Predicate<CachedItem> { item in dates.contains(item.date) }
         )
-        return fetch(descriptor).map(\.asLocal)
+        // 同じ予定(同じ id)が2つ以上入っていても、画面には1つだけ出す
+        return Self.uniqueById(fetch(descriptor)).map(\.asLocal)
     }
 
     func item(id: UUID) -> LocalItem? {
-        models(withIds: [id]).first?.asLocal
+        (try? models(withIds: [id])).flatMap { Self.uniqueById($0).first }?.asLocal
     }
 
     func days(on dates: [String]) -> [LocalDay] {
@@ -192,7 +204,7 @@ final class SwiftDataStore: LocalStore {
         let descriptor = FetchDescriptor<CachedItem>(
             predicate: #Predicate<CachedItem> { item in item.needsSync == true }
         )
-        return fetch(descriptor).map(\.asLocal)
+        return Self.uniqueById(fetch(descriptor)).map(\.asLocal)
     }
 
     func pendingDays() -> [LocalDay] {
@@ -206,11 +218,15 @@ final class SwiftDataStore: LocalStore {
 
     func save(items: [LocalItem]) {
         guard !items.isEmpty else { return }
-        // すでにある行を id で引けるようにしておく
+        // すでにある行を id で引けるようにしておく。
+        // 読めなかったときは書かない(「無い」と思って足すと、同じ予定が2つ3つと増えてしまうため)
+        guard let found = try? models(withIds: items.map(\.item.id)) else { return }
         var existing: [UUID: CachedItem] = [:]
-        for model in models(withIds: items.map(\.item.id)) where existing[model.id] == nil {
+        for model in Self.uniqueById(found) {
             existing[model.id] = model
         }
+        // 同じ予定が2つ以上入っていたら、1つを残して消す(前の版で増えてしまった分の片づけ)
+        removeDuplicates(found, keeping: existing)
         for local in items {
             if let model = existing[local.item.id] {
                 model.update(from: local)          // あれば上書き
@@ -242,8 +258,8 @@ final class SwiftDataStore: LocalStore {
     }
 
     func deleteItems(ids: [UUID]) {
-        guard !ids.isEmpty else { return }
-        for model in models(withIds: ids) {
+        guard !ids.isEmpty, let found = try? models(withIds: ids) else { return }
+        for model in found {
             context.delete(model)
         }
         saveContext()
@@ -269,10 +285,34 @@ final class SwiftDataStore: LocalStore {
 
     // MARK: - 中で使う道具
 
-    private func models(withIds ids: [UUID]) -> [CachedItem] {
-        fetch(FetchDescriptor<CachedItem>(
-            predicate: #Predicate<CachedItem> { item in ids.contains(item.id) }
-        ))
+    /// その id の行を全部返す(同じ id が2つ以上あれば、全部)。読めなければエラーを投げる。
+    /// UUID を条件(#Predicate)に入れると、うまく探せないことがあるので、全部読んでからアプリの中で選ぶ
+    /// (予定は多くても数千行なので、すぐ終わる)
+    private func models(withIds ids: [UUID]) throws -> [CachedItem] {
+        let wanted = Set(ids)
+        return try context.fetch(FetchDescriptor<CachedItem>()).filter { wanted.contains($0.id) }
+    }
+
+    /// 同じ id が2つ以上あれば1つにする。未送信の変更があるほうを残す
+    private static func uniqueById(_ models: [CachedItem]) -> [CachedItem] {
+        var chosen: [UUID: CachedItem] = [:]
+        var order: [UUID] = []
+        for model in models {
+            if let current = chosen[model.id] {
+                if model.needsSync && !current.needsSync { chosen[model.id] = model }
+            } else {
+                chosen[model.id] = model
+                order.append(model.id)
+            }
+        }
+        return order.compactMap { chosen[$0] }
+    }
+
+    /// 残すもの(keeping)以外の、同じ id の行を消す
+    private func removeDuplicates(_ models: [CachedItem], keeping: [UUID: CachedItem]) {
+        for model in models where keeping[model.id] !== model {
+            context.delete(model)
+        }
     }
 
     private func models(onDates dates: [String]) -> [CachedDay] {
