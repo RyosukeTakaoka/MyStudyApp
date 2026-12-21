@@ -136,15 +136,18 @@ struct FocusSettingsView: View {
             Text("選んだアプリやサイトを、1日に決めた時間だけ使えるようにします。超えるとその日の終わりまで開けなくなります。0時に戻ります。")
                 .font(.subheadline)
             ForEach(screenTime.dailyLimitRules) { rule in
-                Button {
-                    editingLimit = DailyLimitDraft(rule: editDraft(rule), isNew: false)
-                } label: {
-                    dailyLimitRow(rule)
-                }
-                .tint(Color.primary)
-                .disabled(!screenTime.isAuthorized)
                 if rule.isNiconico {
+                    // ニコニコ動画は、常時ブロックと同じように変えられない(押しても直す画面は開かない)
+                    dailyLimitRow(rule)
                     niconicoButton
+                } else {
+                    Button {
+                        editingLimit = DailyLimitDraft(rule: editDraft(rule), isNew: false)
+                    } label: {
+                        dailyLimitRow(rule)
+                    }
+                    .tint(Color.primary)
+                    .disabled(!screenTime.isAuthorized)
                 }
             }
             Button("決まりを足す", systemImage: "plus") {
@@ -173,9 +176,14 @@ struct FocusSettingsView: View {
                 Text(Self.ruleTitle(rule))
                     .font(.subheadline.weight(.semibold))
                 Spacer()
-                Image(systemName: "chevron.right")
+                Image(systemName: rule.isNiconico ? "lock.fill" : "chevron.right")
                     .font(.caption)
                     .foregroundStyle(.tertiary)
+            }
+            if rule.isNiconico {
+                Text("この決まりは変えられません(時間を増やす・消すことはできません)。1/5 からは常時ブロックで完全に止まります")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             Text(DailyLimitEditorView.countText(selection))
                 .font(.caption)
