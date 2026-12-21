@@ -3,8 +3,8 @@ import Foundation
 // 常時ブロック(365日24時間)の「どのサイトを止めるか」の決まり。
 // スクリーンタイムに頼らない計算だけにしてあるので、テストできる(実際に止めるのは PermanentBlock.swift)。
 enum PermanentBlockList {
-    /// ニコニコ動画を止め始める日
-    static let niconicoStartDay = "2027-01-01"
+    /// ニコニコ動画を止め始める日(12/21 に決めて 1/1 → 1/5 にずらした。1/4 までは1日30分の上限)
+    static let niconicoStartDay = "2027-01-05"
 
     /// スクリーンタイムの「止めるサイト」に入れられる数の上限
     static let maxDomains = 50
@@ -30,12 +30,14 @@ enum PermanentBlockList {
     ]
 
     /// その日に止めるサイト(上限 50 件)。入れる順番:
-    ///   1. 決まったサイト(YouTube・X・Instagram・TikTok、1/1 からニコニコ)
+    ///   1. 決まったサイト(YouTube・X・Instagram・TikTok、1/5 からニコニコ。
+    ///      1/4 までも、その日にニコニコ動画の1日の上限に達していればニコニコ)
     ///   2. 自分で足したサイト(custom)
     ///   3. Invidious(最新の一覧 → よく知られたホスト)
-    static func domains(today: String, invidious: [String], custom: [String] = []) -> [String] {
+    static func domains(today: String, invidious: [String], custom: [String] = [],
+                        niconicoLimitReached: Bool = false) -> [String] {
         var list = youtube + x + instagram + tiktok
-        if today >= niconicoStartDay {
+        if today >= niconicoStartDay || niconicoLimitReached {
             list += niconico
         }
         for host in (custom + invidious + invidiousFallback).map(normalize) where !host.isEmpty && !list.contains(host) {
@@ -75,6 +77,6 @@ enum PermanentBlockList {
         }
     }
 
-    /// 1月1日になった瞬間にニコニコ動画を止めるための、監視の名前(拡張機能がこの名前を見て止める)
+    /// 1月5日になった瞬間にニコニコ動画を止めるための、監視の名前(拡張機能がこの名前を見て止める)
     static let niconicoActivityName = "permanent.niconico"
 }

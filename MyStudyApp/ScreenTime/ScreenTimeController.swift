@@ -23,6 +23,14 @@ final class ScreenTimeController {
     private(set) var registrationProblem: String?
     /// 登録してある自動の時間帯(設定画面に出す)
     private(set) var registeredBlocks: [FocusPlan.Window] = []
+    /// 1日の使用上限の決まり(今日使うもの。ニコニコ動画が先頭)
+    private(set) var dailyLimitRules: [DailyLimitRule] = []
+    /// 翌日から効く、ゆるめる変更の待ち
+    private(set) var dailyLimitPending: [DailyLimitPending] = []
+    /// 今日上限に達した決まりの id
+    private(set) var dailyLimitReached: Set<String> = []
+    /// 1日の使用上限の登録に失敗したときの理由(うまくいけば nil)
+    private(set) var dailyLimitProblem: String?
 
     private let center = DeviceActivityCenter()
     private static let scheduledKey = "focus.scheduledBlocks"
@@ -53,6 +61,7 @@ final class ScreenTimeController {
             """
         }
         isAuthorized = AuthorizationCenter.shared.authorizationStatus == .approved
+        refreshDailyLimits()
         applyPermanentBlock()
     }
 
@@ -73,6 +82,7 @@ final class ScreenTimeController {
         beginCoveringBlockIfNeeded()
         registeredBlocks = FocusBlockStore.load(AppGroup.defaults).filter { $0.end > Date() }
         FocusShield.sync()
+        refreshDailyLimits()
         applyPermanentBlock()
     }
 
@@ -97,20 +107,82 @@ final class ScreenTimeController {
         }
     }
 
+    // MARK: - 1日の使用上限
+
+    /// 日付が変わっていたら待ちを入れかえ、ニコニコ動画の決まりを作り、登録しなおし、止め方をかけ直す
+    func refreshDailyLimits(now: Date = Date()) {
+        let today = DayKey.today(now: now)
+        DailyLimitStore.ensureNiconicoRule(today: today)
+        DailyLimitStore.applyPendingIfDue(today: today)
+        registerDailyLimits(now: now)
+        DailyLimitShield.apply(now: now)   // 日付が変わっていたら外す保険
+        loadDailyLimits(today: today)
+    }
+
+    /// 監視 "limit.daily" を登録する(決まりが変わったときだけ登録しなおす)
+    func registerDailyLimits(now: Date = Date()) {
+        guard isAuthorized else { return }
+        dailyLimitProblem = DailyLimitMonitor.register(now: now)
+    }
+
+    /// 決まりを足す・直す(きびしくする分はすぐ、ゆるめる分は翌日 0:00 から)
+    func saveDailyLimit(_ rule: DailyLimitRule, now: Date = Date()) {
+        let today = DayKey.today(now: now)
+        DailyLimitStore.upsert(rule, today: today)
+        afterDailyLimitChange(now: now)
+    }
+
+    /// 決まりを消す(翌日 0:00 から)
+    func removeDailyLimitTomorrow(id: String, now: Date = Date()) {
+        DailyLimitStore.removeTomorrow(id: id, today: DayKey.today(now: now))
+        afterDailyLimitChange(now: now)
+    }
+
+    /// 待っている変更(なければ nil)
+    func pendingDailyLimit(id: String) -> DailyLimitPending? {
+        dailyLimitPending.first { $0.rule.id == id }
+    }
+
+    /// 数える対象(ニコニコ動画は常時ブロックの「1月5日から止めるアプリ・サイト」も合わせる)
+    func dailyLimitSelection(_ rule: DailyLimitRule) -> FamilyActivitySelection {
+        DailyLimitStore.selection(for: rule)
+    }
+
+    private func afterDailyLimitChange(now: Date) {
+        registerDailyLimits(now: now)
+        DailyLimitShield.apply(now: now)
+        loadDailyLimits(today: DayKey.today(now: now))
+        applyPermanentBlock(now: now)
+    }
+
+    private func loadDailyLimits(today: String) {
+        dailyLimitRules = DailyLimitStore.activeRules(today: today)
+        dailyLimitPending = DailyLimitStore.pending()
+        dailyLimitReached = DailyLimitStore.reachedIds(today: today)
+    }
+
     // MARK: - 常時ブロック(365日24時間。アプリの中に外すボタンは置かない)
 
-    /// 常時ブロックをかけ直し、2027/1/1 にニコニコ動画を足す合図を登録する
+    /// 常時ブロックをかけ直し、2027/1/5 にニコニコ動画を足す合図を登録する
     func applyPermanentBlock(now: Date = Date()) {
         guard isAuthorized else { return }
         PermanentBlock.apply(now: now)
-        // 1月1日 0:00 に、アプリを閉じていても拡張機能がニコニコ動画を足せるように登録する
+        // 1月5日 0:00 に、アプリを閉じていても拡張機能がニコニコ動画を足せるように登録する
         let today = DayKey.today(now: now)
         guard today < PermanentBlockList.niconicoStartDay,
               let start = DayKey.date(dayKey: PermanentBlockList.niconicoStartDay, minutes: 0)
         else { return }
         let name = DeviceActivityName(PermanentBlockList.niconicoActivityName)
-        guard !center.activities.contains(name) else { return }
-        try? center.startMonitoring(name, during: Self.schedule(start: start, end: start.addingTimeInterval(20 * 60)))
+        let schedule = Self.schedule(start: start, end: start.addingTimeInterval(20 * 60))
+        if center.activities.contains(name) {
+            // 前に 1/1 0:00 で登録してあれば、1/5 0:00 で登録しなおす(そのままだと 1/5 の合図が来ないため)。
+            // 1/1 に古い合図が来ても、PermanentBlock.apply() は日付を見るので何も起きない
+            if let registered = center.schedule(for: name), Self.sameStart(registered.intervalStart, schedule.intervalStart) {
+                return
+            }
+            center.stopMonitoring([name])
+        }
+        try? center.startMonitoring(name, during: schedule)
     }
 
     /// 常時ブロックするアプリを足す(外すことはできない)
@@ -119,10 +191,10 @@ final class ScreenTimeController {
         applyPermanentBlock()
     }
 
-    /// 2027/1/1 から止めるアプリ(ニコニコ動画)を足す
+    /// 2027/1/5 から止めるアプリ・サイト(ニコニコ動画)を足す。1/4 までは1日の使用上限で数える対象にもなる
     func addNiconicoApps(_ selection: FamilyActivitySelection) {
         PermanentBlockStore.addNiconicoApps(selection)
-        applyPermanentBlock()
+        afterDailyLimitChange(now: Date())   // ニコニコ動画の決まりの数える対象が変わる
     }
 
     /// 止めるサイトを自分で足す(足すだけで、外せない)。足せたら true
@@ -136,12 +208,15 @@ final class ScreenTimeController {
 
     /// 今止めているサイトの一覧(50件まで)
     var permanentDomains: [String] {
-        PermanentBlockList.domains(today: DayKey.today(now: Date()), invidious: PermanentBlockStore.invidiousHosts,
-                                   custom: PermanentBlockStore.customDomains)
+        let today = DayKey.today(now: Date())
+        return PermanentBlockList.domains(today: today, invidious: PermanentBlockStore.invidiousHosts,
+                                          custom: PermanentBlockStore.customDomains,
+                                          niconicoLimitReached: DailyLimitStore.niconicoLimitReached(today: today))
     }
 
     var permanentAppCount: Int { PermanentBlockStore.apps().applicationTokens.count }
     var niconicoAppCount: Int { PermanentBlockStore.niconicoApps().applicationTokens.count }
+    var niconicoSiteCount: Int { PermanentBlockStore.niconicoApps().webDomainTokens.count }
 
     /// Invidious の公開ホストの一覧を読み直す(1週間に1回まで)。読めなければ前の一覧のまま
     func updateInvidiousList(now: Date = Date()) async {
@@ -291,12 +366,21 @@ final class ScreenTimeController {
         AppGroup.defaults.removeObject(forKey: scheduledKey)
         FocusBlockStore.save([], AppGroup.defaults)
         FocusShield.clear()
+        // 1日の使用上限: 監視は上の stopMonitoring() で止まる。止め方を外し、次の refresh() で登録しなおされるようにする。
+        // 決まりそのものは消さない(常時ブロックと同じ考え)
+        DailyLimitShield.clear()
+        DailyLimitStore.forgetRegistration()
     }
 
     // MARK: - 中で使う道具
 
     private func save() {
         FocusFlagsStore.save(flags, AppGroup.defaults)
+    }
+
+    /// 登録ずみの始まりと同じか(年・月・日・時・分をくらべる)
+    private static func sameStart(_ a: DateComponents, _ b: DateComponents) -> Bool {
+        a.year == b.year && a.month == b.month && a.day == b.day && a.hour == b.hour && a.minute == b.minute
     }
 
     private static func schedule(start: Date, end: Date) -> DeviceActivitySchedule {

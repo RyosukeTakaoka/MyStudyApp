@@ -12,6 +12,8 @@ struct FocusSettingsView: View {
     @State private var permanentSelection = PermanentBlockStore.apps()
     @State private var showsNiconicoPicker = false
     @State private var niconicoSelection = PermanentBlockStore.niconicoApps()
+    /// 1日の使用上限の決まりを足す・直す画面
+    @State private var editingLimit: DailyLimitDraft?
     /// 自分で足すサイトの入力欄
     @State private var newDomain = ""
     @State private var domainMessage: String?
@@ -90,6 +92,8 @@ struct FocusSettingsView: View {
                     }
                 }
 
+                dailyLimitSection
+
                 permanentSection
 
                 if let message = screenTime.errorMessage {
@@ -102,6 +106,18 @@ struct FocusSettingsView: View {
             }
             // Apple が用意しているアプリ選択画面(このアプリには、選んだアプリの名前は見えない仕組み)
             .familyActivityPicker(isPresented: $showsPicker, selection: $screenTime.selection)
+            // ニコニコ動画のアプリ・サイトを選ぶ画面(1日の使用上限と常時ブロックの、両方のボタンから開く)
+            .familyActivityPicker(isPresented: $showsNiconicoPicker, selection: $niconicoSelection)
+            .onChange(of: niconicoSelection) { _, selection in
+                screenTime.addNiconicoApps(selection)
+                niconicoSelection = PermanentBlockStore.niconicoApps()
+            }
+            .sheet(item: $editingLimit) { draft in
+                DailyLimitEditorView(draft: draft,
+                                     niconicoSelection: screenTime.dailyLimitSelection(draft.rule),
+                                     onSave: { screenTime.saveDailyLimit($0) },
+                                     onRemove: { screenTime.removeDailyLimitTomorrow(id: draft.rule.id) })
+            }
             .navigationTitle("集中モード")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -113,6 +129,113 @@ struct FocusSettingsView: View {
         }
     }
 
+    // MARK: - 1日の使用上限
+
+    private var dailyLimitSection: some View {
+        Section {
+            Text("選んだアプリやサイトを、1日に決めた時間だけ使えるようにします。超えるとその日の終わりまで開けなくなります。0時に戻ります。")
+                .font(.subheadline)
+            ForEach(screenTime.dailyLimitRules) { rule in
+                Button {
+                    editingLimit = DailyLimitDraft(rule: editDraft(rule), isNew: false)
+                } label: {
+                    dailyLimitRow(rule)
+                }
+                .tint(Color.primary)
+                .disabled(!screenTime.isAuthorized)
+                if rule.isNiconico {
+                    niconicoButton
+                }
+            }
+            Button("決まりを足す", systemImage: "plus") {
+                editingLimit = DailyLimitDraft(
+                    rule: DailyLimitRule(id: DailyLimitRule.newId(), title: "", minutes: 30, selection: FamilyActivitySelection()),
+                    isNew: true)
+            }
+            .disabled(!screenTime.isAuthorized)
+            if let problem = screenTime.dailyLimitProblem {
+                Text(problem)
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+            }
+        } header: {
+            Text("1日の使用上限")
+        } footer: {
+            Text("アプリは Apple の画面で1つずつ選んでください。サイトも数えるときは『Webサイト』から選んでください。勉強の予定の時間は、集中モードでもともと止まります。")
+        }
+    }
+
+    /// 決まりの1行: 名前・1日 ○分・数えるもの・今日はもう使えません・明日から ○分
+    private func dailyLimitRow(_ rule: DailyLimitRule) -> some View {
+        let selection = screenTime.dailyLimitSelection(rule)
+        return VStack(alignment: .leading, spacing: 3) {
+            HStack {
+                Text(Self.ruleTitle(rule))
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+            }
+            Text(DailyLimitEditorView.countText(selection))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if screenTime.dailyLimitReached.contains(rule.id) {
+                Text("今日はもう使えません")
+                    .font(.caption.bold())
+                    .foregroundStyle(.red)
+            }
+            if let pending = screenTime.pendingDailyLimit(id: rule.id) {
+                Text(Self.pendingText(pending, current: rule))
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
+            if DailyLimitStore.isEmptySelection(selection) {
+                Text("アプリやサイトがまだ選ばれていないので、数えていません")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            } else if rule.isNiconico && selection.webDomainTokens.isEmpty {
+                Text("サイトの時間はまだ数えていません（30分に達すればサイトも止まります）")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    /// 「ニコニコ動画・1日30分・1/4まで」
+    private static func ruleTitle(_ rule: DailyLimitRule) -> String {
+        var text = "\(rule.title)・1日\(rule.minutes)分"
+        if let last = rule.lastDay {
+            let parts = last.split(separator: "-").compactMap { Int($0) }
+            if parts.count == 3 { text += "・\(parts[1])/\(parts[2])まで" }
+        }
+        return text
+    }
+
+    /// 「明日から 45分」「明日から消えます」など
+    private static func pendingText(_ pending: DailyLimitPending, current: DailyLimitRule) -> String {
+        if pending.remove { return "明日から消えます" }
+        var parts: [String] = []
+        if pending.rule.minutes != current.minutes { parts.append("\(pending.rule.minutes)分") }
+        if pending.rule.selection != current.selection { parts.append(DailyLimitEditorView.countText(pending.rule.selection)) }
+        if pending.rule.title != current.title && parts.isEmpty { parts.append("「\(pending.rule.title)」") }
+        return "明日から " + parts.joined(separator: "・")
+    }
+
+    /// 直す画面の最初の中身(明日からの変更を待っていれば、そちらを見せる)
+    private func editDraft(_ rule: DailyLimitRule) -> DailyLimitRule {
+        if let pending = screenTime.pendingDailyLimit(id: rule.id), !pending.remove {
+            return pending.rule
+        }
+        return rule
+    }
+
+    /// ニコニコ動画のアプリ・サイトを足すボタン(1日の使用上限と常時ブロックの両方に置く。選ぶ画面は Form に1つ)
+    private var niconicoButton: some View {
+        Button("1月5日から止めるアプリ・サイトを足す(ニコニコ動画)") { showsNiconicoPicker = true }
+            .disabled(!screenTime.isAuthorized)
+    }
+
     // MARK: - 常時ブロック(365日24時間)
 
     private var permanentSection: some View {
@@ -122,7 +245,7 @@ struct FocusSettingsView: View {
                     .font(.subheadline.bold())
                 Text("サイト: YouTube(www・m・youtu.be もふくむ)・X(twitter.com もふくむ)・Instagram・TikTok・Invidious(公開ホストの一覧を自動で更新)")
                     .font(.caption)
-                Text("2027年1月1日から: ニコニコ動画(nicovideo.jp・nico.ms)も止める")
+                Text("2027年1月5日から: ニコニコ動画(nicovideo.jp・nico.ms とアプリ)も止める(1月4日までは、上の「1日の使用上限」で1日30分)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 if let updated = PermanentBlockStore.invidiousUpdatedAt {
@@ -159,10 +282,9 @@ struct FocusSettingsView: View {
                 .disabled(!screenTime.isAuthorized)
                 .familyActivityPicker(isPresented: $showsPermanentPicker, selection: $permanentSelection)
             LabeledContent("止めているアプリ", value: "\(screenTime.permanentAppCount) 個")
-            Button("1月1日から止めるアプリを足す(ニコニコ動画)") { showsNiconicoPicker = true }
-                .disabled(!screenTime.isAuthorized)
-                .familyActivityPicker(isPresented: $showsNiconicoPicker, selection: $niconicoSelection)
-            LabeledContent("1月1日から止めるアプリ", value: "\(screenTime.niconicoAppCount) 個")
+            niconicoButton
+            LabeledContent("1月5日から止めるもの",
+                           value: "アプリ \(screenTime.niconicoAppCount) 個・サイト \(screenTime.niconicoSiteCount) 個")
         } header: {
             Text("常時ブロック(365日24時間)")
         } footer: {
@@ -171,10 +293,6 @@ struct FocusSettingsView: View {
         .onChange(of: permanentSelection) { _, selection in
             screenTime.addPermanentApps(selection)
             permanentSelection = PermanentBlockStore.apps()
-        }
-        .onChange(of: niconicoSelection) { _, selection in
-            screenTime.addNiconicoApps(selection)
-            niconicoSelection = PermanentBlockStore.niconicoApps()
         }
     }
 }
