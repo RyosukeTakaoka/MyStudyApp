@@ -59,8 +59,26 @@ enum AnkiCloze {
         var isMath: Bool { blank != nil && AnkiMath.isFormula(text) }
         /// ★ のボタンに出す文字(式は短く読みやすくする)
         var label: String { isMath ? AnkiMath.short(text) : text }
-        /// ハイライトからできた穴か(★ のボタンは出さない)
+        /// ハイライトからできた穴か(★ は穴そのものではなく、中の言葉につける)
         var isHighlight: Bool { (blank ?? 0) >= AnkiCloze.highlightBase }
+        /// ハイライトの穴の中にある言葉(★ をつけられる言葉。ほかの穴では空)
+        var innerWords: [AnkiClozeWord] = []
+
+        /// この穴に ★ がついているか(ハイライトの穴は、中の言葉のどれかに ★ があれば)
+        func isMarked(in marked: Set<AnkiClozeWord>) -> Bool {
+            guard blank != nil else { return false }
+            if isHighlight { return innerWords.contains { marked.contains($0) } }
+            return marked.contains(clozeWord)
+        }
+
+        /// ★ をつけ外しできる言葉と、ボタンに出す文字
+        var markableWords: [(word: AnkiClozeWord, label: String)] {
+            guard blank != nil else { return [] }
+            if isHighlight {
+                return innerWords.map { ($0, AnkiMath.isFormula($0.word) ? AnkiMath.short($0.word) : $0.word) }
+            }
+            return [(clozeWord, label)]
+        }
     }
 
     /// ハイライトの穴の番号の始まり(言葉の穴の番号とぶつからないように)
@@ -108,7 +126,8 @@ enum AnkiCloze {
                 Span(start: $0.location, end: $0.location + $0.length, isHighlight: true, k: 0, occurrence: 0)
             }
         }
-        for found in words(in: text) where marked.contains(AnkiClozeWord(word: found.word, occurrence: found.occurrence)) {
+        let allWords = words(in: text)
+        for found in allWords where marked.contains(AnkiClozeWord(word: found.word, occurrence: found.occurrence)) {
             spans.append(Span(start: found.range.location, end: found.range.location + found.range.length,
                               isHighlight: false, k: found.k, occurrence: found.occurrence))
         }
@@ -133,7 +152,10 @@ enum AnkiCloze {
             }
             let part = ns.substring(with: NSRange(location: span.start, length: span.end - span.start))
             if span.isHighlight {
-                pieces.append(Piece(text: part, blank: highlightBase + highlightCount))
+                // 穴の中の言葉(一部だけ重なる言葉も入れる)。★ はこの言葉につける
+                let inner = allWords.filter { $0.range.location < span.end && $0.range.location + $0.range.length > span.start }
+                    .map { AnkiClozeWord(word: $0.word, occurrence: $0.occurrence) }
+                pieces.append(Piece(text: part, blank: highlightBase + highlightCount, innerWords: inner))
                 highlightCount += 1
             } else {
                 pieces.append(Piece(text: part, blank: span.k, occurrence: span.occurrence))
