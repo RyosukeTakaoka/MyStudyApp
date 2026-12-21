@@ -16,7 +16,8 @@ enum ReminderPlan {
     /// iPhone は1つのアプリにつき64件までしか通知を予約できないので、早い順に limit 件まで
     static func make(items: [PlanItem], now: Date, calendar: Calendar = DayKey.gregorian(), limit: Int = 60) -> [Reminder] {
         let reminders: [Reminder] = items.compactMap { item in
-            guard item.isBlock, !item.done,
+            // 学校の授業の予定は、始まりに通知しない(授業の始まりに鳴らないように)
+            guard item.isBlock, !item.done, !StudyKind.isClass(subject: item.subject, title: item.title),
                   let start = item.startMinutes,
                   let fireDate = DayKey.date(dayKey: item.date, minutes: start, calendar: calendar),
                   fireDate > now

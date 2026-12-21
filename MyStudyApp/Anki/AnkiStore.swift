@@ -290,25 +290,76 @@ final class AnkiStore {
 
     // MARK: 答えのハイライト(気をつけようと思ったところ)
 
-    /// そのノートのハイライト
+    /// そのノートのハイライト。自分のノートの分に、家族(親カード・子カード)のノートの分を、
+    /// このノートの答えの中の位置に直して足したもの(同じ位置は 1 つにまとめる)。
+    /// データは書き足さず、見せるときに合わせる(今あるハイライトも、そのまま両方に出る)
     func answerHighlights(noteId: UUID) -> [AnkiClozeWord] {
-        snapshot.answerHighlights.filter { $0.noteId == noteId }.map(\.clozeWord)
+        var out = snapshot.answerHighlights.filter { $0.noteId == noteId }.map(\.clozeWord)
+        var seen = Set(out)
+        for item in familyHighlights(noteId: noteId) where seen.insert(item.mapped).inserted {
+            out.append(item.mapped)
+        }
+        return out
     }
 
-    /// ハイライトをつける・外す。端末ですぐ変えて、裏でサーバーに送る(電波がなければ、あとで送る)
+    /// ハイライトをつける・外す。端末ですぐ変えて、裏でサーバーに送る(電波がなければ、あとで送る)。
+    /// つけるときは、今見ているノートにだけ保存する(見せるときに家族にも出るので)。
+    /// 外すときは、家族から来たハイライトなら、元のノートのハイライトも消す
     func setAnswerHighlight(noteId: UUID, word: AnkiClozeWord, on: Bool) {
         let mark = AnkiClozeMark(noteId: noteId, word: word.word, occurrence: word.occurrence)
-        let has = snapshot.answerHighlights.contains(mark)
-        guard has != on else { return }
+        var changed: [AnkiClozeMark] = []
         if on {
+            guard !snapshot.answerHighlights.contains(mark) else { return }
             snapshot.answerHighlights.append(mark)
+            changed = [mark]
         } else {
-            snapshot.answerHighlights.removeAll { $0 == mark }
+            let fromFamily = familyHighlights(noteId: noteId).filter { $0.mapped == word }.map(\.source)
+            changed = ([mark] + fromFamily).filter { snapshot.answerHighlights.contains($0) }
+            guard !changed.isEmpty else { return }
+            snapshot.answerHighlights.removeAll { changed.contains($0) }
         }
-        pendingHighlights.removeAll { $0.mark == mark }
-        pendingHighlights.append(AnkiClozeMarkChange(mark: mark, on: on))
+        for item in changed {
+            pendingHighlights.removeAll { $0.mark == item }
+            pendingHighlights.append(AnkiClozeMarkChange(mark: item, on: on))
+        }
         save()
         Task { await push() }
+    }
+
+    /// 家族(このノートのカードの親カードと、このノートのカードを親に持つ子カード。休止中もふくむ)の
+    /// ハイライトを、このノートの答えの位置に直したもの。source は元のハイライト
+    private func familyHighlights(noteId: UUID) -> [(source: AnkiClozeMark, mapped: AnkiClozeWord)] {
+        let family = familyNoteIds(of: noteId)
+        guard !family.isEmpty, let target = answerText(noteId: noteId) else { return [] }
+        var texts: [UUID: String] = [:]
+        var out: [(source: AnkiClozeMark, mapped: AnkiClozeWord)] = []
+        for mark in snapshot.answerHighlights where family.contains(mark.noteId) {
+            if texts[mark.noteId] == nil { texts[mark.noteId] = answerText(noteId: mark.noteId) ?? "" }
+            guard let source = texts[mark.noteId], !source.isEmpty,
+                  let mapped = AnkiHighlightMap.map(mark.clozeWord, from: source, to: target) else { continue }
+            out.append((mark, mapped))
+        }
+        return out
+    }
+
+    /// 家族のノート(自分のノートはふくまない)
+    private func familyNoteIds(of noteId: UUID) -> Set<UUID> {
+        let mine = snapshot.cards.filter { $0.noteId == noteId }
+        let mineIds = Set(mine.map(\.id))
+        var ids = Set<UUID>()
+        for card in mine {
+            if let parentId = card.parentCardId, let parent = self.card(id: parentId) { ids.insert(parent.noteId) }
+        }
+        for card in snapshot.cards {
+            if let parentId = card.parentCardId, mineIds.contains(parentId) { ids.insert(card.noteId) }
+        }
+        ids.remove(noteId)
+        return ids
+    }
+
+    /// ノートの答えの文字(メモを除く)。ハイライトの位置を比べるのに使う
+    private func answerText(noteId: UUID) -> String? {
+        snapshot.notes.first { $0.id == noteId }.map { AnkiHTML.plain(AnkiHTML.splitMemo($0.back).answer) }
     }
 
     // MARK: 子カード

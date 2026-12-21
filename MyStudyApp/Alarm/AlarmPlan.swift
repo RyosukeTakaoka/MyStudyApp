@@ -1,6 +1,7 @@
 import Foundation
 
-// アラーム(① 朝起きる ② 遅れても TAC に行く)の「いつ鳴らすか」を決める計算だけのファイル。
+// アラーム(① 朝起きる ② 遅れても TAC・学校に行く)の「いつ鳴らすか」を決める計算だけのファイル。
+// TAC の日も学校の日も鳴らす。学校の授業のあいだに入る時刻には鳴らさない。
 // iPhone の機能(AlarmKit・位置情報)には触らないので、Linux のテストでも確かめられます。
 
 /// アラームの種類
@@ -27,6 +28,8 @@ struct AlarmSession: Equatable, Sendable, Identifiable {
     var fireDates: [Date]
     /// 「スヌーズ」を押したあと、次に鳴らす時刻。nil = まだ一度も押していない
     var resumeAt: Date? = nil
+    /// 鳴らさない時間帯(学校の授業のあいだ)。スヌーズのあとの時刻にも使う
+    var quietRanges: [Range<Date>] = []
 
     var id: String { Self.makeId(kind: kind, day: day) }
     var start: Date { fireDates.first ?? .distantPast }
@@ -43,11 +46,14 @@ struct AlarmSession: Equatable, Sendable, Identifiable {
         var result: [Date] = []
         var fire = resumeAt
         while fire <= last {
-            result.append(fire)
+            if !isQuiet(fire) { result.append(fire) }
             fire = fire.addingTimeInterval(interval)
         }
         return result
     }
+
+    /// 授業のあいだの時刻か
+    func isQuiet(_ date: Date) -> Bool { quietRanges.contains { $0.contains(date) } }
 
     static func makeId(kind: AlarmKind, day: String) -> String { "\(kind.rawValue)|\(day)" }
 }
@@ -137,15 +143,20 @@ enum AlarmPlanner {
         return nil
     }
 
-    /// その日に TAC へ家を出る時刻。
-    /// ① 「家→TAC」で始まる予定の開始 → ② TAC の予定がある日の「家を出る用意」の終わり・「家を出る」の開始
+    /// その日に TAC・学校へ家を出る時刻。
+    /// ① 「家→TAC」で始まる予定の開始(学校の日は「家→学校」で始まる予定の開始も)
+    /// → ② TAC の予定がある日・学校の日の「家を出る用意」の終わり・「家を出る」の開始
     static func leaveTime(day: String, items: [PlanItem], calendar: Calendar = DayKey.gregorian()) -> Date? {
         let dayItems = items.filter { $0.date == day && $0.isBlock && !$0.isSleep }
         let keyword = normalized(leaveKeyword)
+        let schoolDay = isSchoolDay(day: day, items: items)
         var candidates: [Int] = dayItems
-            .filter { normalized($0.title).contains("家→" + keyword) }
+            .filter { item in
+                let title = normalized(item.title)
+                return title.contains("家→" + keyword) || (schoolDay && title.hasPrefix("家→学校"))
+            }
             .compactMap { $0.startMinutes }
-        if candidates.isEmpty, dayItems.contains(where: { normalized($0.title).contains(keyword) }) {
+        if candidates.isEmpty, schoolDay || dayItems.contains(where: { normalized($0.title).contains(keyword) }) {
             for item in dayItems {
                 let title = normalized(item.title)
                 if title.contains("家を出る用意") || title.contains("家を出る準備") {
@@ -165,9 +176,11 @@ enum AlarmPlanner {
     /// - 数えない: 科目が「学校」でも、宿題・学校の問題集(例「数学Ⅱ 冬休み課題 6〜10問目」「論理表現Ⅱ Navibook」)。
     ///   宿題は科目「学校」で入れる決まり(12/16)なので、科目で判断すると冬休みの TAC の日もアラームが止まってしまう
     /// - 「明日(学校)の持ち物」のように、題名の途中に「学校」と書いてあるだけの予定も数えない
+    /// - 科目が「授業」の予定がある日も、学校の日
     static func isSchoolDay(day: String, items: [PlanItem]) -> Bool {
         items.contains { item in
             guard item.date == day, item.isBlock, !item.isSleep else { return false }
+            if item.subject.trimmingCharacters(in: .whitespaces) == StudyKind.classSubject { return true }
             let raw = item.title.trimmingCharacters(in: .whitespaces)
             if StudyKind.isSchoolClass(raw) { return true }
             let title = normalized(item.title)
@@ -179,10 +192,22 @@ enum AlarmPlanner {
         }
     }
 
-    /// アラームを使う日か: 学校の日ではなく、「家→TAC」(TAC に家から出かける)予定がある日だけ
+    /// 家を出るアラームの時刻(TAC の日・学校の日。無ければ nil)
     static func alarmLeaveTime(day: String, items: [PlanItem], calendar: Calendar = DayKey.gregorian()) -> Date? {
-        guard !isSchoolDay(day: day, items: items) else { return nil }
-        return leaveTime(day: day, items: items, calendar: calendar)
+        leaveTime(day: day, items: items, calendar: calendar)
+    }
+
+    /// 鳴らさない時間帯: その日の学校の授業の予定(科目「授業」・題名「学校」「学校(…)」・題名に「授業」)の開始〜終了
+    static func quietRanges(day: String, items: [PlanItem], calendar: Calendar = DayKey.gregorian()) -> [Range<Date>] {
+        items.compactMap { item in
+            guard item.date == day, item.isBlock, !item.isSleep,
+                  StudyKind.isClass(subject: item.subject, title: item.title),
+                  let startMinutes = item.startMinutes, let endMinutes = item.endMinutes, endMinutes > startMinutes,
+                  let start = DayKey.date(dayKey: day, minutes: startMinutes, calendar: calendar),
+                  let end = DayKey.date(dayKey: day, minutes: endMinutes, calendar: calendar)
+            else { return nil }
+            return start..<end
+        }
     }
 
     /// スヌーズの間隔(朝は2分・家を出るは5分)
@@ -202,25 +227,31 @@ enum AlarmPlanner {
     // MARK: - まとめて決める
 
     /// 鳴らす回の一覧(今日と明日)。もう終わった回・パスワードで止めた回は入れない。
-    /// どちらのアラームも「家→TAC」の日だけ。学校の日・家にいる日は鳴らさない
+    /// 「家→TAC」の日と学校の日だけ鳴らす(家にいる日は鳴らさない)。学校の授業のあいだの時刻は鳴らさない
     static func sessions(days: [String], items: [PlanItem], sleeps: [SleepPlan],
                          settings: AlarmPlanSettings, now: Date,
                          calendar: Calendar = DayKey.gregorian()) -> [AlarmSession] {
         var result: [AlarmSession] = []
         for day in days {
-            guard let leave = alarmLeaveTime(day: day, items: items, calendar: calendar) else { continue }
+            let leave = alarmLeaveTime(day: day, items: items, calendar: calendar)
+            guard leave != nil || isSchoolDay(day: day, items: items) else { continue }
+            let quiet = quietRanges(day: day, items: items, calendar: calendar)
+            func make(_ kind: AlarmKind, start: Date, interval: TimeInterval, count: Int) {
+                let fires = fireDates(start: start, interval: interval, count: count)
+                    .filter { fire in !quiet.contains { $0.contains(fire) } }
+                guard !fires.isEmpty else { return }
+                result.append(AlarmSession(kind: kind, day: day, fireDates: fires, quietRanges: quiet))
+            }
             if settings.wakeEnabled,
                let start = wakeTime(day: day, items: items, sleeps: sleeps,
                                     fallbackMinutes: settings.fallbackWakeMinutes, calendar: calendar),
                start > (settings.wakeSince ?? .distantFuture) {
-                result.append(AlarmSession(kind: .wake, day: day,
-                                           fireDates: fireDates(start: start, interval: wakeInterval, count: wakeCount)))
+                make(.wake, start: start, interval: wakeInterval, count: wakeCount)
             }
             // 家を出るアラームは、家の円の中にいるとわかっているときだけ(外・わからないときは鳴らさない)
-            if settings.leaveEnabled, settings.presence == .inside,
+            if settings.leaveEnabled, settings.presence == .inside, let leave,
                leave > (settings.leaveSince ?? .distantFuture) {
-                result.append(AlarmSession(kind: .leave, day: day,
-                                           fireDates: fireDates(start: leave, interval: leaveInterval, count: leaveCount)))
+                make(.leave, start: leave, interval: leaveInterval, count: leaveCount)
             }
         }
         return result

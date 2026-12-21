@@ -17,7 +17,7 @@ struct ItemDraft: Equatable {
     /// 埋める箱(箱に出る番号。空なら「おまかせ」= その曜日の箱か、空いているいちばん小さい番号)
     var goalBoxes: [Int] = []
 
-    static let standardSubjects = ["鑑定理論", "行政法規", "民法", "経済", "会計", "学校", "その他", "生活"]
+    static let standardSubjects = ["鑑定理論", "行政法規", "民法", "経済", "会計", "学校", "授業", "その他", "生活"]
 
     /// 科目の選択肢(いつもの科目 + 今の科目がそれ以外なら、それも)
     static func subjects(including current: String) -> [String] {
