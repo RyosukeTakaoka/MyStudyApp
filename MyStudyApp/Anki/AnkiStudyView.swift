@@ -161,7 +161,7 @@ struct AnkiStudyView: View {
             store.openDeckId = deckId
             isVisible = true
             startStreak()
-            // 離脱タイマー: ホーム画面に行ったり画面を閉じたりしたら、ダイナミックアイランドで数える
+            // 離脱タイマー: アプリを閉じたら、ダイナミックアイランドで数える
             AnkiAwayActivityController.screenOpened(deckName: deck?.shortName ?? "Anki")
         }
         .onDisappear {
@@ -180,17 +180,17 @@ struct AnkiStudyView: View {
             }
             // アプリを閉じたら連続記録はゼロに戻し、開き直したらまた数え始める
             guard isVisible else { return }
+            // (離脱の記録は MainTabView がする。戻ったら .ankiAwayReturned が来る)
             if newPhase == .background {
                 stopStreak()
-                AnkiAwayActivityController.left()
             } else if newPhase == .active {
                 if !streak.isRunning { startStreak() }
-                let away = AnkiAwayActivityController.returned()
-                if away >= 60 {
-                    showToast(Toast(text: "おかえりなさい(離脱 \(Int(away) / 60)分)", systemImage: "arrow.uturn.backward.circle",
-                                    color: .orange))
-                }
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .ankiAwayReturned)) { note in
+            guard isVisible, let away = note.userInfo?["seconds"] as? TimeInterval, away >= 60 else { return }
+            showToast(Toast(text: "おかえりなさい(離脱 \(Int(away) / 60)分)", systemImage: "arrow.uturn.backward.circle",
+                            color: .orange))
         }
     }
 
