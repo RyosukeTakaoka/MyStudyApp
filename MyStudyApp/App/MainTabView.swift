@@ -63,7 +63,8 @@ struct MainTabView: View {
         .task { await planStore.sync() }
         // アプリを開いたとき: 前に離れたまま終わっていた分を記録に入れ、離脱タイマーの表示を用意する
         .task {
-            AnkiAwayActivityController.returned()
+            AnkiAwayActivityController.becameActive()
+            await reconcileAway()
             AnkiAwayActivityController.prepare()
         }
         // Anki タブを開いている時間を数える(タブを切りかえた・開いたデッキが変わった・アプリを閉じた で区切る)
@@ -80,8 +81,12 @@ struct MainTabView: View {
                 try? await Task.sleep(for: .seconds(30))
                 updateAnkiRecording()
                 if tab == .anki { completeAnkiBlocksIfFinished() }
-                // タイマーを始めた・止めたら、離脱タイマーの表示を消す・用意する
-                if appIsActive { AnkiAwayActivityController.prepare() }
+                // タイマーを始めた・止めたら、離脱タイマーの表示を消す・用意する。
+                // ほかの端末で閉じた離脱があれば、ここで終わりにする
+                if appIsActive {
+                    AnkiAwayActivityController.prepare()
+                    await reconcileAway()
+                }
             }
         }
         .onChange(of: scenePhase) { _, phase in
@@ -100,8 +105,10 @@ struct MainTabView: View {
             } else if phase == .active {
                 IdleNudgeScheduler.cancelAll()
                 ankiLinkedWhenLeaving = nil
-                // 離脱していたら、離れていた分を記録に入れる(勉強画面が「おかえりなさい」を出す)
-                AnkiAwayActivityController.returned()
+                // 離脱していたら、離れていた分を記録に入れてサーバーに送る(勉強画面が「おかえりなさい」を出す)。
+                // ほかの端末で閉じた離脱も、ここで終わりにする
+                AnkiAwayActivityController.becameActive()
+                Task { await reconcileAway() }
                 // 次に閉じたときのために、離脱タイマーの表示を用意しておく
                 AnkiAwayActivityController.prepare()
             }
@@ -131,6 +138,13 @@ struct MainTabView: View {
     }
 
     // MARK: - Anki タブ → 円グラフ・予定の完了
+
+    /// 離脱を終わりにして、記録をサーバーに送る(ほかの端末とも共有する)
+    private func reconcileAway() async {
+        await AnkiAwayActivityController.reconcile { session in
+            dayStore.recordSession(session)
+        }
+    }
 
     /// どこでアプリを閉じたか(離脱タイマーの表示に出す)
     private var currentPlace: String {
