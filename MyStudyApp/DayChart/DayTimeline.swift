@@ -10,6 +10,8 @@ struct TimelineSegment: Identifiable, Equatable {
     let subject: String
     /// 何本目の輪に描くか(0 = いちばん外側)。タイマーを同時に動かしたときだけ 1 以上になる
     let lane: Int
+    /// 実測の区間のとき、タイマーを始めた予定の id(予定とのずれを調べるのに使う。予定の区間では nil)
+    var itemId: UUID? = nil
 
     var minutes: Int { Int((endMinute - startMinute).rounded()) }
 }
@@ -57,7 +59,7 @@ struct DayTimeline: Equatable {
         else { return .empty }
 
         // その日にかかっている区間だけを、0時〜24時の中に切りとる(日付をまたいだ区間も、その日の分だけ)
-        var pieces: [(id: UUID, start: Double, end: Double, title: String, subject: String)] = []
+        var pieces: [(id: UUID, start: Double, end: Double, title: String, subject: String, itemId: UUID)] = []
         var seen = Set<UUID>()
         for session in sessions where !seen.contains(session.id) {
             seen.insert(session.id)
@@ -67,7 +69,7 @@ struct DayTimeline: Equatable {
             let startMinute = start.timeIntervalSince(dayStart) / 60
             let endMinute = end.timeIntervalSince(dayStart) / 60
             guard endMinute - startMinute >= 0.5 else { continue }   // 30秒未満は描かない
-            pieces.append((session.id, startMinute, endMinute, session.title, session.subject))
+            pieces.append((session.id, startMinute, endMinute, session.title, session.subject, session.itemId))
         }
         pieces.sort { ($0.start, $0.end) < ($1.start, $1.end) }
 
@@ -84,7 +86,8 @@ struct DayTimeline: Equatable {
                 laneEnds.append(piece.end)
             }
             segments.append(TimelineSegment(id: piece.id, startMinute: piece.start, endMinute: piece.end,
-                                            title: piece.title, subject: piece.subject, lane: lane))
+                                            title: piece.title, subject: piece.subject, lane: lane,
+                                            itemId: piece.itemId))
         }
 
         // 合計: 重なりは1回だけ数える。

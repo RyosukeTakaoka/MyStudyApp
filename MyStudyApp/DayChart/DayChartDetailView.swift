@@ -1,35 +1,53 @@
 import SwiftUI
 
-// 「この日の勉強」の円グラフを大きく見る画面。
-// ・2本の指で広げる(ピンチ)か、上の ＋ − で拡大する。拡大すると、15分・5分の目盛りと、区間の時刻が円の中に出る
-// ・円の色のところ(または下の一覧の行)をタップすると、その区間の「何時何分〜何時何分・何分間」が出る
-// 小さい円グラフ(DayChartSection)をタップすると開く。記録を書きかえることはしない(見るだけ)。
+// 「この日の勉強」の円グラフをくわしく見る画面。小さい円グラフ(DayChartSection)をタップすると開く。
+// 上の切りかえで3つの見かたを選べる:
+// ・時間割: カレンダーの1日表示のように、0時〜24時を縦に並べる。左が予定、右が実測。
+//           ブロックをタップすると「何時何分〜何時何分・何分間」と、予定とのずれが下に出る
+// ・円: いつもの円グラフ(拡大はしない)。円の上を指でなぞると、指の下の時刻と、そのとき何をしていたかが上に大きく出る。
+//       区間が変わるたびに、軽くブルッとする
+// ・ふりかえり: 予定とのずれ(「15分おくれて開始」「30分短かった」など)、予定になかった記録、空白の時間(合計つき)
+// 記録や予定を書きかえることはしない(見るだけ)。小さい円グラフの見た目は変えない。
 struct DayChartDetailView: View {
     let dayKey: String
     let timeline: DayTimeline
 
-    @Environment(\.dismiss) private var dismiss
-    /// 決まった拡大の倍率(ピンチを離したとき・＋ − を押したときに変わる)
-    @State private var zoom: CGFloat = 1
-    /// ピンチしているあいだの倍率
-    @GestureState private var pinch: CGFloat = 1
-    /// 選んでいる区間
-    @State private var selectedId: UUID?
+    enum Mode: String, CaseIterable, Identifiable {
+        case timetable = "時間割"
+        case ring = "円"
+        case review = "ふりかえり"
+        var id: String { rawValue }
+    }
 
-    private static let minZoom: CGFloat = 1
-    private static let maxZoom: CGFloat = 5
+    @Environment(\.dismiss) private var dismiss
+    @State private var mode: Mode = .timetable
+    /// 選んでいる区間(予定か実測)
+    @State private var selectedId: UUID?
+    /// 画面を開いたときの「今」(0時からの分数。過ぎた日は 1440、これからの日は 0)
+    @State private var nowMinute: Double = 1440
+    @State private var isToday = false
 
     var body: some View {
         NavigationStack {
-            GeometryReader { geo in
-                // 円グラフを見せる四角の大きさ(縦長の画面では横はば、横長では高さの半分くらい)
-                let side = max(200, min(geo.size.width - 16, geo.size.height * 0.55))
-                VStack(spacing: 0) {
-                    chartViewport(side: side)
-                        .frame(width: side, height: side)
-                        .frame(maxWidth: .infinity)
-                    zoomBar
-                    detailList
+            VStack(spacing: 0) {
+                Picker("見かた", selection: $mode) {
+                    ForEach(Mode.allCases) { mode in
+                        Text(mode.rawValue).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal)
+                .padding(.vertical, 8)
+
+                switch mode {
+                case .timetable:
+                    DayTimetable(timeline: timeline, gaps: gaps, nowLine: isToday ? nowMinute : nil,
+                                 selectedId: $selectedId)
+                        .safeAreaInset(edge: .bottom) { selectedPanel }
+                case .ring:
+                    ringPage
+                case .review:
+                    reviewList
                 }
             }
             .navigationTitle(DayKey.displayText(dayKey))
@@ -40,174 +58,214 @@ struct DayChartDetailView: View {
                 }
             }
         }
-    }
-
-    /// 今の倍率(ピンチ中はその分もかける)
-    private var shownZoom: CGFloat {
-        Self.clamp(zoom * pinch)
-    }
-
-    private static func clamp(_ value: CGFloat) -> CGFloat {
-        min(max(value, minZoom), maxZoom)
-    }
-
-    // MARK: - 円グラフ(拡大・スクロール)
-
-    private func chartViewport(side: CGFloat) -> some View {
-        let canvas = side * shownZoom
-        return ScrollViewReader { proxy in
-            ScrollView([.horizontal, .vertical], showsIndicators: shownZoom > 1.01) {
-                DayRingChart(dayKey: dayKey, timeline: timeline, zoom: shownZoom, selectedId: selectedId) { segment in
-                    withAnimation(.easeOut(duration: 0.2)) { selectedId = segment?.id }
-                }
-                .frame(width: canvas, height: canvas)
-                .overlay(alignment: .topLeading) {
-                    // 拡大したとき、ここが画面のまん中に来るようにする目印(選んだ区間、なければ円のまん中)
-                    Color.clear
-                        .frame(width: 1, height: 1)
-                        .id(Self.focusId)
-                        .position(focusPoint(canvas: canvas))
-                }
-            }
-            .scrollDisabled(shownZoom <= 1.01)
-            .simultaneousGesture(
-                MagnifyGesture()
-                    .updating($pinch) { value, state, _ in
-                        state = value.magnification
-                    }
-                    .onEnded { value in
-                        zoom = Self.clamp(zoom * value.magnification)
-                    }
-            )
-            .onChange(of: shownZoom) {
-                proxy.scrollTo(Self.focusId, anchor: .center)
-            }
-            .onChange(of: selectedId) {
-                guard shownZoom > 1.01 else { return }
-                withAnimation(.easeInOut(duration: 0.3)) {
-                    proxy.scrollTo(Self.focusId, anchor: .center)
-                }
-            }
+        .onAppear {
+            let today = DayKey.today()
+            isToday = dayKey == today
+            nowMinute = DayReview.nowMinute(dayKey: dayKey, today: today,
+                                            minutesOfDay: DayKey.minutesOfDay(Date()))
         }
-        .background(Color(uiColor: .secondarySystemBackground).opacity(0.5),
-                    in: RoundedRectangle(cornerRadius: 12))
     }
 
-    private static let focusId = "dayChartFocus"
+    // MARK: - 計算(毎回すぐ終わる大きさなので、その場で計算する)
 
-    /// 拡大したときに、画面のまん中に見せる点
-    private func focusPoint(canvas: CGFloat) -> CGPoint {
-        let layout = DayRingLayout(size: CGSize(width: canvas, height: canvas), laneCount: timeline.laneCount,
-                                   textScale: DayRingLayout.textScale(zoom: shownZoom))
-        if let selected = selected {
-            return layout.midPoint(of: selected.segment, isPlan: selected.isPlan)
+    private var deviations: [DayReview.Deviation] {
+        DayReview.deviations(timeline: timeline, nowMinute: nowMinute)
+    }
+
+    private var gaps: [DayReview.Gap] {
+        DayReview.gaps(timeline: timeline, nowMinute: nowMinute)
+    }
+
+    /// 選んでいる区間(実測か予定か)
+    private var selected: (segment: TimelineSegment, isPlan: Bool)? {
+        guard let selectedId else { return nil }
+        if let segment = timeline.segments.first(where: { $0.id == selectedId }) { return (segment, false) }
+        if let segment = timeline.planSegments.first(where: { $0.id == selectedId }) { return (segment, true) }
+        return nil
+    }
+
+    /// 選んだ区間の下に出す、予定とのずれのひとこと
+    private func note(for segment: TimelineSegment, isPlan: Bool) -> String? {
+        if isPlan {
+            return deviations.first { $0.plan.id == segment.id }?.summary
         }
-        return layout.center
+        guard let plan = DayReview.planFor(actualId: segment.id, timeline: timeline) else {
+            return "予定になかった記録"
+        }
+        let summary = deviations.first { $0.plan.id == plan.id }?.summary ?? ""
+        return "予定「\(plan.title)」\(DayTimeline.clock(plan.startMinute))〜\(DayTimeline.clock(plan.endMinute))"
+            + (summary.isEmpty ? "" : "\n\(summary)")
     }
 
-    // MARK: - 拡大のボタン
+    // MARK: - 時間割の下の、選んだ区間
 
-    private var zoomBar: some View {
-        VStack(spacing: 4) {
-            HStack(spacing: 20) {
+    @ViewBuilder
+    private var selectedPanel: some View {
+        if let selected {
+            HStack(alignment: .top) {
+                SelectedSegmentCard(segment: selected.segment, isPlan: selected.isPlan,
+                                    note: note(for: selected.segment, isPlan: selected.isPlan))
                 Button {
-                    withAnimation(.easeInOut(duration: 0.25)) { zoom = Self.clamp(zoom / 1.5) }
+                    withAnimation(.easeOut(duration: 0.2)) { selectedId = nil }
                 } label: {
-                    Image(systemName: "minus.magnifyingglass")
+                    Image(systemName: "xmark.circle.fill")
                         .font(.title3)
-                }
-                .disabled(zoom <= Self.minZoom + 0.01)
-                .accessibilityLabel("縮小")
-
-                Text(String(format: "%.1f倍", shownZoom))
-                    .font(.subheadline.monospacedDigit())
-                    .frame(minWidth: 50)
-
-                Button {
-                    withAnimation(.easeInOut(duration: 0.25)) { zoom = Self.clamp(zoom * 1.5) }
-                } label: {
-                    Image(systemName: "plus.magnifyingglass")
-                        .font(.title3)
-                }
-                .disabled(zoom >= Self.maxZoom - 0.01)
-                .accessibilityLabel("拡大")
-
-                if zoom > Self.minZoom + 0.01 {
-                    Button("元の大きさ") {
-                        withAnimation(.easeInOut(duration: 0.25)) { zoom = Self.minZoom }
-                    }
-                    .font(.subheadline)
-                }
-            }
-            Text("2本の指で広げても拡大できます。円の色のところをタップすると、時刻が出ます")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal)
-        }
-        .padding(.vertical, 8)
-    }
-
-    // MARK: - 下の一覧
-
-    private var detailList: some View {
-        List {
-            // 選んだ区間のくわしい時刻
-            Section {
-                if let selected {
-                    SelectedSegmentCard(segment: selected.segment, isPlan: selected.isPlan)
-                } else {
-                    Text("円の色のところか、下の一覧の行をタップすると、ここに何時何分から何時何分までかが出ます")
-                        .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
+                .accessibilityLabel("閉じる")
             }
+            .padding(12)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+            .padding(.horizontal)
+            .padding(.bottom, 8)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
+    }
 
-            if !timeline.subjectTotals.isEmpty {
-                Section("科目ごとの合計") {
-                    ForEach(timeline.subjectTotals) { total in
-                        HStack {
-                            SubjectTag(subject: total.subject)
-                            if !total.isStudy {
-                                Text("勉強時間に入れない")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Text(NowNext.durationText(total.minutes))
-                                .font(.subheadline.monospacedDigit())
-                                .foregroundStyle(total.isStudy ? Color.primary : Color.secondary)
+    // MARK: - 円(指でなぞる)
+
+    private var ringPage: some View {
+        VStack(spacing: 0) {
+            ScrubbableRing(dayKey: dayKey, timeline: timeline, gaps: gaps, selectedId: $selectedId)
+                .padding(.horizontal)
+            List {
+                if !timeline.subjectTotals.isEmpty {
+                    subjectTotalsSection
+                }
+                if !timeline.segments.isEmpty {
+                    Section("実測(外側の輪)") {
+                        ForEach(timeline.segments) { segment in
+                            segmentRow(segment) { toggle(segment) }
+                        }
+                    }
+                }
+                if !timeline.planSegments.isEmpty {
+                    Section("予定(内側の輪)") {
+                        ForEach(timeline.planSegments) { segment in
+                            segmentRow(segment) { toggle(segment) }
                         }
                     }
                 }
             }
+            .listStyle(.insetGrouped)
+        }
+    }
 
-            if !timeline.segments.isEmpty {
-                Section("実測(外側の輪)") {
-                    ForEach(timeline.segments) { segment in
-                        segmentRow(segment)
+    private func toggle(_ segment: TimelineSegment) {
+        withAnimation(.easeOut(duration: 0.2)) {
+            selectedId = selectedId == segment.id ? nil : segment.id
+        }
+    }
+
+    /// 時間割に切りかえて、その区間を選ぶ
+    private func showInTimetable(_ id: UUID) {
+        selectedId = id
+        withAnimation(.easeInOut(duration: 0.2)) { mode = .timetable }
+    }
+
+    // MARK: - ふりかえり
+
+    private var reviewList: some View {
+        let deviations = self.deviations
+        let unplanned = DayReview.unplanned(timeline: timeline)
+        let gaps = self.gaps
+        return List {
+            Section {
+                if deviations.isEmpty {
+                    Text("この日は、時刻つきの予定がありません")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(deviations) { deviation in
+                        Button { showInTimetable(deviation.plan.id) } label: {
+                            DeviationRow(deviation: deviation)
+                        }
+                        .buttonStyle(.plain)
                     }
+                }
+            } header: {
+                Text("予定とのずれ")
+            } footer: {
+                if !deviations.isEmpty {
+                    let started = deviations.filter { !$0.actualIds.isEmpty }.count
+                    Text("予定 \(deviations.count)件のうち、記録があるのは \(started)件です。前後\(DayReview.onTimeMargin)分までのずれは「時間どおり」にしています。行をタップすると時間割で見られます")
                 }
             }
 
-            if !timeline.planSegments.isEmpty {
-                Section("予定(内側の輪)") {
-                    ForEach(timeline.planSegments) { segment in
-                        segmentRow(segment)
+            if !unplanned.isEmpty {
+                Section {
+                    ForEach(unplanned) { segment in
+                        segmentRow(segment) { showInTimetable(segment.id) }
+                    }
+                } header: {
+                    Text("予定になかった記録")
+                } footer: {
+                    Text("合計 \(DayReview.span(Int(DayReview.unionMinutes(unplanned.map { ($0.startMinute, $0.endMinute) }).rounded())))")
+                }
+            }
+
+            Section {
+                if gaps.isEmpty {
+                    Text(nowMinute <= 0 ? "まだこの日になっていません" : "空白の時間はありません")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(gaps) { gap in
+                        HStack {
+                            RoundedRectangle(cornerRadius: 2)
+                                .strokeBorder(Color.secondary, style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
+                                .frame(width: 10, height: 10)
+                            Text("\(DayTimeline.clock(gap.startMinute))〜\(DayTimeline.clock(gap.endMinute))")
+                                .font(.subheadline.monospacedDigit())
+                            Spacer()
+                            Text(DayReview.span(gap.minutes))
+                                .font(.subheadline.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 }
+            } header: {
+                HStack {
+                    Text("空白の時間")
+                    Spacer()
+                    if !gaps.isEmpty {
+                        Text("合計 \(DayReview.span(DayReview.totalMinutes(of: gaps)))")
+                            .monospacedDigit()
+                    }
+                }
+            } footer: {
+                Text("予定も記録も無い時間です。その日の最初の予定・記録から最後まで(今日は今まで)のあいだで、\(Int(DayReview.minimumGap))分以上のものを出しています")
+            }
+
+            if !timeline.subjectTotals.isEmpty {
+                subjectTotalsSection
             }
         }
         .listStyle(.insetGrouped)
     }
 
-    /// 一覧の1行。タップすると、円グラフでその区間を選ぶ(もう一度タップで選ぶのをやめる)
-    private func segmentRow(_ segment: TimelineSegment) -> some View {
-        Button {
-            withAnimation(.easeOut(duration: 0.2)) {
-                selectedId = selectedId == segment.id ? nil : segment.id
+    private var subjectTotalsSection: some View {
+        Section("科目ごとの合計") {
+            ForEach(timeline.subjectTotals) { total in
+                HStack {
+                    SubjectTag(subject: total.subject)
+                    if !total.isStudy {
+                        Text("勉強時間に入れない")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Text(NowNext.durationText(total.minutes))
+                        .font(.subheadline.monospacedDigit())
+                        .foregroundStyle(total.isStudy ? Color.primary : Color.secondary)
+                }
             }
-        } label: {
+        }
+    }
+
+    /// 一覧の1行
+    private func segmentRow(_ segment: TimelineSegment, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Circle()
                     .fill(SubjectStyle.color(for: segment.subject))
@@ -229,23 +287,472 @@ struct DayChartDetailView: View {
         .buttonStyle(.plain)
         .listRowBackground(selectedId == segment.id ? Color.accentColor.opacity(0.15) : nil)
     }
+}
 
-    /// 選んでいる区間(実測か予定か)
-    private var selected: (segment: TimelineSegment, isPlan: Bool)? {
+// MARK: - 時間割(縦に 0時〜24時)
+
+private struct DayTimetable: View {
+    let timeline: DayTimeline
+    let gaps: [DayReview.Gap]
+    /// 今の時刻の赤い線(今日だけ)
+    let nowLine: Double?
+    @Binding var selectedId: UUID?
+
+    /// 1分あたりの高さ(1時間 = 66pt)
+    private static let pointsPerMinute: CGFloat = 1.1
+    private static let labelWidth: CGFloat = 46
+    private static let columnGap: CGFloat = 6
+    private static let topPadding: CGFloat = 10
+    private static let trailingPadding: CGFloat = 10
+
+    var body: some View {
+        GeometryReader { geo in
+            let columns = Columns(width: geo.size.width)
+            VStack(spacing: 0) {
+                header(columns)
+                Divider()
+                ScrollViewReader { proxy in
+                    ScrollView(.vertical) {
+                        content(columns)
+                    }
+                    .onAppear {
+                        proxy.scrollTo(Self.hourId(startHour), anchor: .top)
+                    }
+                    .onChange(of: selectedId) {
+                        guard let minute = selectedStart else { return }
+                        withAnimation(.easeInOut(duration: 0.25)) {
+                            proxy.scrollTo(Self.hourId(max(0, Int(minute / 60) - 1)), anchor: .top)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// 列の位置
+    private struct Columns {
+        let width: CGFloat
+        var planX: CGFloat { DayTimetable.labelWidth }
+        var columnWidth: CGFloat {
+            max(40, (width - DayTimetable.labelWidth - DayTimetable.trailingPadding - DayTimetable.columnGap) / 2)
+        }
+        var actualX: CGFloat { planX + columnWidth + DayTimetable.columnGap }
+        var rightEdge: CGFloat { actualX + columnWidth }
+    }
+
+    private func header(_ columns: Columns) -> some View {
+        ZStack(alignment: .topLeading) {
+            Text("予定")
+                .frame(width: columns.columnWidth)
+                .offset(x: columns.planX)
+            Text("実測")
+                .frame(width: columns.columnWidth)
+                .offset(x: columns.actualX)
+        }
+        .font(.caption.bold())
+        .foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.bottom, 4)
+    }
+
+    private func y(_ minute: Double) -> CGFloat {
+        Self.topPadding + CGFloat(minute) * Self.pointsPerMinute
+    }
+
+    private func height(_ start: Double, _ end: Double) -> CGFloat {
+        max(CGFloat(end - start) * Self.pointsPerMinute, 6)
+    }
+
+    private func content(_ columns: Columns) -> some View {
+        ZStack(alignment: .topLeading) {
+            // 下の層: 1時間ごとの行(スクロールの目印にもなる)
+            VStack(spacing: 0) {
+                Color.clear.frame(height: Self.topPadding)
+                ForEach(0..<24, id: \.self) { hour in
+                    HourRow(hour: hour, labelWidth: Self.labelWidth)
+                        .frame(height: 60 * Self.pointsPerMinute)
+                        .id(Self.hourId(hour))
+                }
+                HourRow(hour: 24, labelWidth: Self.labelWidth)
+                    .frame(height: Self.topPadding * 2, alignment: .top)
+            }
+            .contentShape(Rectangle())
+            .onTapGesture {
+                withAnimation(.easeOut(duration: 0.2)) { selectedId = nil }
+            }
+
+            // 空白の時間(予定も記録も無い時間)
+            ForEach(gaps) { gap in
+                GapBlock(minutes: gap.minutes, height: height(gap.startMinute, gap.endMinute))
+                    .frame(width: columns.rightEdge - columns.planX, height: height(gap.startMinute, gap.endMinute))
+                    .offset(x: columns.planX, y: y(gap.startMinute))
+                    .allowsHitTesting(false)
+            }
+
+            // 予定(左)
+            ForEach(timeline.planSegments) { segment in
+                block(segment, isPlan: true, x: columns.planX, width: columns.columnWidth)
+            }
+
+            // 実測(右)。タイマーを同時に動かした区間は、横に並べる
+            let laneCount = max(1, timeline.laneCount)
+            let laneWidth = columns.columnWidth / CGFloat(laneCount)
+            ForEach(timeline.segments) { segment in
+                block(segment, isPlan: false,
+                      x: columns.actualX + CGFloat(segment.lane) * laneWidth,
+                      width: laneWidth - (laneCount > 1 ? 2 : 0))
+            }
+
+            // 今の時刻
+            if let nowLine, nowLine > 0, nowLine < 1440 {
+                HStack(spacing: 0) {
+                    Circle().fill(Color.red).frame(width: 7, height: 7)
+                    Rectangle().fill(Color.red).frame(height: 1.5)
+                }
+                .frame(width: columns.rightEdge - columns.planX + 4)
+                .offset(x: columns.planX - 4, y: y(nowLine) - 3.5)
+                .allowsHitTesting(false)
+            }
+        }
+        .padding(.bottom, 24)
+    }
+
+    private func block(_ segment: TimelineSegment, isPlan: Bool, x: CGFloat, width: CGFloat) -> some View {
+        let h = height(segment.startMinute, segment.endMinute)
+        return TimetableBlock(segment: segment, isPlan: isPlan, isSelected: selectedId == segment.id, height: h)
+            .frame(width: width, height: h)
+            // 短い区間もタップしやすいように、当たりを上下に少し広げる
+            .contentShape(Rectangle().inset(by: h < 20 ? -6 : 0))
+            .onTapGesture {
+                withAnimation(.easeOut(duration: 0.2)) {
+                    selectedId = selectedId == segment.id ? nil : segment.id
+                }
+            }
+            .offset(x: x, y: y(segment.startMinute))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(isPlan ? "予定" : "実測") \(segment.title) \(DayTimeline.clock(segment.startMinute))から\(DayTimeline.clock(segment.endMinute))")
+            .accessibilityAddTraits(.isButton)
+    }
+
+    private static func hourId(_ hour: Int) -> String { "timetable-hour-\(hour)" }
+
+    private var selectedStart: Double? {
         guard let selectedId else { return nil }
-        if let segment = timeline.segments.first(where: { $0.id == selectedId }) { return (segment, false) }
-        if let segment = timeline.planSegments.first(where: { $0.id == selectedId }) { return (segment, true) }
-        return nil
+        return (timeline.segments + timeline.planSegments).first { $0.id == selectedId }?.startMinute
+    }
+
+    /// 開いたときに見せる時刻: 選んでいる区間 → 今(今日) → その日の最初の予定・記録 → 8時
+    private var startHour: Int {
+        if let selectedStart { return max(0, Int(selectedStart / 60) - 1) }
+        if let nowLine, nowLine > 0, nowLine < 1440 { return max(0, Int(nowLine / 60) - 2) }
+        let first = (timeline.segments + timeline.planSegments).map(\.startMinute).min()
+        if let first { return max(0, Int(first / 60) - 1) }
+        return 8
     }
 }
 
-/// 選んだ区間のくわしい時刻
+/// 時間割の1時間の行(上に時刻と線)
+private struct HourRow: View {
+    let hour: Int
+    let labelWidth: CGFloat
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 0) {
+            Text("\(hour):00")
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .frame(width: labelWidth - 6, alignment: .trailing)
+                .padding(.trailing, 6)
+                .offset(y: -7)
+            Rectangle()
+                .fill(Color.secondary.opacity(0.25))
+                .frame(height: 0.5)
+        }
+        .frame(maxHeight: .infinity, alignment: .top)
+    }
+}
+
+/// 時間割の1つの区間
+private struct TimetableBlock: View {
+    let segment: TimelineSegment
+    let isPlan: Bool
+    let isSelected: Bool
+    let height: CGFloat
+
+    var body: some View {
+        let color = SubjectStyle.color(for: segment.subject)
+        let shape = RoundedRectangle(cornerRadius: 5)
+        shape
+            .fill(color.opacity(isPlan ? 0.16 : 0.32))
+            .overlay(alignment: .leading) {
+                Rectangle().fill(color).frame(width: 3)
+            }
+            .overlay(alignment: .topLeading) {
+                if height >= 15 {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(segment.title)
+                            .font(.caption2.bold())
+                            .lineLimit(height >= 40 ? 2 : 1)
+                        if height >= 30 {
+                            Text("\(DayTimeline.clock(segment.startMinute))〜\(DayTimeline.clock(segment.endMinute))")
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+                    .padding(.leading, 6)
+                    .padding(.trailing, 2)
+                    .padding(.top, 1)
+                }
+            }
+            .clipShape(shape)
+            .overlay {
+                if isSelected {
+                    shape.stroke(Color.accentColor, lineWidth: 2)
+                } else if isPlan {
+                    // 予定は点線のふちにして、実測と見分けやすくする
+                    shape.strokeBorder(color.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
+                }
+            }
+    }
+}
+
+/// 時間割の空白の時間
+private struct GapBlock: View {
+    let minutes: Int
+    let height: CGFloat
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 5)
+        shape
+            .fill(Color.secondary.opacity(0.06))
+            .overlay {
+                shape.strokeBorder(Color.secondary.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+            }
+            .overlay {
+                if height >= 16 {
+                    Text("空白 \(DayReview.span(minutes))")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+    }
+}
+
+// MARK: - 円(指でなぞる)
+
+private struct ScrubbableRing: View {
+    let dayKey: String
+    let timeline: DayTimeline
+    let gaps: [DayReview.Gap]
+    @Binding var selectedId: UUID?
+
+    /// 指のある時刻(0時からの分数)。指を離しても、最後の場所を出したままにする
+    @State private var fingerMinute: Double?
+
+    /// 指の下にあるもの
+    private struct Hit: Equatable {
+        var actuals: [TimelineSegment] = []
+        var plan: TimelineSegment?
+        var gap: DayReview.Gap?
+        /// ブルッとさせるかどうかを決めるための目印(中身が変わったら変わる)
+        var key: String {
+            actuals.map(\.id.uuidString).joined() + (plan?.id.uuidString ?? "") + (gap.map { "\($0.startMinute)" } ?? "")
+        }
+    }
+
+    var body: some View {
+        let hit = fingerMinute.map(hit(at:))
+        VStack(spacing: 6) {
+            readout(hit)
+                .frame(height: 96, alignment: .top)
+            GeometryReader { geo in
+                let layout = DayRingLayout(size: geo.size, laneCount: timeline.laneCount)
+                ZStack {
+                    DayRingChart(dayKey: dayKey, timeline: timeline, selectedId: selectedId)
+                        .allowsHitTesting(false)
+                    if let fingerMinute {
+                        // 指の時刻を指す針
+                        Path { path in
+                            path.move(to: layout.center)
+                            path.addLine(to: layout.point(radius: layout.outer + 6, minute: fingerMinute))
+                        }
+                        .stroke(Color.primary.opacity(0.7), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                        Circle()
+                            .fill(Color.primary)
+                            .frame(width: 8, height: 8)
+                            .position(layout.point(radius: layout.outer + 6, minute: fingerMinute))
+                    }
+                }
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { value in
+                            scrub(to: value.location, layout: layout)
+                        }
+                )
+            }
+            .aspectRatio(1, contentMode: .fit)
+            .frame(maxHeight: 340)
+        }
+        .padding(.top, 4)
+        .sensoryFeedback(.selection, trigger: hit?.key ?? "")
+    }
+
+    private func scrub(to location: CGPoint, layout: DayRingLayout) {
+        // まん中のすぐ近くは向きが定まらないので、何もしない
+        let radius = hypot(location.x - layout.center.x, location.y - layout.center.y)
+        guard radius > 12 else { return }
+        let minute = layout.minute(at: location)
+        fingerMinute = minute
+        let found = hit(at: minute)
+        // 指が予定の輪(内側)の上なら予定を、それ以外は実測を選ぶ
+        let onPlanRing = radius < layout.inner - 4
+        let next = onPlanRing ? (found.plan?.id ?? found.actuals.first?.id) : (found.actuals.first?.id ?? found.plan?.id)
+        if next != selectedId { selectedId = next }
+    }
+
+    private func hit(at minute: Double) -> Hit {
+        var hit = Hit()
+        hit.actuals = timeline.segments
+            .filter { minute >= $0.startMinute && minute < $0.endMinute }
+            .sorted { $0.lane < $1.lane }
+        hit.plan = timeline.planSegments.first { minute >= $0.startMinute && minute < $0.endMinute }
+        if hit.actuals.isEmpty && hit.plan == nil {
+            hit.gap = gaps.first { minute >= $0.startMinute && minute < $0.endMinute }
+        }
+        return hit
+    }
+
+    @ViewBuilder
+    private func readout(_ hit: Hit?) -> some View {
+        if let fingerMinute, let hit {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(DayTimeline.clock(fingerMinute))
+                    .font(.system(size: 34, weight: .bold).monospacedDigit())
+                    .contentTransition(.numericText())
+                if hit.actuals.isEmpty && hit.plan == nil {
+                    Text(hit.gap.map { "空白の時間(\(DayTimeline.clock($0.startMinute))〜\(DayTimeline.clock($0.endMinute))・\(DayReview.span($0.minutes)))" }
+                         ?? "予定も記録もありません")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(hit.actuals) { segment in
+                        readoutLine(label: "実測", segment: segment)
+                    }
+                    if let plan = hit.plan {
+                        readoutLine(label: "予定", segment: plan)
+                    } else {
+                        Text("予定  なし")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            VStack(spacing: 6) {
+                Image(systemName: "hand.point.up.left")
+                    .font(.title2)
+                    .foregroundStyle(.secondary)
+                Text("円の上を指でなぞると、その時刻に何をしていたかがここに出ます")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.top, 12)
+        }
+    }
+
+    private func readoutLine(label: String, segment: TimelineSegment) -> some View {
+        HStack(spacing: 6) {
+            Text(label)
+                .font(.caption.bold())
+                .foregroundStyle(.secondary)
+            Circle()
+                .fill(SubjectStyle.color(for: segment.subject))
+                .frame(width: 8, height: 8)
+            Text(segment.title)
+                .font(.subheadline.bold())
+                .lineLimit(1)
+            Text("\(DayTimeline.clock(segment.startMinute))〜\(DayTimeline.clock(segment.endMinute))・\(NowNext.durationText(segment.minutes))")
+                .font(.subheadline.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .layoutPriority(1)
+        }
+    }
+}
+
+// MARK: - ふりかえりの1行
+
+private struct DeviationRow: View {
+    let deviation: DayReview.Deviation
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: icon)
+                .foregroundStyle(iconColor)
+                .frame(width: 20)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Circle()
+                        .fill(SubjectStyle.color(for: deviation.plan.subject))
+                        .frame(width: 8, height: 8)
+                    Text(deviation.plan.title)
+                        .font(.subheadline.bold())
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text("\(DayTimeline.clock(deviation.plan.startMinute))〜\(DayTimeline.clock(deviation.plan.endMinute))")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                if let statusText = deviation.statusText {
+                    Text(statusText)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                } else {
+                    if let startText = deviation.startText {
+                        Text(startText).font(.footnote)
+                    }
+                    if let lengthText = deviation.lengthText {
+                        Text(lengthText).font(.footnote)
+                    }
+                }
+            }
+        }
+        .contentShape(Rectangle())
+    }
+
+    private var icon: String {
+        switch deviation.status {
+        case .upcoming: return "clock"
+        case .notStarted, .missed: return "circle.dashed"
+        case .inProgress: return "play.circle"
+        case .done: return "checkmark.circle"
+        }
+    }
+
+    private var iconColor: Color {
+        switch deviation.status {
+        case .done: return .green
+        case .inProgress: return .accentColor
+        default: return .secondary
+        }
+    }
+}
+
+// MARK: - 選んだ区間のくわしい時刻
+
 private struct SelectedSegmentCard: View {
     let segment: TimelineSegment
     let isPlan: Bool
+    /// 予定とのずれのひとこと
+    var note: String? = nil
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Circle()
                     .fill(SubjectStyle.color(for: segment.subject))
@@ -262,15 +769,19 @@ private struct SelectedSegmentCard: View {
             }
             HStack(alignment: .firstTextBaseline) {
                 Text("\(DayTimeline.clock(segment.startMinute)) 〜 \(DayTimeline.clock(segment.endMinute))")
-                    .font(.title2.bold().monospacedDigit())
+                    .font(.title3.bold().monospacedDigit())
                 Spacer()
                 Text(NowNext.durationText(segment.minutes))
-                    .font(.title3.monospacedDigit())
+                    .font(.headline.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
-            SubjectTag(subject: segment.subject)
+            if let note, !note.isEmpty {
+                Text(note)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
-        .padding(.vertical, 4)
         .accessibilityElement(children: .combine)
     }
 }
