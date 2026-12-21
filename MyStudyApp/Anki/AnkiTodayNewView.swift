@@ -44,7 +44,7 @@ struct AnkiTodayNewView: View {
     }
 
     @AppStorage("anki.today.mode") private var modeRaw = Mode.cloze.rawValue
-    /// 穴の量 1 = 少なめ、2 = ふつう、3 = 全部
+    /// 穴の量 1 = 少なめ、2 = ふつう、3 = 全部、4 = ハイライト(勉強の画面でハイライトしたところだけ)
     @AppStorage("anki.today.clozeAmount") private var clozeAmount = 2
 
     @State private var items: [Item] = []
@@ -149,9 +149,10 @@ struct AnkiTodayNewView: View {
                             Text("少なめ").tag(1)
                             Text("ふつう").tag(2)
                             Text("全部").tag(3)
+                            Text("ハイライト").tag(4)
                         }
                     } label: {
-                        Label("穴の量: " + ["少なめ", "ふつう", "全部"][min(max(clozeAmount, 1), 3) - 1],
+                        Label("穴の量: " + ["少なめ", "ふつう", "全部", "ハイライト"][min(max(clozeAmount, 1), 4) - 1],
                               systemImage: "slider.horizontal.3")
                             .font(.caption.weight(.semibold))
                     }
@@ -306,6 +307,7 @@ struct AnkiTodayNewView: View {
                                  onCloze: { url in handleClozeURL(url) })
                     if mode == .cloze {
                         clozeFooter(item)
+                        noHighlightNote(item)
                     }
                 }
             } else {
@@ -337,14 +339,48 @@ struct AnkiTodayNewView: View {
         var blanks: [Int]
         var shown: Set<Int>
         var marked: Set<AnkiClozeWord>
+        /// 穴の量「ハイライト」で、このカードにハイライトが無い(全文のまま見せる)
+        var noHighlights = false
     }
+
+    /// 穴の量「ハイライト」か
+    private var highlightMode: Bool { clozeAmount >= 4 }
 
     private func clozeInfo(_ item: Item) -> ClozeInfo {
         let marked = store.clozeMarks(noteId: item.noteId)
-        let pieces = AnkiCloze.pieces(item.back, amount: clozeAmount, marked: marked)
-        let blanks = pieces.compactMap(\.blank)
+        let pieces: [AnkiCloze.Piece]
+        var noHighlights = false
+        if highlightMode {
+            // 親カード・子カードでつけたハイライトもふくむ
+            let highlights = store.answerHighlights(noteId: item.noteId)
+            if item.mathHTML != nil {
+                // 数式のあるカード: ハイライトと重なる言葉だけを穴にする(WebView の穴の番号は言葉の番号)
+                let chosen = AnkiCloze.highlightWordBlanks(item.back, highlights: highlights, marked: marked)
+                pieces = AnkiCloze.pieces(item.back, amount: 3).map { piece in
+                    guard let n = piece.blank, !chosen.contains(n) else { return piece }
+                    return AnkiCloze.Piece(text: piece.text, blank: nil)
+                }
+                noHighlights = !highlights.contains { AnkiHighlightMap.range(of: $0, in: item.back) != nil }
+            } else {
+                pieces = AnkiCloze.pieces(item.back, highlights: highlights, marked: marked)
+                noHighlights = !pieces.contains { $0.isHighlight }
+            }
+        } else {
+            pieces = AnkiCloze.pieces(item.back, amount: clozeAmount, marked: marked)
+        }
+        let blanks = noHighlights ? [] : pieces.compactMap(\.blank)
         let shown = (revealed[item.id] ?? []).intersection(blanks)
-        return ClozeInfo(pieces: pieces, blanks: blanks, shown: shown, marked: marked)
+        return ClozeInfo(pieces: pieces, blanks: blanks, shown: shown, marked: marked, noHighlights: noHighlights)
+    }
+
+    /// 穴の量「ハイライト」で、ハイライトが無いカードの下に小さく出す
+    @ViewBuilder
+    private func noHighlightNote(_ item: Item) -> some View {
+        if highlightMode && clozeInfo(item).noHighlights {
+            Text("このカードにはハイライトがありません")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
     }
 
     /// 数式のあるカードの見た目(JavaScript)。全文なら穴なしで ★ の言葉だけ印
@@ -353,17 +389,27 @@ struct AnkiTodayNewView: View {
         let markedIndexes = Set(AnkiCloze.pieces(item.back, amount: 3)
             .filter { $0.blank != nil && info.marked.contains($0.clozeWord) }
             .compactMap(\.blank))
-        return AnkiClozeHTML.state(full: mode == .full, blanks: Set(info.blanks), open: info.shown, marked: markedIndexes)
+        return AnkiClozeHTML.state(full: mode == .full || info.noHighlights, blanks: Set(info.blanks),
+                                   open: info.shown, marked: markedIndexes)
     }
 
     private func clozeView(_ item: Item) -> some View {
         let info = clozeInfo(item)
         return VStack(alignment: .leading, spacing: 8) {
-            Text(clozeText(item, pieces: info.pieces, shown: info.shown, marked: info.marked))
-                .font(.body)
-                .lineSpacing(6)
-                .fixedSize(horizontal: false, vertical: true)
-            clozeFooter(item)
+            if info.noHighlights {
+                // 穴の量「ハイライト」で、ハイライトが無いカードは全文のまま
+                Text(fullText(item))
+                    .font(.body)
+                    .lineSpacing(4)
+                    .fixedSize(horizontal: false, vertical: true)
+                noHighlightNote(item)
+            } else {
+                Text(clozeText(item, pieces: info.pieces, shown: info.shown, marked: info.marked))
+                    .font(.body)
+                    .lineSpacing(6)
+                    .fixedSize(horizontal: false, vertical: true)
+                clozeFooter(item)
+            }
         }
     }
 
@@ -371,9 +417,10 @@ struct AnkiTodayNewView: View {
     private func clozeFooter(_ item: Item) -> some View {
         let info = clozeInfo(item)
         // ★ をつけ外しできる言葉: 答えを見た(開けた)穴だけ。
-        // 閉じている穴の言葉はここに出さない(出すと答えが見えてしまうので)
+        // 閉じている穴の言葉はここに出さない(出すと答えが見えてしまうので)。
+        // ハイライトの穴には ★ を出さない(★ は「言葉」の穴にだけつける)
         let markable = info.pieces.filter { piece in
-            guard let n = piece.blank else { return false }
+            guard let n = piece.blank, !piece.isHighlight else { return false }
             return info.shown.contains(n)
         }
         return VStack(alignment: .leading, spacing: 8) {
@@ -450,7 +497,7 @@ struct AnkiTodayNewView: View {
                 continue
             }
             let open = shown.contains(n)
-            let isMarked = marked.contains(piece.clozeWord)
+            let isMarked = !piece.isHighlight && marked.contains(piece.clozeWord)
             let body = open ? piece.text : String(repeating: "＿", count: max(piece.text.count, 2))
             // ★ の穴は、オレンジで「★」を前につける(隠れているときも、苦手な穴だとわかるように)
             var part = AttributedString(isMarked ? "★" + body : body)

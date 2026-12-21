@@ -108,9 +108,13 @@ struct DayTimeline: Equatable {
         // 勉強の科目は科目ごとに。生活の時間(「その他」の夕食などもふくむ)は、最後に「生活」1行にまとめる
         var bySubject: [String: Double] = [:]
         var lifeMinutes = 0.0
+        var classMinutes = 0.0
         for piece in pieces {
             if StudyKind.isStudy(subject: piece.subject, title: piece.title) {
                 bySubject[piece.subject, default: 0] += piece.end - piece.start
+            } else if StudyKind.isClass(subject: piece.subject, title: piece.title) {
+                // 学校の授業は、生活とは別の 1 行にする
+                classMinutes += piece.end - piece.start
             } else {
                 lifeMinutes += piece.end - piece.start
             }
@@ -119,6 +123,9 @@ struct DayTimeline: Equatable {
             .map { SubjectTotal(subject: $0.key, minutes: Int($0.value.rounded())) }
             .filter { $0.minutes > 0 }
             .sorted { $0.minutes != $1.minutes ? $0.minutes > $1.minutes : $0.subject < $1.subject }
+        if Int(classMinutes.rounded()) > 0 {
+            subjectTotals.append(SubjectTotal(subject: "授業", minutes: Int(classMinutes.rounded()), isStudy: false))
+        }
         if Int(lifeMinutes.rounded()) > 0 {
             subjectTotals.append(SubjectTotal(subject: "生活", minutes: Int(lifeMinutes.rounded()), isStudy: false))
         }

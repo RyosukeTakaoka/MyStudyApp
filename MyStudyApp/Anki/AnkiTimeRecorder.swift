@@ -4,8 +4,11 @@ import Foundation
 // 残した記録は「今日」の円グラフと勉強時間に入る(ふつうのタイマーと同じ扱い)。
 //
 // ・アプリが前に出ていて、Anki タブを開いているあいだだけ数える(ほかのタブ・画面を消した・アプリを閉じた で区切る)
-// ・今の時間帯の予定の題名に「Anki」があれば、その予定の記録にする(サーバーで、その予定の実績にも入る)
-//   無ければ「Anki(デッキ名)」という記録にする。科目はデッキから決める(経済・民法、それ以外は鑑定理論)
+// ・デッキで記録する: 題名はいつも「Anki(いちばん上のデッキ名)」、科目はデッキから決める
+//   (経済・民法・会計・行政法規、それ以外は鑑定理論。デッキを開いていないときは「Anki」・鑑定理論)。
+//   民法のデッキをやっていれば、予定が「経済Anki→民法Anki」でも、円グラフでは民法に入る
+// ・今の時間帯に題名「Anki」の予定があれば、その予定につなげる(予定の実績と、Anki が 0 になったときの自動完了のため)。
+//   つなげるのは予定の id と日付だけで、題名・科目はデッキのまま
 // ・予定やデッキが変わったら、そこで区切って別の記録にする
 // ・30 秒未満は残さない
 // ・勉強の予定のタイマーが動いているあいだは数えない(タイマーがその時間を記録しているので、二重にしないため)。
@@ -72,18 +75,20 @@ final class AnkiTimeRecorder {
         title.range(of: "anki", options: .caseInsensitive) != nil
     }
 
-    /// 今の時刻の記録の名前・科目を決める
+    /// 今の時刻の記録の名前・科目を決める(題名・科目はデッキで。予定は id と日付だけつなげる)
     static func target(items: [PlanItem], now: Date, deckName: String?) -> Target {
         let today = DayKey.today(now: now)
         let todayItems = items.filter { $0.date == today }
+        let deckLabel = deckName.map { $0.components(separatedBy: "::").first ?? $0 }
+        var target = Target(itemId: nil, itemDate: today,
+                            title: deckLabel.map { "Anki(\($0))" } ?? "Anki",
+                            subject: subject(forDeck: deckName))
         if let current = NowNext.compute(items: todayItems, nowMinutes: DayKey.minutesOfDay(now)).current,
            isAnki(current.title) {
-            return Target(itemId: current.id, itemDate: current.date, title: current.title, subject: current.subject)
+            target.itemId = current.id
+            target.itemDate = current.date
         }
-        let deckLabel = deckName.map { $0.components(separatedBy: "::").first ?? $0 }
-        return Target(itemId: nil, itemDate: today,
-                      title: deckLabel.map { "Anki(\($0))" } ?? "Anki",
-                      subject: subject(forDeck: deckName))
+        return target
     }
 
     /// デッキの名前から科目を決める

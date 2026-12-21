@@ -59,7 +59,12 @@ enum AnkiCloze {
         var isMath: Bool { blank != nil && AnkiMath.isFormula(text) }
         /// ★ のボタンに出す文字(式は短く読みやすくする)
         var label: String { isMath ? AnkiMath.short(text) : text }
+        /// ハイライトからできた穴か(★ のボタンは出さない)
+        var isHighlight: Bool { (blank ?? 0) >= AnkiCloze.highlightBase }
     }
+
+    /// ハイライトの穴の番号の始まり(言葉の穴の番号とぶつからないように)
+    static let highlightBase = 10000
 
     private static let word = try? NSRegularExpression(
         pattern: #"\\\(.*?\\\)|\\\[.*?\\\]|\$\$.*?\$\$|[\p{Han}\p{Katakana}ー々ヶ0-9０-９]{2,}"#,
@@ -91,6 +96,80 @@ enum AnkiCloze {
             pieces.append(Piece(text: ns.substring(from: cursor), blank: nil))
         }
         return pieces
+    }
+
+    /// 穴の量「ハイライト」: ハイライトしたところ(と ★ の言葉)だけを穴にする。
+    /// ハイライトと ★ の言葉が重なったら、つなげて 1 つの穴にする(その穴はハイライトの穴として、番号は 10000 + 順番)
+    static func pieces(_ text: String, highlights: [AnkiClozeWord], marked: Set<AnkiClozeWord> = []) -> [Piece] {
+        let ns = text as NSString
+        struct Span { var start: Int; var end: Int; var isHighlight: Bool; var k: Int; var occurrence: Int }
+        var spans: [Span] = highlights.compactMap { mark in
+            AnkiHighlightMap.range(of: mark, in: text).map {
+                Span(start: $0.location, end: $0.location + $0.length, isHighlight: true, k: 0, occurrence: 0)
+            }
+        }
+        for found in words(in: text) where marked.contains(AnkiClozeWord(word: found.word, occurrence: found.occurrence)) {
+            spans.append(Span(start: found.range.location, end: found.range.location + found.range.length,
+                              isHighlight: false, k: found.k, occurrence: found.occurrence))
+        }
+        spans.sort { ($0.start, $0.end) < ($1.start, $1.end) }
+        // 重なっているものをつなげる
+        var merged: [Span] = []
+        for span in spans {
+            if var last = merged.last, span.start < last.end {
+                last.end = max(last.end, span.end)
+                last.isHighlight = last.isHighlight || span.isHighlight
+                merged[merged.count - 1] = last
+            } else {
+                merged.append(span)
+            }
+        }
+        var pieces: [Piece] = []
+        var cursor = 0
+        var highlightCount = 0
+        for span in merged {
+            if span.start > cursor {
+                pieces.append(Piece(text: ns.substring(with: NSRange(location: cursor, length: span.start - cursor)), blank: nil))
+            }
+            let part = ns.substring(with: NSRange(location: span.start, length: span.end - span.start))
+            if span.isHighlight {
+                pieces.append(Piece(text: part, blank: highlightBase + highlightCount))
+                highlightCount += 1
+            } else {
+                pieces.append(Piece(text: part, blank: span.k, occurrence: span.occurrence))
+            }
+            cursor = span.end
+        }
+        if cursor < ns.length {
+            pieces.append(Piece(text: ns.substring(from: cursor), blank: nil))
+        }
+        return pieces
+    }
+
+    /// 数式のあるカードの穴の量「ハイライト」: ハイライトと重なる言葉(と ★ の言葉)の番号
+    static func highlightWordBlanks(_ text: String, highlights: [AnkiClozeWord], marked: Set<AnkiClozeWord> = []) -> Set<Int> {
+        let ranges = highlights.compactMap { AnkiHighlightMap.range(of: $0, in: text) }
+        var out: Set<Int> = []
+        for found in words(in: text) {
+            let overlaps = ranges.contains { NSIntersectionRange($0, found.range).length > 0 }
+            if overlaps || marked.contains(AnkiClozeWord(word: found.word, occurrence: found.occurrence)) {
+                out.insert(found.k)
+            }
+        }
+        return out
+    }
+
+    /// 穴の候補の言葉(番号 k・何回目か・位置)
+    private static func words(in text: String) -> [(k: Int, word: String, occurrence: Int, range: NSRange)] {
+        guard let word else { return [] }
+        let ns = text as NSString
+        var seen: [String: Int] = [:]
+        return word.matches(in: text, range: NSRange(location: 0, length: ns.length)).enumerated().map { k, match in
+            let w = ns.substring(with: match.range)
+            let occurrence = seen[w, default: 0]
+            seen[w] = occurrence + 1
+            return (k, w, occurrence, match.range)
+        }
     }
 }
 
