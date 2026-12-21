@@ -76,4 +76,6 @@ enum TimerWidgetActions {
 extension Notification.Name {
     /// ウィジェットのボタンでタイマーが変わった(アプリの画面が読み直す合図)
     static let studyTimerChangedFromWidget = Notification.Name("studyTimerChangedFromWidget")
+    /// Anki の予定の時間に Anki タブで勉強していて、アプリを閉じたとき(自動の集中モードを終えるため)
+    static let ankiStudyLeftApp = Notification.Name("ankiStudyLeftApp")
 }

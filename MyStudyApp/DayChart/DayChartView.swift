@@ -4,17 +4,25 @@ import SwiftUI
 // 上が 0時(24時)で、時計回りに1日をぐるっと1周します。
 // 外側の太い輪 = 実測(タイマー・Anki タブの記録)を科目の色で、
 // 内側の細い輪 = 予定 を同じ科目の色でうすく塗ります。まん中に日付と合計時間(実測)を出します。
+/// 大きな円グラフの画面に渡すもの(タップしたときの形のまま見せる)
+struct DayChartDetail: Identifiable {
+    let id = UUID()
+    let dayKey: String
+    let timeline: DayTimeline
+}
+
 struct DayChartSection: View {
     let dayKey: String
     /// その日の予定(内側の輪に描く)
     var plans: [PlanItem] = []
     /// これが変わったら読み直す(今日の分を、タイマーを止めるたびに描き直すため)
     var refreshKey: Date? = nil
+    /// 円グラフをタップしたとき(大きな円グラフの画面は、呼んだ画面のほうで開く)。
+    /// リストの中から画面を開くと、リストが描き直されたときに1回目で閉じてしまうことがあるため
+    var onOpenDetail: (DayChartDetail) -> Void = { _ in }
 
     @State private var timeline = DayTimeline.empty
     @State private var isLoading = true
-    /// 大きな円グラフの画面を開いているか
-    @State private var showsDetail = false
 
     var body: some View {
         Section("この日の勉強") {
@@ -31,7 +39,7 @@ struct DayChartSection: View {
             } else {
                 // タップすると、大きな円グラフ(拡大・区間の時刻つき)を開く
                 Button {
-                    showsDetail = true
+                    onOpenDetail(DayChartDetail(dayKey: dayKey, timeline: shown))
                 } label: {
                     DayRingChart(dayKey: dayKey, timeline: shown)
                         .frame(maxWidth: 360)
@@ -95,9 +103,6 @@ struct DayChartSection: View {
             }
         }
         .task(id: "\(dayKey)|\(refreshKey?.timeIntervalSince1970 ?? 0)") { await load() }
-        .sheet(isPresented: $showsDetail) {
-            DayChartDetailView(dayKey: dayKey, timeline: shown)
-        }
     }
 
     // MARK: 離脱(Anki の画面から離れていた時間)

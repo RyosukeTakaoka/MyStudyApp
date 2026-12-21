@@ -51,6 +51,8 @@ struct DayScreen: View {
     @State private var showsAlarm = false
     /// 離れたら知らせる通知の設定
     @State private var showsIdleNudge = false
+    /// 大きな円グラフの画面(リストの外から開く。リストの中から開くと、1回目で閉じてしまうことがあるため)
+    @State private var chartDetail: DayChartDetail?
     /// 勉強のタイマーを止めたあとに出す「止めた理由」(選ばなくてもよい。数秒で消える)
     @State private var pausePrompt: PausePrompt?
     /// 表示している日の夜の睡眠(ほかの予定と同じように一覧に出す)
@@ -173,6 +175,9 @@ struct DayScreen: View {
             .sheet(isPresented: $showsAlarm) {
                 AlarmSettingsView()
             }
+            .sheet(item: $chartDetail) { detail in
+                DayChartDetailView(dayKey: detail.dayKey, timeline: detail.timeline)
+            }
             .sheet(isPresented: $showsIdleNudge) {
                 IdleNudgeSettingsView()
             }
@@ -280,6 +285,14 @@ struct DayScreen: View {
             // ウィジェットのボタンでタイマーが一時停止・終了されたとき
             .onReceive(NotificationCenter.default.publisher(for: .studyTimerChangedFromWidget)) { _ in
                 applyWidgetTimerEvents()
+            }
+            // Anki の予定の時間に Anki タブで勉強していて、アプリを閉じたとき:
+            // 勉強のタイマーが動いていなければ、自動の集中モードを終える(ほかのアプリを開けるように)
+            .onReceive(NotificationCenter.default.publisher(for: .ankiStudyLeftApp)) { _ in
+                let studying = timer.activeTimers.contains { StudyKind.isStudy(subject: $0.subject, title: $0.title) }
+                guard !studying else { return }
+                screenTime.refresh()
+                screenTime.endAutoByUser()
             }
             // 電波がつながった/切れたとき(つながった瞬間に、たまっていた変更を送る)
             .onChange(of: network.isOnline) { _, online in
@@ -406,7 +419,8 @@ struct DayScreen: View {
     private var chartSection: some View {
         if store.selectedDate <= store.today {
             // 今日の分は、タイマーを止めて同期するたびに描き直す
-            DayChartSection(dayKey: store.selectedDate, plans: store.blocks, refreshKey: store.lastSyncSucceededAt)
+            DayChartSection(dayKey: store.selectedDate, plans: store.blocks, refreshKey: store.lastSyncSucceededAt,
+                            onOpenDetail: { chartDetail = $0 })
         }
     }
 
