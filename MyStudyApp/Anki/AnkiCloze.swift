@@ -27,6 +27,7 @@ enum AnkiHTMLPage {
           td, th { border: 1px solid rgba(128,128,128,.6); padding: 3px 10px; text-align: center; }
           mark.ok { background: rgba(52,199,89,.28); color: inherit; border-radius: 3px; }
           mark.ng { background: rgba(255,59,48,.28); color: inherit; border-radius: 3px; }
+          mark.mk { background: rgba(175,82,222,.38); color: inherit; border-radius: 3px; }
           .katex { font-size: 1.1em; }
           .katex-display { margin: 0.5em 0; overflow-x: auto; overflow-y: hidden; padding: 2px 0; }
           \(AnkiClozeHTML.css)
@@ -317,6 +318,7 @@ enum AnkiAnswerHighlight {
     @media (prefers-color-scheme: dark) { mark.hl { background: rgba(255, 214, 10, .38); } }
     mark.ok mark.hl { box-shadow: inset 0 -2px 0 rgba(52,199,89,.9); }
     mark.ng mark.hl { box-shadow: inset 0 -2px 0 rgba(255,59,48,.9); }
+    mark.mk mark.hl { box-shadow: inset 0 -2px 0 rgba(175,82,222,.95); }
     """
 
     private static let defineScript = """

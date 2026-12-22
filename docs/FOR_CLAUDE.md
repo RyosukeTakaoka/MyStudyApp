@@ -816,6 +816,7 @@ Mac の Anki から **「鑑定評価基準」デッキ(子デッキもふくむ
 | `anki_notes` | ノート(`fields` に `{"Front":"…","Back":"…"}` の HTML、`tags`)。消したものは `deleted_at` が入る |
 | `anki_cards` | カード(`stage` = new / learning / review / relearning、`due_day` = 次の日、`stability`・`difficulty` = FSRS)。12/15 から子カードの列: `parent_card_id`(子なら親のカード)・`child_order`(何枚目の子か)・`child_state`(`active` = 覚えている途中 / `resting` = 親に戻ったので休み)・`parent_paused`(子を覚えているあいだ親が休んでいる)・`draft_parent_card_id`(前に分けた下書きの元のカード)・`again_streak`(続けて「もう一度」を押した回数) |
 | `anki_card_keywords` | カードごとのキーワード(`text`、`aliases` = 言いかえ、`match`、`required`) |
+| `anki_card_mistakes` | カードごとの **よくある間違い**(`kind` = wrong / missing、`text`、`aliases`、`correct`、`note`)。書くのは `anki_set_mistakes` だけ(下の「よくある間違いの決め方」) |
 | `anki_reviews` | 答えた記録(打った文・判定・どのボタン・かかった時間・バックグラウンドの時間・貼り付けの量など) |
 | `anki_change_log` | 関数で変えた記録 |
 | `anki_cloze_marks` | 「今日覚える」の穴抜きで、ユーザーが **苦手(★)** とした言葉(`note_id`・`word`・`occurrence` = 裏の答えの中で何回目のその言葉か。0 から)。**読むだけ**。苦手な言葉を知るのに使える(マイグレーション `20261214000000_anki_cloze_marks.sql` のあとから) |
@@ -960,6 +961,43 @@ select * from anki_search('ユーザーのid', 'is:draft', 50);
   ハイライト・穴抜きには使いません**
 - 📝・【間違いメモ】は、今までどおり `anki_append_memo` で裏の線の下に書きます(解説とは別)
 - 検索: ふつうの言葉で解説の中も探せます。欄をしぼるときは `解説:*言葉*`(`*` をつけないと「ぴったり同じ」の意味)
+
+### よくある間違いの決め方(同じ間違いをしたら紫のマーカー。12/22 から)
+
+(マイグレーション `20261222010000_anki_card_mistakes.sql`)
+
+キーワードと同じ要領で、カードごとに「よくある間違い」を決めておくと、ユーザーが答え合わせをしたとき、
+**同じ間違いをしたところに紫のマーカー**が引かれ、正しい言葉と説明が出ます。採点(ボタンのおすすめ)は変わりません。
+
+```sql
+-- そのカードの分は全部入れかわる([] で全部消す)
+select anki_set_mistakes('ユーザーのid', 'カードのid', '[
+  {"wrong": "判断", "aliases": ["判定"], "correct": "意思決定", "note": "決めるところまで入るので「意思決定」"},
+  {"missing": "利害関係者の"}
+]');
+-- まとめて(1つでもまちがいがあると、全部入らない)
+select anki_set_mistakes_bulk('ユーザーのid', '[{"card_id":"…","mistakes":[…]}, …]');
+-- 決めた間違いを、最近 14 日で何回したか(多い順)。hits = した回数 / answers = 打って答えた回数
+select * from anki_mistake_report('ユーザーのid', 14, 50);
+-- 決めるときの材料: 何度もまちがえているカードと、打った答え
+select r.card_id, anki_plain(n.fields->>'Front') as front, anki_plain(anki_answer_part(n.fields->>'Back')) as answer,
+       json_agg(r.typed_text order by r.reviewed_at desc) as typed
+from anki_reviews r join anki_cards c on c.id = r.card_id join anki_notes n on n.id = c.note_id
+where r.user_id = 'ユーザーのid' and coalesce(r.typed_text, '') <> '' and r.rating in (1, 2)
+  and r.reviewed_at > now() - interval '14 days'
+group by 1, 2, 3 having count(*) >= 2 order by count(*) desc limit 20;
+```
+
+- `wrong` = **取りちがえる言葉**。打った答えにあれば、そこが紫になる。`aliases` はほかのまちがい方、`correct` は正しい言葉
+- `missing` = **いつも抜ける言葉**。打った答えに無ければ、正しい答えのその部分が紫になる。答えに**書いてあるとおり**に書く。
+  `aliases` は、書いてあれば OK にする言いかえ
+- `note` は短い説明(覚え方・ちがい)。無くてもよい
+- **実際に打った答えを見て決める**(想像で入れない)。2回以上した間違いを、1枚に1〜3個くらい
+- `wrong` は、**どこに出てきても、まちがいと言える言葉**にする。短い言葉(「影響」など)は、正しく書けた文でも紫になりやすいので、
+  前後の言葉もつける(「不利益な影響」)。正しい答えに出てくる言葉は入れられない(エラーになる)
+- 書き方だけのちがい(「取壊し/取り壊し」)や、「てにをは」だけのちがいは、入れない
+- カードの裏を直したら、よくある間違いも見直す。もうしなくなった間違いは、`anki_mistake_report` を見て外す
+- 親カードに入れた分は子カードでも、子カードに入れた分は親カードでも使われる(二重に入れなくてよい)
 
 ### キーワードの決め方
 

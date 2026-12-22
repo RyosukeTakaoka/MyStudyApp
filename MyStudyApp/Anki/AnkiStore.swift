@@ -15,6 +15,8 @@ protocol AnkiAPI: Sendable {
     func fetchAnkiAnswerHighlights() async throws -> [AnkiClozeMark]
     /// ハイライトをつける・外す(anki_set_answer_highlights)
     func setAnkiAnswerHighlights(_ changes: [AnkiClozeMarkChange]) async throws
+    /// カードごとの「よくある間違い」を全部読む
+    func fetchAnkiMistakes() async throws -> [AnkiMistake]
     /// 「あとで調べる」を全部読む
     func fetchAnkiLookupMarks() async throws -> [AnkiLookupMark]
     /// 「あとで調べる」をつける・外す(anki_set_lookup_marks)
@@ -35,6 +37,8 @@ struct AnkiSnapshot: Codable, Equatable, Sendable {
     var answerHighlights: [AnkiClozeMark] = []
     /// 「あとで調べる」のしるし(答えを見て、あとで調べたいと思ったカード)
     var lookupMarks: [AnkiLookupMark] = []
+    /// カードごとの「よくある間違い」(チャットの Claude が決める。同じ間違いをしたら紫にする)
+    var mistakes: [AnkiMistake] = []
 }
 
 extension AnkiSnapshot {
@@ -50,6 +54,7 @@ extension AnkiSnapshot {
         clozeMarks = try c.decodeIfPresent([AnkiClozeMark].self, forKey: .clozeMarks) ?? []
         answerHighlights = try c.decodeIfPresent([AnkiClozeMark].self, forKey: .answerHighlights) ?? []
         lookupMarks = try c.decodeIfPresent([AnkiLookupMark].self, forKey: .lookupMarks) ?? []
+        mistakes = try c.decodeIfPresent([AnkiMistake].self, forKey: .mistakes) ?? []
     }
 }
 
@@ -265,6 +270,16 @@ final class AnkiStore {
     func deck(id: UUID) -> AnkiDeck? { snapshot.decks.first { $0.id == id } }
     func keywords(for card: AnkiCard) -> [AnkiKeyword] {
         snapshot.keywords.filter { $0.cardId == card.id }.sorted { $0.sortOrder < $1.sortOrder }
+    }
+
+    /// カードの「よくある間違い」。親カードと子カードの分もふくむ(同じ言葉は 1 つだけ。自分の分を先に)
+    func mistakes(for card: AnkiCard) -> [AnkiMistake] {
+        guard !snapshot.mistakes.isEmpty else { return [] }
+        let family = Set(snapshot.cards.filter { $0.parentCardId == card.id || $0.id == card.parentCardId }.map(\.id))
+        let own = snapshot.mistakes.filter { $0.cardId == card.id }.sorted { $0.sortOrder < $1.sortOrder }
+        let others = snapshot.mistakes.filter { family.contains($0.cardId) }.sorted { $0.sortOrder < $1.sortOrder }
+        var seen = Set<String>()
+        return (own + others).filter { seen.insert($0.kind + AnkiJudge.normalize($0.text)).inserted }
     }
 
     // MARK: 予定の枚数
@@ -687,6 +702,7 @@ final class AnkiStore {
             fresh.answerHighlights = Self.applying(pendingHighlights, to: highlights)
             let lookups = (try? await api.fetchAnkiLookupMarks()) ?? snapshot.lookupMarks
             fresh.lookupMarks = Self.applying(pendingLookups, to: lookups)
+            fresh.mistakes = (try? await api.fetchAnkiMistakes()) ?? snapshot.mistakes
             // 送れていない「子カードを作る」と答えは、読んだデータの上にもう一度のせる
             // (電波がないあいだに作った子カード・答えを消さない)。古い順に
             var opIndex = 0
