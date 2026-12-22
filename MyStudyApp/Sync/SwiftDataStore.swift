@@ -32,6 +32,9 @@ final class CachedItem {
     /// つながっている週のやること(あとから足した項目)
     var weekGoalTitle: String? = nil
     var weekGoalBoxes: [Int] = []
+    /// Anki の種類と枚数(JSON の文字で持つ)と、予定を作った時刻(あとから足した項目)
+    var ankiTargetsJSON: String? = nil
+    var createdAt: Date? = nil
     /// まだサーバーに送っていないチェックの変更があるか
     var needsSync: Bool
 
@@ -55,6 +58,8 @@ final class CachedItem {
         self.actualOverride = item.actualOverride
         self.weekGoalTitle = item.weekGoalTitle
         self.weekGoalBoxes = item.weekGoalBoxes
+        self.ankiTargetsJSON = Self.json(item.ankiTargets)
+        self.createdAt = item.createdAt
         self.needsSync = local.needsSync
     }
 
@@ -78,6 +83,8 @@ final class CachedItem {
         actualOverride = item.actualOverride
         weekGoalTitle = item.weekGoalTitle
         weekGoalBoxes = item.weekGoalBoxes
+        ankiTargetsJSON = Self.json(item.ankiTargets)
+        createdAt = item.createdAt
         needsSync = local.needsSync
     }
 
@@ -89,10 +96,19 @@ final class CachedItem {
                 title: title, subject: subject, sortOrder: sortOrder, source: source,
                 done: done, doneAt: doneAt, actualMinutes: actualMinutes, note: note,
                 steps: steps, cautions: cautions, actualOverride: actualOverride,
-                weekGoalTitle: weekGoalTitle, weekGoalBoxes: weekGoalBoxes
+                weekGoalTitle: weekGoalTitle, weekGoalBoxes: weekGoalBoxes,
+                ankiTargets: Self.targets(ankiTargetsJSON), createdAt: createdAt
             ),
             needsSync: needsSync
         )
+    }
+
+    private static func json(_ targets: [AnkiPlanTarget]?) -> String? {
+        targets.flatMap { try? JSONEncoder().encode($0) }.map { String(decoding: $0, as: UTF8.self) }
+    }
+
+    private static func targets(_ json: String?) -> [AnkiPlanTarget]? {
+        json.flatMap { try? JSONDecoder().decode([AnkiPlanTarget].self, from: Data($0.utf8)) }
     }
 }
 

@@ -37,7 +37,7 @@ struct AnkiQueue {
     private func reviewLimit(_ deck: AnkiDeck) -> Int { deck.reviewLimit ?? preset(for: deck).reviewsPerDay }
 
     /// 取り消していない、今日の答え
-    private var validToday: [AnkiTodayReview] {
+    var validToday: [AnkiTodayReview] {
         let undone = Set(todayReviews.compactMap(\.undoesReviewId))
         return todayReviews.filter { $0.kind != "undo" && !undone.contains($0.id) && $0.rating > 0 }
     }

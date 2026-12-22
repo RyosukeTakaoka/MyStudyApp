@@ -105,9 +105,10 @@ final class AnkiTimeRecorder {
 
     /// 今日の Anki のカードが全部終わったときに、完了にする予定。
     /// 今日の「時間つきの予定」で、題名に Anki があり、まだチェックしていないもの(これから始まる予定もふくむ)。
-    /// 「なければ○○」のように、Anki のあとに別のことをする予定は、ほかのことが残るので入れない
+    /// 「なければ○○」のように、Anki のあとに別のことをする予定は、ほかのことが残るので入れない。
+    /// 「今日」は Anki の日(4:00 区切り)。夜 0 時をすぎて終わったときに、次の日の予定を完了にしないため
     static func blocksToComplete(items: [PlanItem], now: Date) -> [PlanItem] {
-        let today = DayKey.today(now: now)
+        let today = AnkiDay.key(of: now)
         return items.filter { item in
             item.date == today && item.isBlock && !item.done && isAnki(item.title)
                 && !item.title.contains("なければ")

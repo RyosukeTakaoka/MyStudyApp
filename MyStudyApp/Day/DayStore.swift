@@ -156,6 +156,11 @@ final class DayStore {
         return PlanItem.sortedForDisplay(local.items(on: dates).map(\.item))
     }
 
+    /// その日の予定(端末に保存してある分)
+    func savedItems(on date: String) -> [PlanItem] {
+        PlanItem.sortedForDisplay(local.items(on: [date]).map(\.item))
+    }
+
     /// ウィジェットに渡すデータ(今日と明日)
     func makeSnapshot() -> WidgetSnapshot {
         var days: [String: WidgetSnapshot.Day] = [:]
@@ -219,13 +224,15 @@ final class DayStore {
     /// 予定を足す(アプリで入れた予定として。Claude の入れ直しでは消えない)
     func addItem(date: String, kind: String, startTime: String?, endTime: String?,
                  title: String, subject: String, note: String?,
-                 weekGoalTitle: String? = nil, weekGoalBoxes: [Int] = []) {
+                 weekGoalTitle: String? = nil, weekGoalBoxes: [Int] = [],
+                 ankiTargets: [AnkiPlanTarget]? = nil) {
         let sameDay = local.items(on: [date]).map(\.item)
         let item = PlanItem(
             id: UUID(), date: date, kind: kind, startTime: startTime, endTime: endTime,
             title: title, subject: subject, sortOrder: (sameDay.map(\.sortOrder).max() ?? 0) + 10,
             source: "app", done: false, doneAt: nil, actualMinutes: nil, note: note,
-            weekGoalTitle: weekGoalTitle, weekGoalBoxes: weekGoalBoxes
+            weekGoalTitle: weekGoalTitle, weekGoalBoxes: weekGoalBoxes,
+            ankiTargets: ankiTargets, createdAt: now()
         )
         saveEdited(item)
     }
@@ -268,7 +275,8 @@ final class DayStore {
             source: "app", done: false, doneAt: nil, actualMinutes: nil, note: item.note,
             steps: item.steps, cautions: item.cautions,
             // つながっている週のやることも、そのまま明日の予定に付ける(週が変わって見つからなければ、箱は埋まらない)
-            weekGoalTitle: item.weekGoalTitle, weekGoalBoxes: item.weekGoalBoxes
+            weekGoalTitle: item.weekGoalTitle, weekGoalBoxes: item.weekGoalBoxes,
+            ankiTargets: item.ankiTargets, createdAt: now()
         )
         saveEdited(copy)
 
@@ -278,6 +286,8 @@ final class DayStore {
         if !(original.note ?? "").contains(mark) {
             original.note = [original.note, mark].compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: " ")
         }
+        // 明日やるので、今日答えた Anki をこの予定の枚数に入れない
+        if original.ankiTargets != nil { original.ankiTargets = [] }
         original.source = "app"
         saveEdited(original, needsSync: current.needsSync)
     }

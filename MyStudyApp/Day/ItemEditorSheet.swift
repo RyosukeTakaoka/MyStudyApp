@@ -18,6 +18,8 @@ struct ItemEditorSheet: View {
     let sessionEditing: SessionEditing?
     /// その週の「週・月の計画」のやること(つなぎ先の選択肢)
     let weekGoals: [WeekGoal]
+    /// Anki の、いちばん上のデッキの名前(種類の選択肢)
+    let ankiDecks: [String]
 
     @Environment(\.dismiss) private var dismiss
     @State private var draft: ItemDraft
@@ -26,11 +28,12 @@ struct ItemEditorSheet: View {
     @State private var loadedSessions: [StudySession]?
     @State private var sessionDrafts: [SessionDraft] = []
 
-    init(original: PlanItem?, date: String, weekGoals: [WeekGoal] = [], sessionEditing: SessionEditing? = nil,
+    init(original: PlanItem?, date: String, weekGoals: [WeekGoal] = [], ankiDecks: [String] = [], sessionEditing: SessionEditing? = nil,
          onSave: @escaping (ItemDraft) -> Void) {
         self.original = original
         self.date = date
         self.weekGoals = weekGoals
+        self.ankiDecks = ankiDecks
         self.sessionEditing = sessionEditing
         self.onSave = onSave
         _draft = State(initialValue: original.map(ItemDraft.init(item:)) ?? ItemDraft(date: date))
@@ -67,6 +70,9 @@ struct ItemEditorSheet: View {
                         }
                     }
                 }
+
+                // Anki の種類と枚数(終わったら自動で完了)
+                ankiSection
 
                 // 「週・月の計画」のどのやることにつなぐか
                 goalSection
@@ -134,6 +140,46 @@ struct ItemEditorSheet: View {
                 }
             }
         }
+    }
+
+    // MARK: - Anki の種類と枚数
+
+    private var ankiSection: some View {
+        Section {
+            ForEach($draft.ankiTargets) { $target in
+                VStack(alignment: .leading, spacing: 8) {
+                    Picker("種類", selection: $target.deck) {
+                        Text("全部").tag("")
+                        ForEach(deckChoices(including: target.deck), id: \.self) { name in
+                            Text(AnkiPlanTarget(deck: name, count: nil).deckLabel).tag(name)
+                        }
+                    }
+                    Toggle("残りが 0 になるまで", isOn: $target.untilZero)
+                    if !target.untilZero {
+                        HStack {
+                            Text("枚数")
+                            Spacer()
+                            TextField("例 30", text: $target.countText)
+                                .keyboardType(.numberPad)
+                                .multilineTextAlignment(.trailing)
+                                .frame(maxWidth: 80)
+                            Text("枚")
+                        }
+                    }
+                }
+            }
+            .onDelete { draft.ankiTargets.remove(atOffsets: $0) }
+            Button("種類と枚数を足す", systemImage: "plus") { draft.addAnkiTarget(decks: ankiDecks) }
+        } header: {
+            Text("Anki の枚数")
+        } footer: {
+            Text("この枚数に答え終わると、予定が自動で完了になります(同じカードは 1 回だけ数えます)。"
+                 + "題名に「論点Anki 30枚」のように書けば、ここが空でも自動で入ります。左にスワイプすると消せます。")
+        }
+    }
+
+    private func deckChoices(including current: String) -> [String] {
+        current.isEmpty || ankiDecks.contains(current) ? ankiDecks : ankiDecks + [current]
     }
 
     // MARK: - 週・月の計画とつなぐ

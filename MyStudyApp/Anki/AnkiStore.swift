@@ -202,6 +202,10 @@ final class AnkiStore {
     var suggestHardWhenSlow = false
     /// 勉強の画面で開いているデッキ(開いていなければ nil)。Anki タブの時間を円グラフに残すとき、科目を決めるのに使う
     var openDeckId: UUID?
+    /// 今日の Anki の予定(種類と枚数)の進み具合。予定の行に出す(MainTabView が計算して入れる)
+    private(set) var planProgress: [UUID: AnkiPlanProgress] = [:]
+    /// まだ終わっていない Anki の予定(早い順)。勉強の画面に「予定 論点 12/30枚」と出す
+    private(set) var planLines: [AnkiPlanLine] = []
 
     private let api: AnkiAPI
     private let fileURL: URL?
@@ -261,6 +265,34 @@ final class AnkiStore {
     func deck(id: UUID) -> AnkiDeck? { snapshot.decks.first { $0.id == id } }
     func keywords(for card: AnkiCard) -> [AnkiKeyword] {
         snapshot.keywords.filter { $0.cardId == card.id }.sorted { $0.sortOrder < $1.sortOrder }
+    }
+
+    // MARK: 予定の枚数
+
+    /// 今日の Anki の予定の進み具合を計算し直す(画面のむだな描き直しをしないように、変わったときだけ入れる)
+    func updatePlanProgress(items: [PlanItem], at date: Date) {
+        let queue = queue(at: date)
+        let progress = AnkiPlanProgress.compute(
+            items: items, reviews: queue.validToday, cards: snapshot.cards, decks: snapshot.decks,
+            remaining: { target in
+                if let name = target.deck {
+                    return self.snapshot.decks.first { $0.name == name }.map { queue.counts(for: $0).total }
+                }
+                let roots = self.snapshot.decks.filter { $0.depth == 0 }
+                return roots.isEmpty ? nil : roots.reduce(0) { $0 + queue.counts(for: $1).total }
+            })
+        let lines = PlanItem.sortedForDisplay(items).filter { !$0.done }.flatMap { item in
+            (progress[item.id]?.parts ?? []).filter { !$0.isDone }
+                .map { AnkiPlanLine(itemId: item.id, title: item.title, part: $0) }
+        }
+        if progress != planProgress { planProgress = progress }
+        if lines != planLines { planLines = lines }
+    }
+
+    /// そのデッキを勉強しているときに進む予定(いちばん早いもの)
+    func planLine(forDeck deckId: UUID) -> AnkiPlanLine? {
+        guard let deck = deck(id: deckId) else { return nil }
+        return planLines.first { $0.part.target.includes(deckNamed: deck.name) }
     }
 
     // MARK: 穴抜きの ★(苦手マーク)
@@ -820,6 +852,8 @@ final class AnkiStore {
         lookupProblem = nil
         lastSyncedAt = nil
         undoStack = []
+        planProgress = [:]
+        planLines = []
         lastSent = [:]
         if let fileURL { try? FileManager.default.removeItem(at: fileURL) }
     }
