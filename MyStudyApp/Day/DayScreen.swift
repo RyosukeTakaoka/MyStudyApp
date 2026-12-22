@@ -44,6 +44,8 @@ struct DayScreen: View {
     private let userId: UUID
     /// 「週・月」タブのやること(予定とつなぐときの選択肢)
     private let planStore: PlanBoardStore
+    /// Anki(予定の行に、答えた枚数を出す・予定にデッキを選ぶ)
+    private let ankiStore: AnkiStore
     /// 仮眠アラーム(イヤホンだけで鳴らす)
     @State private var nap = NapAlarm()
     @State private var showsNap = false
@@ -64,10 +66,11 @@ struct DayScreen: View {
     @State private var timerSyncAgain = false
 
     /// store: 予定のデータ。Anki タブからも記録を足す(円グラフ・完了のチェック)ので、外(MainTabView)で作って渡す
-    init(auth: AuthStore, userId: UUID, store: DayStore, planStore: PlanBoardStore) {
+    init(auth: AuthStore, userId: UUID, store: DayStore, planStore: PlanBoardStore, ankiStore: AnkiStore) {
         self.auth = auth
         self.userId = userId
         self.planStore = planStore
+        self.ankiStore = ankiStore
         // @State の最初の値を、引数を使って作る書き方
         _store = State(initialValue: store)
     }
@@ -209,17 +212,20 @@ struct DayScreen: View {
             // 予定を足す画面
             .sheet(isPresented: $showsAddItem) {
                 ItemEditorSheet(original: nil, date: store.selectedDate,
-                                weekGoals: planStore.goals(weekStart: DayKey.mondayOfWeek(store.selectedDate))) { draft in
+                                weekGoals: planStore.goals(weekStart: DayKey.mondayOfWeek(store.selectedDate)),
+                                ankiDecks: ankiDeckNames) { draft in
                     store.addItem(date: draft.date, kind: draft.isBlock ? "block" : "task",
                                   startTime: draft.startTimeText, endTime: draft.endTimeText,
                                   title: draft.trimmedTitle, subject: draft.subject, note: draft.noteOrNil,
-                                  weekGoalTitle: draft.goalTitleOrNil, weekGoalBoxes: draft.goalBoxesToSave)
+                                  weekGoalTitle: draft.goalTitleOrNil, weekGoalBoxes: draft.goalBoxesToSave,
+                                  ankiTargets: draft.ankiTargetsToSave)
                 }
             }
             // 予定を直す画面
             .sheet(item: $editingItem) { item in
                 ItemEditorSheet(original: item, date: item.date,
                                 weekGoals: planStore.goals(weekStart: DayKey.mondayOfWeek(item.date)),
+                                ankiDecks: ankiDeckNames,
                                 sessionEditing: SessionEditing(
                     load: { await store.sessions(for: item.id) },
                     save: { original, edited in store.updateSessions(itemId: item.id, original: original, edited: edited) }
@@ -1057,7 +1063,8 @@ struct DayScreen: View {
             item: item,
             onToggle: { toggle(item) },
             onLongPress: { startTimerByLongPress(item) },
-            isTimerRunning: timer.timer(for: item.id) != nil
+            isTimerRunning: timer.timer(for: item.id) != nil,
+            ankiText: ankiText(item)
         )
         // 左へスワイプすると出るボタン
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
@@ -1078,6 +1085,18 @@ struct DayScreen: View {
             .tint(.blue)
             }
         }
+    }
+
+    /// Anki の予定の行に出す「論点 12/30枚」(今日でない予定は「論点 30枚」だけ)。枚数の決まっていない予定は nil
+    private func ankiText(_ item: PlanItem) -> String? {
+        guard let targets = item.ankiTargets, !targets.isEmpty else { return nil }
+        if let progress = ankiStore.planProgress[item.id] { return progress.text }
+        return targets.map(\.text).joined(separator: "・")
+    }
+
+    /// 予定に選べる、いちばん上のデッキの名前
+    private var ankiDeckNames: [String] {
+        ankiStore.snapshot.decks.filter { $0.depth == 0 }.map(\.name).sorted()
     }
 
     /// 長押しでタイマー開始。ほかのタイマーは止めずに、いっしょに動かす

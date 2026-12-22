@@ -235,6 +235,7 @@ private struct ItemUpsertRow: Encodable {
         case actualOverride = "actual_override"
         case weekGoalTitle = "week_goal_title"
         case weekGoalBoxes = "week_goal_boxes"
+        case ankiTargets = "anki_targets"
     }
 
     func encode(to encoder: Encoder) throws {
@@ -258,6 +259,8 @@ private struct ItemUpsertRow: Encodable {
         // つながっている週のやること(アプリで選べる。チェックすると、その箱がサーバーで埋まる)
         try c.encode(item.weekGoalTitle, forKey: .weekGoalTitle)
         try c.encode(item.weekGoalBoxes, forKey: .weekGoalBoxes)
+        // Anki の種類と枚数(null なら、サーバーが題名から読み取って入れる)
+        try c.encode(item.ankiTargets, forKey: .ankiTargets)
     }
 }
 

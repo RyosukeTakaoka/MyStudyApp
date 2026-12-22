@@ -25,6 +25,11 @@ struct PlanItem: Identifiable, Equatable, Codable, Sendable {
     /// つながっている週のやることの題名と、埋める箱の番号(Claude が決める。アプリは表示するだけ)
     var weekGoalTitle: String? = nil
     var weekGoalBoxes: [Int] = []
+    /// Anki の種類と枚数(終わったら自動で完了にする)。空なら、枚数では完了にしない。
+    /// nil = まだ決まっていない(サーバーが題名から読み取って入れる)
+    var ankiTargets: [AnkiPlanTarget]? = nil
+    /// 予定を作った時刻(Anki の枚数を、いつから数えるか)
+    var createdAt: Date? = nil
 
     // Swift 側の名前(startTime)と、データベース側の列名(start_time)の対応表
     enum CodingKeys: String, CodingKey {
@@ -37,6 +42,8 @@ struct PlanItem: Identifiable, Equatable, Codable, Sendable {
         case actualOverride = "actual_override"
         case weekGoalTitle = "week_goal_title"
         case weekGoalBoxes = "week_goal_boxes"
+        case ankiTargets = "anki_targets"
+        case createdAt = "created_at"
     }
 }
 
@@ -65,6 +72,8 @@ extension PlanItem {
         actualOverride = try? c.decodeIfPresent(Int.self, forKey: .actualOverride)
         weekGoalTitle = try? c.decodeIfPresent(String.self, forKey: .weekGoalTitle)
         weekGoalBoxes = ((try? c.decodeIfPresent([Int].self, forKey: .weekGoalBoxes)) ?? nil) ?? []
+        ankiTargets = (try? c.decodeIfPresent([AnkiPlanTarget].self, forKey: .ankiTargets)) ?? nil
+        createdAt = (try? c.decodeIfPresent(Date.self, forKey: .createdAt)) ?? nil
     }
 
     /// 予定の行に出す「→ 数学 178・179」(つながりが無ければ nil)

@@ -16,6 +16,10 @@ struct ItemDraft: Equatable {
     var goalTitle = ""
     /// 埋める箱(箱に出る番号。空なら「おまかせ」= その曜日の箱か、空いているいちばん小さい番号)
     var goalBoxes: [Int] = []
+    /// Anki の種類と枚数
+    var ankiTargets: [AnkiTargetDraft] = []
+    /// 直す前の種類と枚数(変えていなければ、そのまま残す。nil = サーバーが題名から決める)
+    private var originalAnkiTargets: [AnkiPlanTarget]?
 
     static let standardSubjects = ["鑑定理論", "行政法規", "民法", "経済", "会計", "学校", "授業", "その他", "生活"]
 
@@ -47,6 +51,8 @@ struct ItemDraft: Equatable {
         actualText = item.actualOverride.map(String.init) ?? ""
         goalTitle = item.weekGoalTitle ?? ""
         goalBoxes = item.weekGoalBoxes
+        originalAnkiTargets = item.ankiTargets
+        ankiTargets = (item.ankiTargets ?? []).map(AnkiTargetDraft.init(target:))
     }
 
     /// 手で直した実績(分)。空・読めないときは nil(タイマーの記録のまま)
@@ -63,6 +69,9 @@ struct ItemDraft: Equatable {
         if trimmedTitle.isEmpty { return "題名を入れてください。" }
         let actual = actualText.trimmingCharacters(in: .whitespaces)
         if !actual.isEmpty && actualOverrideValue == nil { return "実績は 0 以上の数(分)で入れてください。" }
+        if ankiTargets.contains(where: { !$0.untilZero && $0.count == nil }) {
+            return "Anki の枚数は 1〜999 で入れてください。"
+        }
         if isBlock && hasEnd && DayKey.minutesOfDay(end) <= DayKey.minutesOfDay(start) {
             return "終了は開始より後の時刻にしてください。"
         }
@@ -75,6 +84,20 @@ struct ItemDraft: Equatable {
     /// データベースに入れる形のつなぎ先(つながないなら nil と空)
     var goalTitleOrNil: String? { goalTitle.isEmpty ? nil : goalTitle }
     var goalBoxesToSave: [Int] { goalTitle.isEmpty ? [] : goalBoxes.sorted() }
+
+    /// データベースに入れる形の、Anki の種類と枚数。さわっていなければ元のまま(nil なら題名から決まる)
+    var ankiTargetsToSave: [AnkiPlanTarget]? {
+        let targets = ankiTargets.map(\.target)
+        return targets == (originalAnkiTargets ?? []) ? originalAnkiTargets : targets
+    }
+
+    /// 科目に合うデッキの種類を1つ足す
+    mutating func addAnkiTarget(decks: [String]) {
+        let used = Set(ankiTargets.map(\.deck))
+        let free = decks.filter { !used.contains($0) }
+        let deck = free.first { subject.contains($0) } ?? free.first ?? ""
+        ankiTargets.append(AnkiTargetDraft(deck: deck, countText: "", untilZero: false))
+    }
 
     /// 箱を押したとき: その箱を選ぶ・選ぶのをやめる(number は箱に出る番号)
     mutating func toggleGoalBox(_ number: Int) {
@@ -116,7 +139,38 @@ struct ItemDraft: Equatable {
         item.note = noteOrNil
         item.weekGoalTitle = goalTitleOrNil
         item.weekGoalBoxes = goalBoxesToSave
+        item.ankiTargets = ankiTargetsToSave
         return item
+    }
+}
+
+/// Anki の種類と枚数 1 つ分の入力
+struct AnkiTargetDraft: Identifiable, Equatable {
+    var id = UUID()
+    /// デッキの名前("" = 全部)
+    var deck: String
+    /// 枚数の入力欄
+    var countText: String
+    /// 残りが 0 になるまで
+    var untilZero: Bool
+
+    /// 枚数(1〜999)。空・読めないときは nil
+    var count: Int? {
+        Int(countText.trimmingCharacters(in: .whitespaces)).flatMap { (1...999).contains($0) ? $0 : nil }
+    }
+
+    init(deck: String, countText: String, untilZero: Bool) {
+        self.deck = deck
+        self.countText = countText
+        self.untilZero = untilZero
+    }
+
+    init(target: AnkiPlanTarget) {
+        self.init(deck: target.deck ?? "", countText: target.count.map(String.init) ?? "", untilZero: target.count == nil)
+    }
+
+    var target: AnkiPlanTarget {
+        AnkiPlanTarget(deck: deck.isEmpty ? nil : deck, count: untilZero ? nil : count)
     }
 }
 

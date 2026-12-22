@@ -10,6 +10,8 @@ struct ItemRow: View {
     var onLongPress: (() -> Void)? = nil
     /// この予定のタイマーが動いているか(行に印を出す)
     var isTimerRunning = false
+    /// Anki の予定の枚数(「論点 12/30枚」)。終わると自動でチェックがつく
+    var ankiText: String? = nil
     /// 「手順と注意」を開いているか
     @State private var showsGuide = false
 
@@ -71,6 +73,11 @@ struct ItemRow: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+                if let ankiText {
+                    Label(ankiText, systemImage: "rectangle.on.rectangle.angled")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
                 if let minutes = item.actualMinutes, minutes > 0 {
                     Label("実績 \(NowNext.durationText(minutes))" + (item.actualOverride != nil ? "(手直し)" : ""),
                           systemImage: item.actualOverride != nil ? "pencil" : "timer")
@@ -96,7 +103,7 @@ struct ItemRow: View {
         }
         // VoiceOver(読み上げ)用の説明と操作
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(item.timeRangeText ?? "") \(item.title) \(item.subject)")
+        .accessibilityLabel("\(item.timeRangeText ?? "") \(item.title) \(item.subject) \(ankiText.map { "Anki \($0)" } ?? "")")
         .accessibilityValue(item.done ? "完了" : "未完了")
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { onToggle() }

@@ -73,6 +73,7 @@ struct AnkiStudyView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
                         countsHeader
+                        planLabel
                         AnkiCardHTML(html: note.front)
                         Divider()
                         if phase == .question {
@@ -184,6 +185,13 @@ struct AnkiStudyView: View {
                 if !streak.isRunning { startStreak() }
             }
         }
+        // 予定の枚数が終わって、自動で完了になったとき
+        .onReceive(NotificationCenter.default.publisher(for: .ankiPlanCompleted)) { note in
+            guard isVisible, let title = note.userInfo?["title"] as? String else { return }
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            showToast(Toast(text: "予定が完了: \(title.prefix(18))\(title.count > 18 ? "…" : "")",
+                            systemImage: "checkmark.circle.fill", color: .green))
+        }
         .onReceive(NotificationCenter.default.publisher(for: .ankiAwayReturned)) { note in
             guard isVisible, let away = note.userInfo?["seconds"] as? TimeInterval, away >= 60 else { return }
             showToast(Toast(text: "おかえりなさい(離脱 \(Int(away) / 60)分)", systemImage: "arrow.uturn.backward.circle",
@@ -207,6 +215,17 @@ struct AnkiStudyView: View {
                 AnkiStreakBar(streak: streak, now: streakNow, bounce: streakBounce)
                 cardTimer
             }
+        }
+    }
+
+    /// このデッキで進む予定の枚数(「予定: 論点 12/30枚」)。無ければ何も出さない
+    @ViewBuilder
+    private var planLabel: some View {
+        if let line = store.planLine(forDeck: deckId) {
+            Label("予定: \(line.part.text)", systemImage: "checklist")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .accessibilityLabel("予定 \(line.title) \(line.part.text)")
         }
     }
 
