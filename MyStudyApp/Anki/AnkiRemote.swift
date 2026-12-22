@@ -50,6 +50,11 @@ extension RemoteAPI: AnkiAPI {
             .execute()
     }
 
+    func fetchAnkiMistakes() async throws -> [AnkiMistake] {
+        try await fetchAllRows("anki_card_mistakes",
+                               columns: "id, card_id, kind, text, aliases, correct, note, sort_order")
+    }
+
     func fetchAnkiLookupMarks() async throws -> [AnkiLookupMark] {
         try await fetchAllRows("anki_lookup_marks", columns: "card_id, created_at", orderBy: "card_id")
     }

@@ -25,6 +25,8 @@ struct AnkiStudyView: View {
     @State private var typed = ""
     @State private var typing = AnkiTypingStats()
     @State private var results: [AnkiKeywordResult] = []
+    /// よくある間違いのうち、今回の答えでまたしたもの(紫)
+    @State private var mistakeHits: [AnkiMistakes.Hit] = []
     @State private var usedAI = false
     @State private var autoRating: Int?
     @State private var outcomes: [AnkiOutcome] = []
@@ -306,7 +308,10 @@ struct AnkiStudyView: View {
                 Group {
                     if phase == .answer {
                         // 正しい答えと 1 文字ずつ比べた色(緑 = 合っている、赤 = 正しい答えに無い)
-                        Text(Self.diffText(AnkiDiff.compare(typed: typed, expected: AnkiHTML.plain(AnkiHTML.splitMemo(note.back).answer)).typed))
+                        // よくある間違いをまたしたところは紫
+                        Text(Self.diffText(AnkiMistakes.mark(
+                            AnkiDiff.compare(typed: typed, expected: AnkiHTML.plain(AnkiHTML.splitMemo(note.back).answer)).typed,
+                            phrases: mistakeHits.filter { !$0.isMissing }.flatMap(\.phrases))))
                     } else {
                         Text(typed)
                     }
@@ -318,6 +323,9 @@ struct AnkiStudyView: View {
         }
         if phase == .checking {
             ProgressView("判定中…")
+        }
+        if phase == .answer, !mistakeHits.isEmpty {
+            mistakeBox
         }
         if !results.isEmpty {
             AnkiFlowLayout(spacing: 6) {
@@ -338,8 +346,10 @@ struct AnkiStudyView: View {
                 }), memo: parts.memo)
             } else {
                 // Anki の「入力して答える」と同じように、打てたところ = 緑、抜けたところ = 赤
-                answerHeader("正しい答え(緑 = 打てた / 赤 = 抜けた)")
-                answerHTML(note: note, AnkiMath.protecting(parts.answer, { AnkiDiff.markHTML($0, typed: typed) }),
+                let missed = mistakeHits.filter(\.isMissing).flatMap(\.phrases)
+                answerHeader(missed.isEmpty ? "正しい答え(緑 = 打てた / 赤 = 抜けた)"
+                                            : "正しい答え(緑 = 打てた / 赤 = 抜けた / 紫 = いつも抜ける)")
+                answerHTML(note: note, AnkiMath.protecting(parts.answer, { AnkiDiff.markHTML($0, typed: typed, mistakes: missed) }),
                            memo: parts.memo)
             }
             // 解説(出典・考え方など)。答えの下の別の枠。採点・色・ハイライトには使わない
@@ -481,12 +491,42 @@ struct AnkiStudyView: View {
             case .bad, .missing:
                 piece.backgroundColor = Color.red.opacity(0.28)
                 piece.foregroundColor = .red
+            case .mistake:
+                piece.backgroundColor = Color.purple.opacity(0.38)
             case .plain:
                 break
             }
             result += piece
         }
         return result
+    }
+
+    /// 「よくある間違い」をまたしたときの説明(紫の枠)。採点は変えない
+    private var mistakeBox: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label("よくある間違い(紫のところ)", systemImage: "exclamationmark.bubble.fill")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.purple)
+            ForEach(mistakeHits) { hit in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(Self.mistakeText(hit))
+                        .font(.subheadline)
+                    if let note = hit.mistake.note {
+                        Text(note).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(8)
+        .background(Color.purple.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+        .accessibilityElement(children: .combine)
+    }
+
+    private static func mistakeText(_ hit: AnkiMistakes.Hit) -> String {
+        let words = hit.phrases.map { "「\($0)」" }.joined()
+        if hit.isMissing { return "\(words)が抜けています" }
+        return hit.mistake.correct.map { "\(words)→ 正しくは「\($0)」" } ?? "\(words)とは書いてありません"
     }
 
     private func keywordChip(_ r: AnkiKeywordResult) -> some View {
@@ -613,6 +653,7 @@ struct AnkiStudyView: View {
         typed = ""
         typing = AnkiTypingStats()
         results = []
+        mistakeHits = []
         usedAI = false
         autoRating = nil
         checkedAt = nil
@@ -648,6 +689,8 @@ struct AnkiStudyView: View {
         // 判定のあいだに別のカードへ移っていたら、何もしない
         guard self.card?.id == card.id else { return }
         results = judged
+        mistakeHits = AnkiMistakes.hits(typed: typed, answer: AnkiHTML.plain(AnkiHTML.splitMemo(note.back).answer),
+                                        mistakes: store.mistakes(for: card), reading: AnkiReading.hiragana)
         autoRating = AnkiJudge.autoRating(judged, elapsedMs: activeMs(until: checkedAt ?? Date()),
                                           slowMs: store.slowThresholdMs)
         phase = .answer

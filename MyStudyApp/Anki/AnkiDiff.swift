@@ -16,6 +16,8 @@ enum AnkiDiff {
         case missing
         /// 空白・句読点など、比べない文字
         case plain
+        /// よくある間違い(AnkiMistakes)。打った答えではまちがいの言葉、正しい答えではいつも抜ける言葉
+        case mistake
     }
 
     struct Segment: Equatable, Sendable {
@@ -50,8 +52,9 @@ enum AnkiDiff {
 
     // MARK: - 正しい答えが HTML のとき
 
-    /// 正しい答え(HTML)の文字に印をつける(打てていた = mark.ok、抜けていた = mark.ng)。タグの中は書きかえない
-    static func markHTML(_ html: String, typed: String) -> String {
+    /// 正しい答え(HTML)の文字に印をつける(打てていた = mark.ok、抜けていた = mark.ng)。タグの中は書きかえない。
+    /// mistakes = いつも抜けて、また抜けた言葉(mark.mk。紫)
+    static func markHTML(_ html: String, typed: String, mistakes: [String] = []) -> String {
         // HTML を「タグ」と「文字」に分ける
         var tokens: [(isTag: Bool, units: [Unit], raw: String)] = []
         var rest = Substring(html)
@@ -67,8 +70,13 @@ enum AnkiDiff {
             }
         }
         let all = tokens.flatMap(\.units)
-        let (_, goodB) = match(units(typed).map(\.key), all.map(\.key))
-        let kinds = fillPlain(all.indices.map { i in all[i].key == nil ? .plain : (goodB[i] ? .good : .missing) })
+        // いつも抜ける言葉(紫)のところは、くらべる前に除いておく
+        // (残すと、「利害関係者の利害対立」の前の「利害」と合ってしまい、書けている後ろの「利害」が赤くなる)
+        let missed = AnkiMistakes.flags(all.map(\.key), phrases: mistakes)
+        let (_, goodB) = match(units(typed).map(\.key), all.indices.map { missed[$0] ? nil : all[$0].key })
+        let kinds = fillPlain(all.indices.map { i in
+            missed[i] ? .mistake : (all[i].key == nil ? .plain : (goodB[i] ? .good : .missing))
+        })
 
         var out = ""
         var index = 0
@@ -83,6 +91,7 @@ enum AnkiDiff {
                 switch runKind {
                 case .good: out += "<mark class=\"ok\">\(run)</mark>"
                 case .missing, .bad: out += "<mark class=\"ng\">\(run)</mark>"
+                case .mistake: out += "<mark class=\"mk\">\(run)</mark>"
                 case .plain: out += run
                 }
                 run = ""
