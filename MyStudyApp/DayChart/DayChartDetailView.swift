@@ -3,8 +3,9 @@ import SwiftUI
 // 「この日の勉強」の円グラフをくわしく見る画面。小さい円グラフ(DayChartSection)をタップすると開く。
 // 上の切りかえで3つの見かたを選べる:
 // ・時間割: カレンダーの1日表示のように、0時〜24時を縦に並べる。左が予定、右が実測。
-//           ブロックをタップすると「何時何分〜何時何分・何分間」と、予定とのずれが下に出る
-// ・円: いつもの円グラフ(拡大はしない)。円の上を指でなぞると、指の下の時刻と、そのとき何をしていたかが上に大きく出る。
+//           ブロックをタップすると「何時何分〜何時何分・何分間」と、予定とのずれが下に出る。
+//           2本の指で広げるか、右下の ＋ で縦に拡大できる(最大14倍。1〜2分の短い記録も1つずつ見える)
+// ・円: いつもの円グラフを、画面の横はばいっぱいに出す。円の上を指でなぞると、指の下の時刻と、そのとき何をしていたかが上に大きく出る。
 //       区間が変わるたびに、軽くブルッとする
 // ・ふりかえり: 予定とのずれ(「15分おくれて開始」「30分短かった」など)、予定になかった記録、空白の時間(合計つき)
 // 記録や予定を書きかえることはしない(見るだけ)。小さい円グラフの見た目は変えない。
@@ -26,6 +27,8 @@ struct DayChartDetailView: View {
     /// 画面を開いたときの「今」(0時からの分数。過ぎた日は 1440、これからの日は 0)
     @State private var nowMinute: Double = 1440
     @State private var isToday = false
+    /// 時間割の拡大の倍率(見かたを切りかえても、この画面を閉じるまでは覚えておく)
+    @State private var timetableScale: CGFloat = 1
 
     var body: some View {
         NavigationStack {
@@ -42,7 +45,7 @@ struct DayChartDetailView: View {
                 switch mode {
                 case .timetable:
                     DayTimetable(timeline: timeline, gaps: gaps, nowLine: isToday ? nowMinute : nil,
-                                 selectedId: $selectedId)
+                                 scale: $timetableScale, selectedId: $selectedId)
                         .safeAreaInset(edge: .bottom) { selectedPanel }
                 case .ring:
                     ringPage
@@ -125,29 +128,33 @@ struct DayChartDetailView: View {
     // MARK: - 円(指でなぞる)
 
     private var ringPage: some View {
-        VStack(spacing: 0) {
-            ScrubbableRing(dayKey: dayKey, timeline: timeline, gaps: gaps, selectedId: $selectedId)
-                .padding(.horizontal)
-            List {
-                if !timeline.subjectTotals.isEmpty {
-                    subjectTotalsSection
-                }
-                if !timeline.segments.isEmpty {
-                    Section("実測(外側の輪)") {
-                        ForEach(timeline.segments) { segment in
-                            segmentRow(segment) { toggle(segment) }
+        GeometryReader { geo in
+            VStack(spacing: 0) {
+                // 円は横はばいっぱい。ただし、下の一覧が少しは見えるようにする(横向きや小さい画面のとき)
+                ScrubbableRing(dayKey: dayKey, timeline: timeline, gaps: gaps,
+                               side: max(200, min(geo.size.width - 8, geo.size.height - ScrubbableRing.readoutHeight - 130)),
+                               selectedId: $selectedId)
+                List {
+                    if !timeline.subjectTotals.isEmpty {
+                        subjectTotalsSection
+                    }
+                    if !timeline.segments.isEmpty {
+                        Section("実測(外側の輪)") {
+                            ForEach(timeline.segments) { segment in
+                                segmentRow(segment) { toggle(segment) }
+                            }
+                        }
+                    }
+                    if !timeline.planSegments.isEmpty {
+                        Section("予定(内側の輪)") {
+                            ForEach(timeline.planSegments) { segment in
+                                segmentRow(segment) { toggle(segment) }
+                            }
                         }
                     }
                 }
-                if !timeline.planSegments.isEmpty {
-                    Section("予定(内側の輪)") {
-                        ForEach(timeline.planSegments) { segment in
-                            segmentRow(segment) { toggle(segment) }
-                        }
-                    }
-                }
+                .listStyle(.insetGrouped)
             }
-            .listStyle(.insetGrouped)
         }
     }
 
@@ -296,10 +303,33 @@ private struct DayTimetable: View {
     let gaps: [DayReview.Gap]
     /// 今の時刻の赤い線(今日だけ)
     let nowLine: Double?
+    /// 拡大の倍率(縦にだけ大きくする)
+    @Binding var scale: CGFloat
     @Binding var selectedId: UUID?
 
-    /// 1分あたりの高さ(1時間 = 66pt)
-    private static let pointsPerMinute: CGFloat = 1.1
+    /// 見せたい時刻と、それを画面のどの高さに置くか(0 = 上、1 = 下)
+    private struct Focus: Equatable {
+        var minute: Double
+        var fraction: CGFloat
+        var scale: CGFloat
+    }
+    @State private var focus: Focus?
+    /// 指で広げはじめたときのようす(指のまん中の時刻が、広げても動かないようにする)
+    @State private var pinchStart: Focus?
+    /// 2本の指で広げているあいだ true(途中でやめても、自動で false にもどる)
+    @GestureState private var isPinching = false
+    /// 今どこまでスクロールしているか。変わるたびに描き直さないように、箱(class)に入れておく
+    @State private var scroll = ScrollBox()
+
+    private final class ScrollBox {
+        var scrolled: CGFloat = 0
+        var viewportHeight: CGFloat = 1
+    }
+
+    /// 1分あたりの高さ
+    private var pointsPerMinute: CGFloat { TimetableZoom.basePointsPerMinute * scale }
+    private static let markerId = "timetable-focus"
+    private static let space = "timetable-scroll"
     private static let labelWidth: CGFloat = 46
     private static let columnGap: CGFloat = 6
     private static let topPadding: CGFloat = 10
@@ -314,19 +344,113 @@ private struct DayTimetable: View {
                 ScrollViewReader { proxy in
                     ScrollView(.vertical) {
                         content(columns)
+                            .background {
+                                // スクロールした長さを覚えておく(拡大するとき、見ている時刻を動かさないため)
+                                GeometryReader { inner in
+                                    let top = inner.frame(in: .named(Self.space)).minY
+                                    Color.clear.onChange(of: top, initial: true) { scroll.scrolled = -top }
+                                }
+                            }
                     }
+                    .coordinateSpace(name: Self.space)
+                    .background {
+                        GeometryReader { outer in
+                            Color.clear.onChange(of: outer.size.height, initial: true) {
+                                scroll.viewportHeight = max(outer.size.height, 1)
+                            }
+                        }
+                    }
+                    .scrollDisabled(isPinching)
+                    .simultaneousGesture(pinch)
+                    .overlay(alignment: .bottomTrailing) { zoomButtons }
                     .onAppear {
-                        proxy.scrollTo(Self.hourId(startHour), anchor: .top)
+                        proxy.scrollTo(Self.markerId, anchor: UnitPoint(x: 0, y: start.fraction))
+                    }
+                    .onChange(of: focus) {
+                        guard let focus else { return }
+                        proxy.scrollTo(Self.markerId, anchor: UnitPoint(x: 0, y: focus.fraction))
+                    }
+                    .onChange(of: isPinching) {
+                        if !isPinching { pinchStart = nil }
                     }
                     .onChange(of: selectedId) {
-                        guard let minute = selectedStart else { return }
-                        withAnimation(.easeInOut(duration: 0.25)) {
-                            proxy.scrollTo(Self.hourId(max(0, Int(minute / 60) - 1)), anchor: .top)
-                        }
+                        // 選んだ区間が、まるごと画面の外にあるときだけ、見えるところまで動かす
+                        // (長い区間は、始まりが画面の上に出ていても、押したところから動かさない)
+                        guard let segment = selectedSegment else { return }
+                        let top = y(segment.startMinute) - scroll.scrolled
+                        let bottom = y(segment.endMinute) - scroll.scrolled
+                        guard bottom < 0 || top > scroll.viewportHeight * 0.9 else { return }
+                        focus = Focus(minute: segment.startMinute, fraction: 0.25, scale: scale)
                     }
                 }
             }
         }
+    }
+
+    // MARK: 拡大・縮小
+
+    /// 2本の指で広げる・せばめる
+    private var pinch: some Gesture {
+        MagnifyGesture()
+            .updating($isPinching) { _, state, _ in state = true }
+            .onChanged { value in
+                let begin = pinchStart ?? Focus(minute: minute(atViewportY: value.startLocation.y),
+                                                fraction: value.startLocation.y / scroll.viewportHeight,
+                                                scale: scale)
+                if pinchStart == nil { pinchStart = begin }
+                zoom(to: begin.scale * value.magnification, minute: begin.minute, fraction: begin.fraction)
+            }
+    }
+
+    private func minute(atViewportY y: CGFloat) -> Double {
+        TimetableZoom.minute(viewportY: y, scrolled: scroll.scrolled, topPadding: Self.topPadding, scale: scale)
+    }
+
+    /// 倍率を変える。minute の時刻が、画面の同じ高さ(fraction)に残るようにスクロールも合わせる
+    private func zoom(to newScale: CGFloat, minute: Double, fraction: CGFloat) {
+        let newScale = TimetableZoom.clamped(newScale)
+        guard newScale != scale else { return }
+        scale = newScale
+        focus = Focus(minute: minute, fraction: min(max(fraction, 0), 1), scale: newScale)
+    }
+
+    /// ボタンのときは、選んでいる区間が見えていればそこを、なければ画面のまん中の時刻を、動かさずに拡大する
+    private func zoomByButton(to newScale: CGFloat) {
+        var viewportY = scroll.viewportHeight / 2
+        if let selectedStart, isVisible(selectedStart) {
+            viewportY = y(selectedStart) - scroll.scrolled
+        }
+        zoom(to: newScale, minute: minute(atViewportY: viewportY), fraction: viewportY / scroll.viewportHeight)
+    }
+
+    /// その時刻が、今画面に見えているか
+    private func isVisible(_ minute: Double) -> Bool {
+        let position = y(minute) - scroll.scrolled
+        return position >= 0 && position <= scroll.viewportHeight * 0.9
+    }
+
+    private var zoomButtons: some View {
+        let smaller = TimetableZoom.previous(before: scale)
+        let larger = TimetableZoom.next(after: scale)
+        return HStack(spacing: 0) {
+            Button { if let smaller { zoomByButton(to: smaller) } } label: {
+                Image(systemName: "minus.magnifyingglass").frame(width: 44, height: 40)
+            }
+            .disabled(smaller == nil)
+            .accessibilityLabel("時間割を小さくする")
+            Text(TimetableZoom.label(scale))
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .frame(minWidth: 40)
+            Button { if let larger { zoomByButton(to: larger) } } label: {
+                Image(systemName: "plus.magnifyingglass").frame(width: 44, height: 40)
+            }
+            .disabled(larger == nil)
+            .accessibilityLabel("時間割を大きくする")
+        }
+        .background(.regularMaterial, in: Capsule())
+        .overlay { Capsule().strokeBorder(Color.secondary.opacity(0.25), lineWidth: 0.5) }
+        .padding(10)
     }
 
     /// 列の位置
@@ -356,22 +480,22 @@ private struct DayTimetable: View {
     }
 
     private func y(_ minute: Double) -> CGFloat {
-        Self.topPadding + CGFloat(minute) * Self.pointsPerMinute
+        Self.topPadding + CGFloat(minute) * pointsPerMinute
     }
 
     private func height(_ start: Double, _ end: Double) -> CGFloat {
-        max(CGFloat(end - start) * Self.pointsPerMinute, 6)
+        max(CGFloat(end - start) * pointsPerMinute, 6)
     }
 
     private func content(_ columns: Columns) -> some View {
         ZStack(alignment: .topLeading) {
-            // 下の層: 1時間ごとの行(スクロールの目印にもなる)
+            // 下の層: 1時間ごとの行
             VStack(spacing: 0) {
                 Color.clear.frame(height: Self.topPadding)
                 ForEach(0..<24, id: \.self) { hour in
-                    HourRow(hour: hour, labelWidth: Self.labelWidth)
-                        .frame(height: 60 * Self.pointsPerMinute)
-                        .id(Self.hourId(hour))
+                    HourRow(hour: hour, labelWidth: Self.labelWidth, pointsPerMinute: pointsPerMinute,
+                            tickMinutes: TimetableZoom.tickMinutes(scale: scale))
+                        .frame(height: 60 * pointsPerMinute)
                 }
                 HourRow(hour: 24, labelWidth: Self.labelWidth)
                     .frame(height: Self.topPadding * 2, alignment: .top)
@@ -380,6 +504,13 @@ private struct DayTimetable: View {
             .onTapGesture {
                 withAnimation(.easeOut(duration: 0.2)) { selectedId = nil }
             }
+
+            // スクロールの目印(見せたい時刻の高さに置く、見えない1本の線)
+            VStack(spacing: 0) {
+                Color.clear.frame(width: 1, height: y(focus?.minute ?? start.minute))
+                Color.clear.frame(width: 1, height: 1).id(Self.markerId)
+            }
+            .allowsHitTesting(false)
 
             // 空白の時間(予定も記録も無い時間)
             ForEach(gaps) { gap in
@@ -414,7 +545,7 @@ private struct DayTimetable: View {
                 .allowsHitTesting(false)
             }
         }
-        .padding(.bottom, 24)
+        .padding(.bottom, 64)   // いちばん下の区間が、拡大ボタンにかくれないように
     }
 
     private func block(_ segment: TimelineSegment, isPlan: Bool, x: CGFloat, width: CGFloat) -> some View {
@@ -434,41 +565,54 @@ private struct DayTimetable: View {
             .accessibilityAddTraits(.isButton)
     }
 
-    private static func hourId(_ hour: Int) -> String { "timetable-hour-\(hour)" }
-
-    private var selectedStart: Double? {
+    private var selectedSegment: TimelineSegment? {
         guard let selectedId else { return nil }
-        return (timeline.segments + timeline.planSegments).first { $0.id == selectedId }?.startMinute
+        return (timeline.segments + timeline.planSegments).first { $0.id == selectedId }
     }
 
-    /// 開いたときに見せる時刻: 選んでいる区間 → 今(今日) → その日の最初の予定・記録 → 8時
-    private var startHour: Int {
-        if let selectedStart { return max(0, Int(selectedStart / 60) - 1) }
-        if let nowLine, nowLine > 0, nowLine < 1440 { return max(0, Int(nowLine / 60) - 2) }
+    private var selectedStart: Double? { selectedSegment?.startMinute }
+
+    /// 開いたときに見せる時刻と高さ: 選んでいる区間 → 今(今日) → その日の最初の予定・記録 → 8時
+    private var start: (minute: Double, fraction: CGFloat) {
+        if let selectedStart { return (selectedStart, 0.25) }
+        if let nowLine, nowLine > 0, nowLine < 1440 { return (nowLine, 0.4) }
         let first = (timeline.segments + timeline.planSegments).map(\.startMinute).min()
-        if let first { return max(0, Int(first / 60) - 1) }
-        return 8
+        return (first ?? 8 * 60, 0.1)
     }
 }
 
-/// 時間割の1時間の行(上に時刻と線)
+/// 時間割の1時間の行(上に時刻と線。拡大したときは、あいだに細い線と「12:15」のような時刻も)
 private struct HourRow: View {
     let hour: Int
     let labelWidth: CGFloat
+    var pointsPerMinute: CGFloat = 0
+    var tickMinutes: Int?
 
     var body: some View {
+        ZStack(alignment: .topLeading) {
+            line("\(hour):00", isHour: true)
+            if let tickMinutes {
+                ForEach(Array(stride(from: tickMinutes, to: 60, by: tickMinutes)), id: \.self) { minute in
+                    line(DayTimeline.clock(Double(hour * 60 + minute)), isHour: false)
+                        .offset(y: CGFloat(minute) * pointsPerMinute)
+                }
+            }
+        }
+        .frame(maxHeight: .infinity, alignment: .top)
+    }
+
+    private func line(_ text: String, isHour: Bool) -> some View {
         HStack(alignment: .top, spacing: 0) {
-            Text("\(hour):00")
+            Text(text)
                 .font(.caption2.monospacedDigit())
-                .foregroundStyle(.secondary)
+                .foregroundStyle(isHour ? .secondary : .tertiary)
                 .frame(width: labelWidth - 6, alignment: .trailing)
                 .padding(.trailing, 6)
                 .offset(y: -7)
             Rectangle()
-                .fill(Color.secondary.opacity(0.25))
+                .fill(Color.secondary.opacity(isHour ? 0.25 : 0.12))
                 .frame(height: 0.5)
         }
-        .frame(maxHeight: .infinity, alignment: .top)
     }
 }
 
@@ -495,6 +639,13 @@ private struct TimetableBlock: View {
                             .lineLimit(height >= 40 ? 2 : 1)
                         if height >= 30 {
                             Text("\(DayTimeline.clock(segment.startMinute))〜\(DayTimeline.clock(segment.endMinute))")
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.7)
+                        }
+                        if height >= 64 {
+                            Text(NowNext.durationText(segment.minutes))
                                 .font(.caption2.monospacedDigit())
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
@@ -545,7 +696,12 @@ private struct ScrubbableRing: View {
     let dayKey: String
     let timeline: DayTimeline
     let gaps: [DayReview.Gap]
+    /// 円の大きさ(縦・横)
+    let side: CGFloat
     @Binding var selectedId: UUID?
+
+    /// 円の上の、時刻と中身を出すところの高さ
+    static let readoutHeight: CGFloat = 96
 
     /// 指のある時刻(0時からの分数)。指を離しても、最後の場所を出したままにする
     @State private var fingerMinute: Double?
@@ -565,7 +721,8 @@ private struct ScrubbableRing: View {
         let hit = fingerMinute.map(hit(at:))
         VStack(spacing: 6) {
             readout(hit)
-                .frame(height: 96, alignment: .top)
+                .frame(height: Self.readoutHeight, alignment: .top)
+                .padding(.horizontal)
             GeometryReader { geo in
                 let layout = DayRingLayout(size: geo.size, laneCount: timeline.laneCount)
                 ZStack {
@@ -592,8 +749,7 @@ private struct ScrubbableRing: View {
                         }
                 )
             }
-            .aspectRatio(1, contentMode: .fit)
-            .frame(maxHeight: 340)
+            .frame(width: side, height: side)
         }
         .padding(.top, 4)
         .sensoryFeedback(.selection, trigger: hit?.key ?? "")
