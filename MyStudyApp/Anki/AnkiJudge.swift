@@ -5,7 +5,8 @@ struct AnkiKeywordResult: Codable, Equatable, Identifiable, Sendable {
     var keyword: String
     var found: Bool
     /// どうやって見つけたか: exact(字がそのまま)/ normalized(全角半角・カタカナひらがなをそろえて)/
-    /// alias(言いかえ)/ reading(読みがな)/ ai(端末の AI)/ none(見つからない)
+    /// spelling(書き方だけのちがい。「関連付けて」と「関連づけて」など)/ alias(言いかえ)/ reading(読みがな)/
+    /// ai(端末の AI)/ none(見つからない)
     var method: String
     var evidence: String?
     var required: Bool
@@ -39,6 +40,7 @@ enum AnkiJudge {
     static func judge(typed: String, keywords: [AnkiKeyword],
                       reading: ((String) -> String?)? = nil) -> [AnkiKeywordResult] {
         let typedNorm = normalize(typed)
+        let typedSpelling = AnkiSpelling.unify(typedNorm)
         let typedReading = reading.flatMap { r in r(typed).map(normalize) }
         return keywords.sorted { $0.sortOrder < $1.sortOrder }.map { k in
             func result(_ method: String, _ evidence: String?) -> AnkiKeywordResult {
@@ -48,9 +50,11 @@ enum AnkiJudge {
             let norm = normalize(k.text)
             if !norm.isEmpty, typedNorm.contains(norm) { return result("normalized", k.text) }
             if k.match == "exact" { return result("none", nil) }
+            let spelling = AnkiSpelling.unify(norm)
+            if !spelling.isEmpty, typedSpelling.contains(spelling) { return result("spelling", k.text) }
             if let alias = k.aliases.first(where: { a in
                 let n = normalize(a)
-                return !n.isEmpty && typedNorm.contains(n)
+                return !n.isEmpty && (typedNorm.contains(n) || typedSpelling.contains(AnkiSpelling.unify(n)))
             }) {
                 return result("alias", alias)
             }
