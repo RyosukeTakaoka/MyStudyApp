@@ -13,6 +13,8 @@ struct DayChartDetail: Identifiable {
 
 struct DayChartSection: View {
     let dayKey: String
+    /// 読みこんだ記録。下の「この日の記録」の一覧(DayRecordSection)でも使うので、画面(DayScreen)が持つ
+    @Binding var timeline: DayTimeline
     /// その日の予定(内側の輪に描く)
     var plans: [PlanItem] = []
     /// これが変わったら読み直す(今日の分を、タイマーを止めるたびに描き直すため)
@@ -21,7 +23,6 @@ struct DayChartSection: View {
     /// リストの中から画面を開くと、リストが描き直されたときに1回目で閉じてしまうことがあるため
     var onOpenDetail: (DayChartDetail) -> Void = { _ in }
 
-    @State private var timeline = DayTimeline.empty
     @State private var isLoading = true
 
     var body: some View {
@@ -81,25 +82,6 @@ struct DayChartSection: View {
                 }
                 // 離脱(タイマーなしでアプリを閉じていた時間)の合計
                 ankiAwayRow
-
-                // 何時から何時まで勉強したか
-                ForEach(timeline.segments) { segment in
-                    HStack(alignment: .firstTextBaseline, spacing: 10) {
-                        Circle()
-                            .fill(SubjectStyle.color(for: segment.subject))
-                            .frame(width: 8, height: 8)
-                        Text("\(DayTimeline.clock(segment.startMinute))〜\(DayTimeline.clock(segment.endMinute))")
-                            .font(.subheadline.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                        Text(segment.title)
-                            .font(.subheadline)
-                            .lineLimit(1)
-                        Spacer(minLength: 4)
-                        Text("\(segment.minutes)分")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-                }
             }
         }
         .task(id: "\(dayKey)|\(refreshKey?.timeIntervalSince1970 ?? 0)") { await load() }
@@ -213,6 +195,43 @@ struct DayChartSection: View {
             timeline = DayTimeline.build(sessions: remote + local, dayKey: dayKey)
         }
         isLoading = false
+    }
+}
+
+/// 何時から何時まで何をしたかの一覧。行が多いので、画面のいちばん下(ふりかえりの下)に置き、折りたためるようにする
+struct DayRecordSection: View {
+    let timeline: DayTimeline
+    /// 開いているか(はじめは閉じておく。端末が覚えているので、次に開いたときも同じ)
+    @AppStorage("day.recordsExpanded") private var isExpanded = false
+
+    var body: some View {
+        if !timeline.segments.isEmpty {
+            Section {
+                // 見出しを押すと、開く・閉じる
+                DisclosureGroup(isExpanded: $isExpanded) {
+                    ForEach(timeline.segments) { segment in
+                        HStack(alignment: .firstTextBaseline, spacing: 10) {
+                            Circle()
+                                .fill(SubjectStyle.color(for: segment.subject))
+                                .frame(width: 8, height: 8)
+                            Text("\(DayTimeline.clock(segment.startMinute))〜\(DayTimeline.clock(segment.endMinute))")
+                                .font(.subheadline.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                            Text(segment.title)
+                                .font(.subheadline)
+                                .lineLimit(1)
+                            Spacer(minLength: 4)
+                            Text("\(segment.minutes)分")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                } label: {
+                    Label("この日の記録(\(timeline.segments.count)件)", systemImage: "list.bullet")
+                        .font(.subheadline)
+                }
+            }
+        }
     }
 }
 

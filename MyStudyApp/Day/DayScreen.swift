@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-// メインの画面: 「今→次」・目標・進み具合・予定・やること・ふりかえり を表示します。
+// メインの画面: 「今→次」・目標・進み具合・予定・やること・ふりかえり・この日の記録 を表示します。
 struct DayScreen: View {
     let auth: AuthStore
     @State private var store: DayStore
@@ -59,6 +59,8 @@ struct DayScreen: View {
     @State private var pausePrompt: PausePrompt?
     /// 表示している日の夜の睡眠(ほかの予定と同じように一覧に出す)
     @State private var daySleeps: [SleepPlan] = []
+    /// 表示している日の記録(円グラフと、いちばん下の一覧で使う。DayChartSection が読みこむ)
+    @State private var dayTimeline = DayTimeline.empty
     /// 上の帯(試験まで○日・次の答練・累計時間)
     @State private var targetBand = TargetBandStore()
     /// タイマーの共有の通信中か / 通信中にもう一度頼まれたか
@@ -350,7 +352,7 @@ struct DayScreen: View {
     // MARK: - 画面の並べ方(iPhone は1列、iPad は2列)
 
     /// iPhone: 今までどおり1列に全部ならべる。
-    /// iPad(横幅が広いとき): 左に「タイマー・今→次・予定」、右に「グラフ・目標・進み具合・カレンダー・ふりかえり」。
+    /// iPad(横幅が広いとき): 左に「タイマー・今→次・予定」、右に「グラフ・目標・進み具合・カレンダー・ふりかえり・この日の記録」。
     @ViewBuilder
     private var dayLists: some View {
         if horizontalSizeClass == .regular {
@@ -373,6 +375,7 @@ struct DayScreen: View {
                         progressSection
                         calendarEventsSection
                         reflectionSection
+                        recordSection
                     }
                     // 右の列は画面の4割くらい(広すぎず狭すぎず)
                     .frame(width: min(420, max(320, geometry.size.width * 0.4)))
@@ -392,6 +395,7 @@ struct DayScreen: View {
                 calendarEventsSection
                 itemSections
                 reflectionSection
+                recordSection
             }
         }
     }
@@ -425,8 +429,16 @@ struct DayScreen: View {
     private var chartSection: some View {
         if store.selectedDate <= store.today {
             // 今日の分は、タイマーを止めて同期するたびに描き直す
-            DayChartSection(dayKey: store.selectedDate, plans: store.blocks, refreshKey: store.lastSyncSucceededAt,
+            DayChartSection(dayKey: store.selectedDate, timeline: $dayTimeline, plans: store.blocks, refreshKey: store.lastSyncSucceededAt,
                             onOpenDetail: { chartDetail = $0 })
+        }
+    }
+
+    /// 何時から何時まで何をしたかの一覧(行が多いので、いちばん下に出す)
+    @ViewBuilder
+    private var recordSection: some View {
+        if store.selectedDate <= store.today {
+            DayRecordSection(timeline: dayTimeline)
         }
     }
 
