@@ -24,6 +24,10 @@ struct DayChartSection: View {
     var onOpenDetail: (DayChartDetail) -> Void = { _ in }
 
     @State private var isLoading = true
+    /// 今 timeline に出している日(同じ日の読み直しか、日を変えたのかを見分ける)
+    @State private var shownDay: String?
+    /// いちばん新しい読みこみの番号(前の読みこみが後から終わっても、古い記録で上書きしないため)
+    @State private var latestLoad = 0
 
     var body: some View {
         Section("この日の勉強") {
@@ -84,7 +88,10 @@ struct DayChartSection: View {
                 ankiAwayRow
             }
         }
-        .task(id: "\(dayKey)|\(refreshKey?.timeIntervalSince1970 ?? 0)") { await load() }
+        .task(id: "\(dayKey)|\(refreshKey?.timeIntervalSince1970 ?? 0)") {
+            // 別の Task にする: 下の一覧を見るためにスクロールして円グラフが画面から消えても、読みこみを最後まで続けるため
+            await Task { await load() }.value
+        }
     }
 
     // MARK: 離脱(予定のタイマーなしでアプリを閉じていた時間)
@@ -183,17 +190,27 @@ struct DayChartSection: View {
     /// iPhone に残っている記録を先に出し、サーバーの記録(この機能を入れる前の分など)を足す
     private func load() async {
         isLoading = true
+        latestLoad += 1
+        let number = latestLoad
         // 離脱(タイマーなしでアプリを閉じていた時間)も、外側の輪にオレンジで描く(この端末で数えた分)
         let local = SessionHistory.shared.sessions(on: dayKey) + AnkiAwayLog().sessions(on: dayKey)
-        timeline = DayTimeline.build(sessions: local, dayKey: dayKey)
+        // 同じ日の読み直しでは、今出ているものを残しておく(サーバーの分が一瞬消えて、一覧が縮まないように)
+        if shownDay != dayKey {
+            shownDay = dayKey
+            timeline = DayTimeline.build(sessions: local, dayKey: dayKey)
+        }
+        var sessions = local
         if let start = DayKey.date(dayKey: dayKey, minutes: 0),
            let end = DayKey.date(dayKey: DayKey.adding(1, to: dayKey), minutes: 0),
            let remote = try? await RemoteAPI().fetchSessions(from: start, to: end) {
             // 同じ記録は id で1つにまとめられる(先に来たほうを使う)。
             // サーバーの記録を先にする: 別の端末で時刻を手で直したときも、新しい時刻で描くため
             // (この端末で直した分は、同期が終わってからサーバーに入り、そのあと描き直される)
-            timeline = DayTimeline.build(sessions: remote + local, dayKey: dayKey)
+            sessions = remote + local
         }
+        // 読んでいるあいだに別の日へ移ったり、次の読みこみが始まったりしていたら、古い記録は出さない
+        guard number == latestLoad else { return }
+        timeline = DayTimeline.build(sessions: sessions, dayKey: dayKey)
         isLoading = false
     }
 }

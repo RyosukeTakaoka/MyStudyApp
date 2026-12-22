@@ -374,9 +374,13 @@ private struct DayTimetable: View {
                         if !isPinching { pinchStart = nil }
                     }
                     .onChange(of: selectedId) {
-                        // 選んだ区間が画面の外にあるときだけ、見えるところまで動かす
-                        guard let minute = selectedStart, !isVisible(minute) else { return }
-                        focus = Focus(minute: minute, fraction: 0.25, scale: scale)
+                        // 選んだ区間が、まるごと画面の外にあるときだけ、見えるところまで動かす
+                        // (長い区間は、始まりが画面の上に出ていても、押したところから動かさない)
+                        guard let segment = selectedSegment else { return }
+                        let top = y(segment.startMinute) - scroll.scrolled
+                        let bottom = y(segment.endMinute) - scroll.scrolled
+                        guard bottom < 0 || top > scroll.viewportHeight * 0.9 else { return }
+                        focus = Focus(minute: segment.startMinute, fraction: 0.25, scale: scale)
                     }
                 }
             }
@@ -561,10 +565,12 @@ private struct DayTimetable: View {
             .accessibilityAddTraits(.isButton)
     }
 
-    private var selectedStart: Double? {
+    private var selectedSegment: TimelineSegment? {
         guard let selectedId else { return nil }
-        return (timeline.segments + timeline.planSegments).first { $0.id == selectedId }?.startMinute
+        return (timeline.segments + timeline.planSegments).first { $0.id == selectedId }
     }
+
+    private var selectedStart: Double? { selectedSegment?.startMinute }
 
     /// 開いたときに見せる時刻と高さ: 選んでいる区間 → 今(今日) → その日の最初の予定・記録 → 8時
     private var start: (minute: Double, fraction: CGFloat) {
