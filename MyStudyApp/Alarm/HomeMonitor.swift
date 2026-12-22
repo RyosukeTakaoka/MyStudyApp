@@ -7,6 +7,10 @@ import Observation
 //   円を出入りしたときだけ、アプリが(閉じていても)裏で起こされて知らせを受け取ります。
 // ・自宅の場所は、この端末の中だけに保存します。サーバー(Supabase)には送りません。
 // ・アプリに残るのは「家にいる / いない」だけです。
+// ・位置情報の係(iOS の中の別のプログラム)への頼みごとは、返事が来るまで待つものがあります。
+//   iPhone の電源を入れた直後などは 10 秒以上かかることがあり、画面の係(メインのスレッド)で待つと、
+//   iOS に「固まっている」と見なされてアプリを終わらされます(0x8BADF00D。2026-12-22 に起動の途中で起きた)。
+//   そのため、起動のときは許可を調べる部品(CLLocationManager)を作らず、使うときに裏で係の返事を待ってから作ります。
 @MainActor
 @Observable
 final class HomeMonitor {
@@ -17,10 +21,15 @@ final class HomeMonitor {
     /// 円の半径(m)
     static let radius: Double = 100
 
-    private let helper = LocationHelper()
+    /// 許可と「今の場所」を受け持つ係。prepare() で作る(起動のときは作らない)
+    @ObservationIgnored private var helper: LocationHelper?
     private var monitor: CLMonitor?
+    /// 見張りを作っている途中の仕事(起動と設定画面が重なっても、1つしか作らないため)
+    @ObservationIgnored private var monitorTask: Task<CLMonitor, Never>?
     private var listenTask: Task<Void, Never>?
 
+    /// 許可を調べ終わったか(調べ終わるまで、画面に「許可してください」を出さない)
+    private(set) var isReady = false
     private(set) var authorization: CLAuthorizationStatus = .notDetermined
     /// 「正確な位置情報」がオンか(オフだと範囲の見張りが働かない)
     private(set) var isPrecise = true
@@ -29,17 +38,31 @@ final class HomeMonitor {
     private(set) var problem: String?
     private(set) var isLocating = false
 
-    init() {
-        refreshAuthorization()
-        helper.onAuthorizationChange = { [weak self] in
+    /// 許可を調べる部品を用意する(アラームの設定画面を開いたとき・許可を求めるときに呼ぶ)
+    @discardableResult
+    func prepare() async -> LocationHelper {
+        if let helper { return helper }
+        // 位置情報の係が返事をするまで、裏で待つ(画面は固まらない)。返事が来たあとなら、すぐ作れる
+        await Task.detached(priority: .userInitiated) {
+            _ = CLLocationManager().authorizationStatus
+        }.value
+        // 待っているあいだに、ほかで作られていたらそれを使う
+        if let helper { return helper }
+        let made = LocationHelper()
+        helper = made
+        made.onAuthorizationChange = { [weak self] in
             self?.refreshAuthorization()
         }
+        refreshAuthorization()
+        isReady = true
+        return made
     }
 
     /// 「常に許可」になっているか(アプリを閉じていても見張れる)
     var hasAlways: Bool { authorization == .authorizedAlways }
 
     private func refreshAuthorization() {
+        guard let helper else { return }
         authorization = helper.manager.authorizationStatus
         isPrecise = helper.manager.accuracyAuthorization == .fullAccuracy
         // 「使用中のみ」になったら、続けて「常に」をお願いする
@@ -52,7 +75,8 @@ final class HomeMonitor {
     private var wantsAlways = false
 
     /// 位置情報の許可を求める(まず「使用中のみ」、そのあと「常に」)
-    func requestPermission() {
+    func requestPermission() async {
+        let helper = await prepare()
         switch helper.manager.authorizationStatus {
         case .notDetermined:
             wantsAlways = true
@@ -67,13 +91,14 @@ final class HomeMonitor {
     /// 今いる場所を自宅にする(1回だけでよい)
     func registerHere() async {
         problem = nil
+        isLocating = true
+        defer { isLocating = false }
+        let helper = await prepare()
         if helper.manager.authorizationStatus == .notDetermined {
-            requestPermission()
+            await requestPermission()
             problem = "位置情報の許可を出してから、もう一度押してください。"
             return
         }
-        isLocating = true
-        defer { isLocating = false }
         guard let location = await helper.currentLocation() else {
             problem = "今の場所がわかりませんでした。電波のよい所で、もう一度押してください。"
             return
@@ -116,7 +141,12 @@ final class HomeMonitor {
         if let existing = self.monitor {
             monitor = existing
         } else {
-            monitor = await CLMonitor(Self.monitorName)
+            // これも係の返事を待つので、裏で作る。
+            // 同じ名前の見張りは同時に1つしか作れないので、作っている途中なら、それができるのを待つ
+            let name = Self.monitorName
+            let making = monitorTask ?? Task.detached { await CLMonitor(name) }
+            monitorTask = making
+            monitor = await making.value
             self.monitor = monitor
         }
         if !(await monitor.identifiers).contains(Self.conditionId) {
