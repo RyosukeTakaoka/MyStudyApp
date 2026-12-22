@@ -494,6 +494,7 @@ struct AnkiStudyView: View {
         let icon = r.found ? "checkmark" : "xmark"
         let how: String = switch r.method {
         case "reading": "(読み)"
+        case "spelling": "(表記)"
         case "alias": "(言いかえ)"
         case "ai": "(AI)"
         default: ""
