@@ -11,10 +11,10 @@ struct MyStudyAppApp: App {
 
         // 家の円の見張りを始め、アラームを予約し直す
         // (アプリが閉じていて、円の出入りで裏で起こされたときも、ここから始まる)
-        Task { @MainActor in
-            await HomeMonitor.shared.startIfNeeded()
-            await AlarmCoordinator.shared.reschedule()
-        }
+        // 2つは別々に進める(位置情報の係の返事が遅くても、アラームの予約は待たない。
+        // 家の中・外が変わったときは、HomeMonitor がもう一度予約し直す)
+        Task { @MainActor in await HomeMonitor.shared.startIfNeeded() }
+        Task { @MainActor in await AlarmCoordinator.shared.reschedule() }
 
         // ウィジェットのボタンでタイマーが変わったとき(アプリの中で動く)に、
         // ロック画面のライブアクティビティを直し、画面に「読み直して」と知らせる

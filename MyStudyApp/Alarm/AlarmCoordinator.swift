@@ -67,7 +67,7 @@ final class AlarmCoordinator {
         #if canImport(AlarmKit)
         if #available(iOS 26.0, *) {
             // 今 iPhone に入っている(鳴っている最中もふくむ)アラーム。鳴っている回には、次を重ねて予約しない
-            let alive = AlarmKitBridge.aliveIds()
+            let alive = await AlarmKitBridge.aliveIds()
             let planned = AlarmPlanner.alarms(for: sessions, now: now, alive: alive)
             AlarmLog.notePlan(planned, now: now)
             do {
@@ -161,9 +161,12 @@ enum AlarmKitBridge {
         AlarmManager.shared.authorizationState == .denied
     }
 
-    /// 今 iPhone に入っているアラームの id(鳴る前・鳴っている最中)
-    static func aliveIds() -> Set<UUID> {
-        Set(((try? AlarmManager.shared.alarms) ?? []).map(\.id))
+    /// 今 iPhone に入っているアラームの id(鳴る前・鳴っている最中)。
+    /// アラームの係の返事を待つので、裏で聞く(起動のときに画面を固まらせないため)
+    static func aliveIds() async -> Set<UUID> {
+        await Task.detached(priority: .userInitiated) {
+            Set(((try? AlarmManager.shared.alarms) ?? []).map(\.id))
+        }.value
     }
 
     static func requestAuthorization() async -> Bool {
@@ -178,7 +181,7 @@ enum AlarmKitBridge {
     /// 予約を、決めた一覧と同じにする(いらないものは消し、足りないものは足す)
     static func apply(_ planned: [PlannedAlarm]) async throws {
         let manager = AlarmManager.shared
-        let existing = Set(((try? manager.alarms) ?? []).map(\.id))
+        let existing = await aliveIds()
         let wanted = Set(planned.map(\.id))
         for id in existing where !wanted.contains(id) {
             try? manager.stop(id: id)

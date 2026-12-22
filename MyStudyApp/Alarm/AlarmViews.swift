@@ -147,6 +147,8 @@ struct AlarmSettingsView: View {
             .sheet(item: $stopping) { session in
                 AlarmLockView(session: session, allowsCancel: true) { stopping = nil }
             }
+            // 位置情報の許可を調べる(裏で待つので、画面はすぐ出る)
+            .task { await home.prepare() }
             .task {
                 await coordinator.reschedule()
                 logEntries = AlarmLog.entries()
@@ -248,14 +250,14 @@ struct AlarmSettingsView: View {
 
     @ViewBuilder
     private var permissionRows: some View {
-        if !home.hasAlways {
+        if home.isReady && !home.hasAlways {
             VStack(alignment: .leading, spacing: 6) {
                 Label("位置情報を「常に」許可してください(アプリを閉じていても見張るため)", systemImage: "location.slash")
                     .font(.footnote)
                     .foregroundStyle(.orange)
                 HStack {
                     if home.authorization == .notDetermined || home.authorization == .authorizedWhenInUse {
-                        Button("許可する") { home.requestPermission() }
+                        Button("許可する") { Task { await home.requestPermission() } }
                             .buttonStyle(.bordered)
                     }
                     Button("設定アプリを開く") { openSettings() }
@@ -344,7 +346,7 @@ struct AlarmSettingsView: View {
             wakeEnabled = true
         } else {
             leaveEnabled = true
-            home.requestPermission()
+            await home.requestPermission()
             await home.startIfNeeded()
         }
         await coordinator.reschedule()
