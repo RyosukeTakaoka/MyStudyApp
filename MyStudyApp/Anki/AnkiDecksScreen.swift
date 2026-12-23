@@ -111,10 +111,12 @@ struct AnkiDecksScreen: View {
                     Image(systemName: "text.book.closed.fill").foregroundStyle(.orange)
                 }
             }
-            // 勉強中に「あとで調べる」を押したカード
+            // 勉強中に「あとで調べる」を押したカード(説明が入るまで、下の枚数に入らない)
             NavigationLink(value: AnkiLookupRoute()) {
+                let lookups = store.lookupCards
+                let waiting = lookups.filter(\.isWaiting).count
                 Label {
-                    Text("あとで調べる(\(store.lookupCards.count)枚)")
+                    Text("あとで調べる(説明待ち \(waiting)枚・説明あり \(lookups.count - waiting)枚)")
                         .font(.subheadline)
                 } icon: {
                     Image(systemName: "bookmark.fill").foregroundStyle(.blue)

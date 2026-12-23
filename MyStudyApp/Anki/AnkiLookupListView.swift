@@ -3,33 +3,47 @@ import SwiftUI
 struct AnkiLookupRoute: Hashable {}
 
 // 「あとで調べる」の一覧。勉強中に答えを見て「あとで調べたい」としるしをつけたカードを、まとめて見る画面
-// ・答えのボタン(もう一度・良い など)や FSRS には何もしない。しるしをつけ外しするだけ
-// ・調べ終わったら「調べた」で一覧から外す
+// ・「説明待ち」のカードは、説明が入るまで勉強に出ない(残りの枚数にも入らない)。覚え具合・出る日は変えない
+// ・チャットの Claude が解説を書くと「説明が入ったカード」に移り、また出るようになる
+// ・自分で調べ終わったら「調べた」で一覧から外す(すぐ、また出るようになる)
 struct AnkiLookupListView: View {
     let store: AnkiStore
     /// 答えを開いているカード
     @State private var opened: Set<UUID> = []
 
     var body: some View {
+        let entries = store.lookupCards
         List {
-            if store.lookupCards.isEmpty {
+            if entries.isEmpty {
                 ContentUnavailableView {
                     Label("あとで調べるカードはありません", systemImage: "bookmark")
                 } description: {
-                    Text("勉強中に答えを見て「あとで調べる」を押すと、ここに並びます。")
+                    Text("勉強中に答えを見て「あとで調べる」を押すと、ここに並びます。説明が入るまで、そのカードは出ません。")
                 }
             } else {
-                Section {
-                    ForEach(store.lookupCards) { entry in
-                        row(entry.card, markedAt: entry.markedAt)
-                    }
-                } footer: {
-                    Text("調べ終わったら「調べた」を押すか、左にスワイプすると一覧から外れます(カードの予定は変わりません)。")
-                }
+                section("説明待ち(まだ出ません)", entries.filter(\.isWaiting),
+                        footer: "Claude が解説を入れると、また出るようになります。自分で調べ終わったら「調べた」を押すか、左にスワイプしてください。すぐにまた出るようになります。")
+                section("説明が入ったカード(また出ます)", entries.filter { !$0.isWaiting },
+                        footer: "「答えを見る」で解説を読めます。わかったら「調べた」で一覧から外してください。")
             }
         }
         .navigationTitle("あとで調べる")
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    @ViewBuilder
+    private func section(_ title: String, _ entries: [AnkiLookupEntry], footer: String) -> some View {
+        if !entries.isEmpty {
+            Section {
+                ForEach(entries) { entry in
+                    row(entry.card, markedAt: entry.markedAt)
+                }
+            } header: {
+                Text(title)
+            } footer: {
+                Text(footer)
+            }
+        }
     }
 
     private func row(_ card: AnkiCard, markedAt: Date) -> some View {

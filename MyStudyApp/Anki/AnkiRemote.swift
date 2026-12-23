@@ -56,7 +56,7 @@ extension RemoteAPI: AnkiAPI {
     }
 
     func fetchAnkiLookupMarks() async throws -> [AnkiLookupMark] {
-        try await fetchAllRows("anki_lookup_marks", columns: "card_id, created_at", orderBy: "card_id")
+        try await fetchAllRows("anki_lookup_marks", columns: "card_id, created_at, explained_at", orderBy: "card_id")
     }
 
     func setAnkiLookupMarks(_ changes: [AnkiLookupMarkChange]) async throws {

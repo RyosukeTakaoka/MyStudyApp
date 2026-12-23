@@ -377,13 +377,16 @@ struct AnkiStudyView: View {
 
     // MARK: あとで調べる
 
-    /// 「あとで調べる」のしるしをつける・外す(答えのボタンはいつもどおり押す。しるしをつけるだけ)
-    /// つけたカードは、Anki タブの上の「あとで調べる」に並ぶ
+    /// 「あとで調べる」のしるしをつける・外す(答えのボタンはいつもどおり押す)
+    /// つけたカードは、説明が入るまで出ない。Anki タブの上の「あとで調べる」に並ぶ
     private func lookupButton(card: AnkiCard) -> some View {
-        let marked = store.isMarkedForLookup(cardId: card.id)
+        let marked = store.isWaitingForExplanation(cardId: card.id)
         return Button {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             store.setLookup(cardId: card.id, on: !marked)
+            if !marked {
+                showToast(Toast(text: "このあと、説明が入るまで出しません", systemImage: "bookmark.fill", color: .blue))
+            }
         } label: {
             Label(marked ? "あとで調べる ✓" : "あとで調べる",
                   systemImage: marked ? "bookmark.fill" : "bookmark")
