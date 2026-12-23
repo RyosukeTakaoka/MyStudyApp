@@ -92,7 +92,7 @@ struct ItemRow: View {
                     .foregroundStyle(.green)
                     .accessibilityLabel("タイマー中")
             }
-            SubjectTag(subject: item.subject)
+            SubjectTag(subject: item.displaySubject)
         }
         // 文字のない余白の部分も押せるようにする
         .contentShape(Rectangle())
@@ -103,7 +103,7 @@ struct ItemRow: View {
         }
         // VoiceOver(読み上げ)用の説明と操作
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(item.timeRangeText ?? "") \(item.title) \(item.subject) \(ankiText.map { "Anki \($0)" } ?? "")")
+        .accessibilityLabel("\(item.timeRangeText ?? "") \(item.title) \(item.displaySubject) \(ankiText.map { "Anki \($0)" } ?? "")")
         .accessibilityValue(item.done ? "完了" : "未完了")
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { onToggle() }

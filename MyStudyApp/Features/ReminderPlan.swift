@@ -22,7 +22,7 @@ enum ReminderPlan {
                   let fireDate = DayKey.date(dayKey: item.date, minutes: start, calendar: calendar),
                   fireDate > now
             else { return nil }
-            let body = [item.timeRangeText, item.subject].compactMap { $0 }.joined(separator: " ・ ")
+            let body = [item.timeRangeText, item.displaySubject].compactMap { $0 }.joined(separator: " ・ ")
             return Reminder(id: idPrefix + item.id.uuidString, fireDate: fireDate, title: item.title, body: body)
         }
         return Array(reminders.sorted { $0.fireDate < $1.fireDate }.prefix(limit))

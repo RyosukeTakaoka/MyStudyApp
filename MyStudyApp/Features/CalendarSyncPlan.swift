@@ -64,7 +64,7 @@ enum CalendarSyncPlan {
             // 終わりの時刻がない予定(例: 起きる 6:30)は、15分の予定として書き出す
             let end = item.endMinutes.flatMap { DayKey.date(dayKey: item.date, minutes: $0, calendar: calendar) }
                 ?? start.addingTimeInterval(15 * 60)
-            let title = (item.done ? "✓ " : "") + "\(item.title)(\(item.subject))"
+            let title = (item.done ? "✓ " : "") + "\(item.title)(\(item.displaySubject))"
             return CalendarEventDraft(itemId: item.id, title: title, start: start, end: end, notes: notes(for: item))
         }
     }

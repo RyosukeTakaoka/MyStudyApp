@@ -21,7 +21,7 @@ struct ItemDraft: Equatable {
     /// 直す前の種類と枚数(変えていなければ、そのまま残す。nil = サーバーが題名から決める)
     private var originalAnkiTargets: [AnkiPlanTarget]?
 
-    static let standardSubjects = ["鑑定理論", "行政法規", "民法", "経済", "会計", "学校", "授業", "その他", "生活"]
+    static let standardSubjects = ["鑑定理論", "行政法規", "民法", "経済", "会計", "学校", "授業", "その他", "生活", "睡眠"]
 
     /// 科目の選択肢(いつもの科目 + 今の科目がそれ以外なら、それも)
     static func subjects(including current: String) -> [String] {
@@ -42,7 +42,7 @@ struct ItemDraft: Equatable {
         date = item.date
         isBlock = item.isBlock
         title = item.title
-        subject = item.subject
+        subject = item.displaySubject   // 一覧に出ている科目と同じものを選んでおく
         note = item.note ?? ""
         let startMinutes = item.startMinutes ?? 9 * 60
         start = DayKey.date(dayKey: item.date, minutes: startMinutes) ?? Date()

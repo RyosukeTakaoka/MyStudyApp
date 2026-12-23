@@ -144,7 +144,9 @@ private struct SmallTimerView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Label(timer.isPaused ? "一時停止中" : "勉強中", systemImage: "timer")
+                Label(timer.isPaused ? "一時停止中"
+                      : (StudyKind.isSleep(subject: timer.subject, title: timer.title) ? "睡眠中" : "勉強中"),
+                      systemImage: "timer")
                     .font(.caption2.bold())
                     .foregroundStyle(timer.isPaused ? Color.orange : Color.accentColor)
                 Spacer(minLength: 0)

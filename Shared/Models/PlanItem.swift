@@ -96,6 +96,9 @@ extension PlanItem {
     /// 勉強の予定か(食事・睡眠・移動などは false)。集中モードと自動タイマーは勉強の予定だけで動く
     var isStudy: Bool { StudyKind.isStudy(subject: subject, title: title) }
 
+    /// 画面に出す科目(「生活」で入っている仮眠などは「睡眠」にする)
+    var displaySubject: String { StudyKind.displaySubject(subject: subject, title: title) }
+
     /// 開始時刻を「0時からの分数」で表したもの(16:30 → 990)
     var startMinutes: Int? { TimeOfDay.minutes(from: startTime) }
 
@@ -145,7 +148,7 @@ enum TimeOfDay {
 }
 
 /// 勉強の予定か、生活の予定(食事・睡眠・移動など)かを見分ける決まり。
-/// 1. 科目が「生活」「授業」などなら → 勉強ではない(「授業」は題名に Anki などがあっても勉強にしない。授業中の内職を数えないため)
+/// 1. 科目が「生活」「睡眠」「授業」などなら → 勉強ではない(「授業」は題名に Anki などがあっても勉強にしない。授業中の内職を数えないため)
 /// 1.5 学校の授業(「学校」「学校(答案返却)」など)・「授業」「プログラミング」の予定 → 勉強ではない(題名に Anki・復習などがあれば勉強)
 /// 2. 科目が勉強の科目(鑑定理論・民法・学校など)なら → 勉強(「夕食を食べながら Anki」も勉強)
 /// 3. 科目が「その他」や空のときだけ、題名に「食事・風呂・睡眠・移動…」などがあれば勉強ではない
@@ -155,6 +158,12 @@ enum StudyKind {
     static let nonStudySubjects: Set<String> = ["生活", "授業", "食事", "休憩", "睡眠", "移動", "自由", "風呂", "家事", "離脱"]
     /// 学校の授業の科目
     static let classSubject = "授業"
+    /// 睡眠の科目(夜の睡眠・仮眠)。勉強ではないが、食事・シャワーなどの「生活」とも分けて出す
+    static let sleepSubject = "睡眠"
+    /// 科目が「生活」「その他」や空のとき、題名がこの言葉で始まれば睡眠
+    static let sleepWords = ["睡眠", "仮眠", "昼寝", "就寝", "寝る"]
+    /// 題名にこれがあれば睡眠にしない(「寝る準備」「寝る前の音読」など、まだ寝ていない予定)
+    static let notSleepWords = ["準備", "用意", "支度", "前"]
     /// 勉強の科目(この科目なら、題名に「夕食」などがあっても勉強)
     static let studySubjects: Set<String> = ["鑑定理論", "行政法規", "民法", "経済", "会計", "学校"]
     /// 科目が「その他」や空のときに見る、生活の言葉
@@ -183,6 +192,24 @@ enum StudyKind {
         if (subject ?? "").trimmingCharacters(in: .whitespaces) == classSubject { return true }
         if studyWords.contains(where: { title.contains($0) }) { return false }
         return isSchoolClass(title) || title.contains("授業")
+    }
+
+    /// 寝ている時間か(夜の睡眠・仮眠)。
+    /// 前は睡眠も科目「生活」で記録していたので、科目が「生活」「その他」や空なら題名でも見分ける
+    /// (前の日の円グラフでも、睡眠が「生活」とは別に出るように)。
+    /// 「起きる」「寝る準備」「ふりかえり→寝る」は、寝ている時間ではないので入れない
+    static func isSleep(subject: String?, title: String) -> Bool {
+        let subject = (subject ?? "").trimmingCharacters(in: .whitespaces)
+        if subject == sleepSubject { return true }
+        guard ["生活", "その他", ""].contains(subject) else { return false }
+        let title = title.trimmingCharacters(in: .whitespaces)
+        return sleepWords.contains(where: { title.hasPrefix($0) })
+            && !(notSleepWords + studyWords).contains(where: { title.contains($0) })
+    }
+
+    /// 画面に出す科目。寝ている時間は「睡眠」、ほかは元の科目のまま
+    static func displaySubject(subject: String, title: String) -> String {
+        isSleep(subject: subject, title: title) ? sleepSubject : subject
     }
 
     static func isStudy(subject: String?, title: String) -> Bool {

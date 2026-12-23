@@ -47,7 +47,7 @@ struct DayTimeline: Equatable {
             .compactMap { item -> TimelineSegment? in
                 guard let start = item.startMinutes, let end = item.endMinutes, end > start else { return nil }
                 return TimelineSegment(id: item.id, startMinute: Double(start), endMinute: Double(end),
-                                       title: item.title, subject: item.subject, lane: 0)
+                                       title: item.title, subject: item.displaySubject, lane: 0)
             }
             .sorted { ($0.startMinute, $0.endMinute) < ($1.startMinute, $1.endMinute) }
     }
@@ -69,7 +69,9 @@ struct DayTimeline: Equatable {
             let startMinute = start.timeIntervalSince(dayStart) / 60
             let endMinute = end.timeIntervalSince(dayStart) / 60
             guard endMinute - startMinute >= 0.5 else { continue }   // 30秒未満は描かない
-            pieces.append((session.id, startMinute, endMinute, session.title, session.subject, session.itemId))
+            pieces.append((session.id, startMinute, endMinute, session.title,
+                           // 前の記録は睡眠も「生活」で入っているので、ここで「睡眠」に分ける
+                           StudyKind.displaySubject(subject: session.subject, title: session.title), session.itemId))
         }
         pieces.sort { ($0.start, $0.end) < ($1.start, $1.end) }
 
@@ -110,7 +112,9 @@ struct DayTimeline: Equatable {
         // 科目ごとの合計(多い順)
         // 勉強の科目は科目ごとに。生活の時間(「その他」の夕食などもふくむ)は、最後に「生活」1行にまとめる
         var bySubject: [String: Double] = [:]
+        // 夜の睡眠・仮眠は「生活」に混ぜず、「睡眠」1行にする
         var lifeMinutes = 0.0
+        var sleepMinutes = 0.0
         var classMinutes = 0.0
         for piece in pieces where piece.subject != DayTimeline.awaySubject {
             // 離脱は「生活」には入れない(円グラフの下に、別の行で合計を出す)
@@ -119,6 +123,8 @@ struct DayTimeline: Equatable {
             } else if StudyKind.isClass(subject: piece.subject, title: piece.title) {
                 // 学校の授業は、生活とは別の 1 行にする
                 classMinutes += piece.end - piece.start
+            } else if StudyKind.isSleep(subject: piece.subject, title: piece.title) {
+                sleepMinutes += piece.end - piece.start
             } else {
                 lifeMinutes += piece.end - piece.start
             }
@@ -132,6 +138,9 @@ struct DayTimeline: Equatable {
         }
         if Int(lifeMinutes.rounded()) > 0 {
             subjectTotals.append(SubjectTotal(subject: "生活", minutes: Int(lifeMinutes.rounded()), isStudy: false))
+        }
+        if Int(sleepMinutes.rounded()) > 0 {
+            subjectTotals.append(SubjectTotal(subject: StudyKind.sleepSubject, minutes: Int(sleepMinutes.rounded()), isStudy: false))
         }
 
         return DayTimeline(segments: segments, planSegments: planSegments(items: plans, dayKey: dayKey),

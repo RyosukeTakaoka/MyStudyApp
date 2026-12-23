@@ -54,7 +54,9 @@ private struct LiveActivityLockView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Label(state.pausedElapsed == nil ? "勉強中" : "一時停止中",
+                Label(state.pausedElapsed == nil
+                        ? (StudyKind.isSleep(subject: state.subject, title: state.title) ? "睡眠中" : "勉強中")
+                        : "一時停止中",
                       systemImage: state.pausedElapsed == nil ? "timer" : "pause.fill")
                     .font(.caption.bold())
                 Spacer()
