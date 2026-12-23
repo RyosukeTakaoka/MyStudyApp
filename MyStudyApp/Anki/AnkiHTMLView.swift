@@ -4,6 +4,10 @@ import WebKit
 // カードの表・裏(HTML)を、Anki と同じように表示する部品。
 // 中身の高さに合わせて、自分の高さを変えます(スクロールは外側の画面で行う)。
 //
+// 高さは、横幅が決まってから測る。一覧(LazyVStack)では、画面に出る前に横幅 0 のまま読みこみが終わることがあり、
+// そのまま測ると 1 行 1 文字に折り返した、とても長い高さになって、カードの下に大きな空白が残る。
+// そのため、横幅 0 で測った高さは使わず、横幅が変わったときと、中身の大きさが変わったときに測り直す。
+//
 // 「今日覚えるカード」の穴抜きでは、次の 2 つも使う:
 //   script  … ページの見た目だけを変える JavaScript(穴の開け閉め・★)。html が同じなら読みこみ直さず、これだけ実行する
 //   onCloze … ankicloze:// のリンク(穴)を押したときに呼ぶ。Safari には飛ばさない
@@ -29,7 +33,12 @@ struct AnkiHTMLView: UIViewRepresentable {
             // 弱い参照で包む(WebView と Coordinator がおたがいを持ち続けないように)
             config.userContentController.add(WeakMessageHandler(context.coordinator), name: AnkiAnswerHighlight.messageName)
         }
+        config.userContentController.add(WeakMessageHandler(context.coordinator), name: AnkiHTMLPage.heightMessageName)
         let web = AnkiWebView(frame: .zero, configuration: config)
+        web.onWidthChange = { [weak web, weak coordinator = context.coordinator] in
+            guard let web else { return }
+            coordinator?.widthChanged(in: web)
+        }
         web.isOpaque = false
         web.backgroundColor = .clear
         web.scrollView.isScrollEnabled = false
@@ -50,6 +59,7 @@ struct AnkiHTMLView: UIViewRepresentable {
         if coordinator.loaded != html {
             coordinator.loaded = html
             coordinator.applied = script
+            coordinator.isLoaded = false
             // 最初の見た目(閉じた穴など)は、ページの中で先に決める(読みこみ途中に答えが見えないように)
             let first = script.map { "<script>\($0)</script>" } ?? ""
             web.loadHTMLString(AnkiHTMLPage.page(html + first, fontSize: fontSize), baseURL: nil)
@@ -61,6 +71,7 @@ struct AnkiHTMLView: UIViewRepresentable {
 
     static func dismantleUIView(_ web: WKWebView, coordinator: Coordinator) {
         web.configuration.userContentController.removeScriptMessageHandler(forName: AnkiAnswerHighlight.messageName)
+        web.configuration.userContentController.removeScriptMessageHandler(forName: AnkiHTMLPage.heightMessageName)
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
@@ -68,11 +79,17 @@ struct AnkiHTMLView: UIViewRepresentable {
         var loaded: String?
         var script: String?
         var applied: String?
+        /// いまの html の読みこみが終わったか(終わる前は、前のページや空のページを測ってしまうので測らない)
+        var isLoaded = false
         var onCloze: ((URL) -> Void)?
         var onSelection: ((AnkiClozeWord?) -> Void)?
 
-        /// 答えの中で選んだところ(JavaScript から)
+        /// 中身の高さ・答えの中で選んだところ(JavaScript から)
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            if message.name == AnkiHTMLPage.heightMessageName {
+                if isLoaded, let web = message.webView { setHeight(message.body, in: web) }
+                return
+            }
             guard message.name == AnkiAnswerHighlight.messageName else { return }
             let body = message.body as? [String: Any]
             if let word = body?["word"] as? String, !word.isEmpty {
@@ -85,7 +102,9 @@ struct AnkiHTMLView: UIViewRepresentable {
 
         init(height: Binding<CGFloat>) { self.height = height }
 
-        private func setHeight(_ value: Any?) {
+        private func setHeight(_ value: Any?, in webView: WKWebView) {
+            // 横幅が決まる前に測った高さは使わない(決まったときに widthChanged で測り直す)
+            guard webView.bounds.width > 0 else { return }
             let h: CGFloat? = (value as? NSNumber).map { CGFloat($0.doubleValue) } ?? (value as? CGFloat)
             guard let h, h > 0 else { return }
             DispatchQueue.main.async { [height] in
@@ -93,27 +112,41 @@ struct AnkiHTMLView: UIViewRepresentable {
             }
         }
 
+        private func measure(_ webView: WKWebView) {
+            webView.evaluateJavaScript(AnkiHTMLPage.measureJS) { [weak self, weak webView] value, _ in
+                guard let webView else { return }
+                self?.setHeight(value, in: webView)
+            }
+        }
+
+        /// 横幅が変わったら折り返しも変わるので、高さを測り直す
+        func widthChanged(in webView: WKWebView) {
+            if isLoaded { measure(webView) }
+        }
+
         /// 見た目を変える JavaScript を実行して、そのあとの高さを測り直す(読みこみ直しはしない)
         func run(_ script: String, in webView: WKWebView) {
-            webView.evaluateJavaScript(script + ";\n" + AnkiHTMLPage.measureJS) { [weak self] value, _ in
-                self?.setHeight(value)
+            webView.evaluateJavaScript(script + ";\n" + AnkiHTMLPage.measureJS) { [weak self, weak webView] value, _ in
+                guard let webView else { return }
+                self?.setHeight(value, in: webView)
             }
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            isLoaded = true
             // 読みこみ中に見た目が変わっていたら、いまの見た目にそろえる
             if let script, script != applied {
                 applied = script
                 run(script, in: webView)
             } else {
-                webView.evaluateJavaScript(AnkiHTMLPage.measureJS) { [weak self] value, _ in self?.setHeight(value) }
+                measure(webView)
             }
             // 数式の文字(フォント)を読み終えると高さが少し変わるので、読み終えたあとにもう一度測る
             webView.callAsyncJavaScript(
                 "await document.fonts.ready; return " + AnkiHTMLPage.measureJS + ";",
                 arguments: [:], in: nil, in: .page
-            ) { [weak self] result in
-                if case .success(let value) = result { self?.setHeight(value) }
+            ) { [weak self, weak webView] result in
+                if case .success(let value) = result, let webView { self?.setHeight(value, in: webView) }
             }
         }
 
@@ -133,9 +166,18 @@ struct AnkiHTMLView: UIViewRepresentable {
     }
 }
 
-/// 文字を選んだときのメニューに「ハイライト」を足した WebView
+/// 文字を選んだときのメニューに「ハイライト」を足し、横幅が変わったことを知らせる WebView
 final class AnkiWebView: WKWebView {
     var highlightMenu: (() -> Void)?
+    var onWidthChange: (() -> Void)?
+    private var lastWidth: CGFloat = 0
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard abs(bounds.width - lastWidth) > 0.5 else { return }
+        lastWidth = bounds.width
+        onWidthChange?()
+    }
 
     override func buildMenu(with builder: UIMenuBuilder) {
         super.buildMenu(with: builder)

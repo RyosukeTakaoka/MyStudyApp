@@ -32,7 +32,7 @@ enum AnkiHTMLPage {
           .katex-display { margin: 0.5em 0; overflow-x: auto; overflow-y: hidden; padding: 2px 0; }
           \(AnkiClozeHTML.css)
           \(AnkiAnswerHighlight.css)
-        </style>\(hasMath ? AnkiMath.headHTML : "")</head><body><div id="ankiwrap">\(body)</div>\(hasMath ? AnkiMath.renderScript : "")</body></html>
+        </style>\(hasMath ? AnkiMath.headHTML : "")</head><body><div id="ankiwrap">\(body)</div>\(hasMath ? AnkiMath.renderScript : "")<script>\(watchHeightJS)</script></body></html>
         """
     }
 
@@ -40,6 +40,16 @@ enum AnkiHTMLPage {
     static let measureJS = """
     (function(){ var w = document.getElementById('ankiwrap');
       return w ? Math.ceil(w.getBoundingClientRect().bottom) + 4 : document.documentElement.scrollHeight; })()
+    """
+
+    static let heightMessageName = "ankiHeight"
+
+    /// 中身の箱の大きさが変わるたびに(横幅が決まった・数式が形になったなど)、測り直した高さをアプリに知らせる JavaScript
+    static let watchHeightJS = """
+    (function(){ var w = document.getElementById('ankiwrap');
+      var h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.\(heightMessageName);
+      if (!w || !h || !window.ResizeObserver) return;
+      new ResizeObserver(function(){ h.postMessage(\(measureJS)); }).observe(w); })();
     """
 }
 
