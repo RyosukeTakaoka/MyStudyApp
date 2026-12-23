@@ -6,9 +6,12 @@ import Foundation
 /// カードの HTML を、文字の大きさ・色・ダークモードをそろえた 1 ページにする
 enum AnkiHTMLPage {
     /// 文字の大きさ・色・ダークモードをそろえた 1 ページにする。
-    /// 数式(\( … \) など)があるときだけ、KaTeX を入れて式の形で見せる
+    /// 数式(\( … \) など)があるときだけ、KaTeX を入れて式の形で見せる。
+    /// 前提・条文の枠(AnkiPremise)があるときは、覚えておいた開け閉めにそろえる
     static func page(_ body: String, fontSize: CGFloat? = nil) -> String {
         let hasMath = AnkiMath.contains(body)
+        let premiseScript = AnkiPremise.contains(body)
+            ? "<script>\(AnkiPremise.script(closed: AnkiPremise.closedKinds))</script>" : ""
         let size = Int((fontSize ?? 18).rounded())
         return """
         <!doctype html><html><head><meta charset="utf-8">
@@ -32,7 +35,8 @@ enum AnkiHTMLPage {
           .katex-display { margin: 0.5em 0; overflow-x: auto; overflow-y: hidden; padding: 2px 0; }
           \(AnkiClozeHTML.css)
           \(AnkiAnswerHighlight.css)
-        </style>\(hasMath ? AnkiMath.headHTML : "")</head><body><div id="ankiwrap">\(body)</div>\(hasMath ? AnkiMath.renderScript : "")<script>\(watchHeightJS)</script></body></html>
+          \(AnkiPremise.css)
+        </style>\(hasMath ? AnkiMath.headHTML : "")</head><body><div id="ankiwrap">\(body)</div>\(premiseScript)\(hasMath ? AnkiMath.renderScript : "")<script>\(watchHeightJS)</script></body></html>
         """
     }
 
