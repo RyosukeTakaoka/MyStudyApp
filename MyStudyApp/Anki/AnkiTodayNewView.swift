@@ -54,12 +54,13 @@ struct AnkiTodayNewView: View {
     @State private var done: Set<UUID> = []
     @State private var revealed: [UUID: Set<Int>] = [:]
     @State private var showDone = false
+    // しぼり込みは、画面を閉じても、アプリを終わらせても残るように、この端末に記憶する(ほかの端末とは共有しない)
     /// nil = 全部、それ以外はその種類だけ出す
-    @State private var filter: AnkiQueue.TodayKind?
+    @AppStorage("anki.today.kind") private var filter: AnkiQueue.TodayKind?
     /// nil = 全科目、それ以外はその科目(いちばん上のデッキ)だけ出す
-    @State private var subjectFilter: String?
+    @AppStorage("anki.today.subject") private var subjectFilter: String?
     /// true なら、★(苦手マーク)のあるカードだけ出す
-    @State private var onlyMarked = false
+    @AppStorage("anki.today.onlyMarked") private var onlyMarked = false
     /// true なら、Anki で今日の分がもう終わったカード(今日答えて、今日はもう出ない)を出さない
     @AppStorage("anki.today.hideFinished") private var hideFinished = false
     /// Anki で今日の分がもう終わったカード(画面を開いたときに数える)
@@ -82,10 +83,18 @@ struct AnkiTodayNewView: View {
     private var baseItems: [Item] {
         hideFinished ? items.filter { !finishedInAnki.contains($0.id) } : items
     }
-    /// 科目の一覧(出てくる順)
+    /// 科目の一覧(出てくる順)。記憶している科目は、今日のカードが無くても「0」で出す(何を選んでいるか分かるように)
     private var subjects: [String] {
         var seen = Set<String>()
-        return items.map(\.subject).filter { seen.insert($0).inserted }
+        return (items.map(\.subject) + [subjectFilter].compactMap { $0 }).filter { seen.insert($0).inserted }
+    }
+    private var isFiltering: Bool { filter != nil || subjectFilter != nil || onlyMarked || hideFinished }
+
+    private func clearFilters() {
+        filter = nil
+        subjectFilter = nil
+        onlyMarked = false
+        hideFinished = false
     }
     private var pending: [Item] { shownItems.filter { !done.contains($0.id) } }
     private var finished: [Item] { shownItems.filter { done.contains($0.id) } }
@@ -108,6 +117,16 @@ struct AnkiTodayNewView: View {
                     ContentUnavailableView("今日出るカードはありません",
                                            systemImage: "checkmark.seal",
                                            description: Text("新規も復習も、今日の分はありません。"))
+                } else if shownItems.isEmpty {
+                    // 前に選んだしぼり込みが残っていて、今日は当てはまるカードが無いとき
+                    ContentUnavailableView {
+                        Label("当てはまるカードはありません", systemImage: "line.3.horizontal.decrease.circle")
+                    } description: {
+                        Text("しぼり込み「\(filterLabel)」に当てはまるカードは、今はありません。")
+                    } actions: {
+                        Button("しぼり込みを外す") { clearFilters() }
+                            .buttonStyle(.bordered)
+                    }
                 }
                 ForEach(pending) { item in cardView(item) }
                 if !finished.isEmpty {
@@ -198,8 +217,8 @@ struct AnkiTodayNewView: View {
                         }
                     }
                 } label: {
-                    Label(filterLabel, systemImage: filter == nil && subjectFilter == nil && !onlyMarked && !hideFinished
-                          ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+                    Label(filterLabel, systemImage: isFiltering
+                          ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
                         .font(.subheadline.weight(.semibold))
                 }
             }
