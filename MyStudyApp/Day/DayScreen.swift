@@ -332,7 +332,7 @@ struct DayScreen: View {
 
     // MARK: - 仮眠の記録
 
-    /// 仮眠アラームで寝ていた時間(始めた〜止めた)を、タイマーの記録として残す(円グラフに「生活」の色で出る)。
+    /// 仮眠アラームで寝ていた時間(始めた〜止めた)を、タイマーの記録として残す(円グラフに「睡眠」の色で出る)。
     /// その時間帯に「仮眠」「昼寝」の予定があれば、その予定の記録にする
     static func recordNap(from start: Date, to end: Date, store: DayStore) {
         let dayKey = DayKey.today(now: start)
@@ -345,7 +345,7 @@ struct DayScreen: View {
         }
         store.recordSession(StudySession(
             itemId: match?.id ?? UUID(), itemDate: match?.date ?? dayKey,
-            title: match?.title ?? "仮眠", subject: match?.subject ?? "生活",
+            title: match?.title ?? "仮眠", subject: StudyKind.sleepSubject,
             startedAt: start, endedAt: end, endReason: "stop"))
     }
 
@@ -586,12 +586,14 @@ struct DayScreen: View {
                         .font(.caption.bold())
                         .foregroundStyle(.orange)
                 } else {
-                    Label(running.isAuto ? "勉強中(自動)" : "勉強中", systemImage: "timer")
+                    let isSleep = StudyKind.isSleep(subject: running.subject, title: running.title)
+                    Label(isSleep ? "睡眠中" : (running.isAuto ? "勉強中(自動)" : "勉強中"),
+                          systemImage: isSleep ? "bed.double.fill" : "timer")
                         .font(.caption.bold())
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                SubjectTag(subject: running.subject)
+                SubjectTag(subject: StudyKind.displaySubject(subject: running.subject, title: running.title))
             }
             Text(running.title)
                 .font(.title3.bold())
@@ -653,7 +655,7 @@ struct DayScreen: View {
         let running = RunningTimer(
             itemId: item.id,
             title: item.title,
-            subject: item.subject,
+            subject: item.displaySubject,   // 「仮眠」が「生活」で入っていても、記録は「睡眠」にする
             startedAt: Date(),
             plannedEnd: plannedEnd,
             isAuto: isAuto,

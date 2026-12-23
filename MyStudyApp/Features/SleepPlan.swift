@@ -67,7 +67,7 @@ struct SleepPlan: Codable, Equatable, Identifiable, Sendable {
         return PlanItem(
             id: id, date: night, kind: "block",
             startTime: String(format: "%02d:%02d:00", startMinutes / 60, startMinutes % 60), endTime: nil,
-            title: "睡眠", subject: "生活", sortOrder: 0, source: PlanItem.sleepSource,
+            title: "睡眠", subject: StudyKind.sleepSubject, sortOrder: 0, source: PlanItem.sleepSource,
             done: false, doneAt: nil, actualMinutes: actualMinutes, note: noteParts.joined(separator: "\n")
         )
     }

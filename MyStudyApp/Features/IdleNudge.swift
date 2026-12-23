@@ -21,10 +21,10 @@ enum IdleRules {
         return !restWords.contains(where: { item.title.contains($0) })
     }
 
-    /// 知らせてはいけない予定か(ごはん・休憩・科目「生活」)
+    /// 知らせてはいけない予定か(ごはん・休憩・科目「生活」「睡眠」)
     static func isRestBlock(_ item: PlanItem) -> Bool {
         guard item.isBlock, !item.isSleep, item.startMinutes != nil else { return false }
-        return item.subject == "生活" || restWords.contains(where: { item.title.contains($0) })
+        return ["生活", StudyKind.sleepSubject].contains(item.displaySubject) || restWords.contains(where: { item.title.contains($0) })
     }
 }
 
