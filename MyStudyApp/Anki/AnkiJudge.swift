@@ -171,7 +171,7 @@ enum AnkiHTML {
 
     static func plain(_ html: String) -> String {
         var s = html
-        for tag in ["<br>", "<br/>", "<br />", "</div>", "</p>", "</li>", "<hr>"] {
+        for tag in ["<br>", "<br/>", "<br />", "</div>", "</p>", "</li>", "<hr>", "</summary>", "</details>"] {
             s = s.replacingOccurrences(of: tag, with: "\n", options: .caseInsensitive)
         }
         s = s.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)

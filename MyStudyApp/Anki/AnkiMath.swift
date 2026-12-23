@@ -14,10 +14,10 @@ enum AnkiMath {
         html.contains(#"\("#) || html.contains(#"\["#) || html.contains("$$")
     }
 
-    /// 文字だけにすると形がくずれるもの(数式・表・画像)があるか。あるときだけ WebView で見せる(軽くするため)
+    /// 文字だけにすると形がくずれるもの(数式・表・画像・折りたためる前提や条文)があるか。あるときだけ WebView で見せる(軽くするため)
     static func needsWebView(_ html: String) -> Bool {
         contains(html) || html.range(of: "<table", options: .caseInsensitive) != nil
-            || html.range(of: "<img", options: .caseInsensitive) != nil
+            || html.range(of: "<img", options: .caseInsensitive) != nil || AnkiPremise.contains(html)
     }
 
     /// 式が数式の印で始まっているか(\( \[ $$)

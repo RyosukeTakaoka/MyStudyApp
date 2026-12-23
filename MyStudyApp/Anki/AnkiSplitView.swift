@@ -6,6 +6,7 @@ import UIKit
 // ・親の裏の答え(📝 メモより上だけ)を出す。指でなぞって範囲を選び、「選んだところを子カードにする」
 //   続けて次の範囲も選べる(選んだところは黄色になる)
 // ・子の表の初期値: 「親の表(1/3)」。2 枚目からは「前のカードの終わり: … → 続きは?」。作る前に直せる
+//   親の表に「前提・条文」の枠があれば、同じ枠が子にもつく(文字だけの入力欄には出さない)
 // ・子の裏: 選んだ文そのまま(太字・下線・色は残す)
 // ・子のキーワード: 親のキーワードのうち、選んだ文に入っているもの
 // ・前に分けたカード(12/12〜14 の下書き)があれば、それを子として使うこともできる
@@ -170,6 +171,11 @@ struct AnkiSplitView: View {
                     parts[index].frontEdited = true
                 }), axis: .vertical)
                 .textFieldStyle(.roundedBorder)
+            if !AnkiPremise.split(note?.front ?? "").premise.isEmpty {
+                Text("前提・条文の枠は、このカードと同じものがつきます。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             Text("裏").font(.caption).foregroundStyle(.secondary)
             Text(part.backPlain)
                 .font(.callout)
@@ -239,7 +245,7 @@ struct AnkiSplitView: View {
         let made = parts.enumerated().map { i, part in
             AnkiChildPart(
                 cardId: UUID(), noteId: UUID(), childOrder: start + i + 1,
-                front: AnkiFamily.html(fromPlain: part.front), back: part.backHTML,
+                front: AnkiFamily.front(fromPlain: part.front, parentFront: note?.front ?? ""), back: part.backHTML,
                 keywords: AnkiFamily.keywords(from: parentKeywords, inBack: part.backHTML).map {
                     AnkiChildKeyword(text: $0.text, aliases: $0.aliases, match: $0.match, required: $0.required)
                 })

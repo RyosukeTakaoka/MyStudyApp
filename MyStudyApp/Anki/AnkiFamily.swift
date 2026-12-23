@@ -136,9 +136,10 @@ enum AnkiFamily {
     // MARK: 子カードを作るときの初期値
 
     /// 子の表の初期値(文字だけ。改行あり)。1 枚目は「親の表(1/3)」、
-    /// 2 枚目からは「前のカードの終わり: … → 続きは?」もつける(本人が前から使っている分け方)
+    /// 2 枚目からは「前のカードの終わり: … → 続きは?」もつける(本人が前から使っている分け方)。
+    /// 親の表の「前提・条文」の枠は、ここには入れない(作るときに front(fromPlain:parentFront:) で、枠のままつける)
     static func defaultFront(parentFront: String, number: Int, total: Int, previousBack: String?) -> String {
-        let title = AnkiHTML.plain(parentFront).replacingOccurrences(of: "\n", with: " ")
+        let title = AnkiHTML.plain(AnkiPremise.split(parentFront).question)
         var front = "\(title)(\(number)/\(total))"
         if number > 1, let previousBack {
             let tail = lastSentences(AnkiHTML.plain(previousBack))
@@ -147,6 +148,13 @@ enum AnkiFamily {
             }
         }
         return front
+    }
+
+    /// 子の表(HTML)。書いた文のあとに、親の「前提・条文」の枠を同じ形でつける(文字だけにすると読みにくいため)
+    static func front(fromPlain text: String, parentFront: String) -> String {
+        let premise = AnkiPremise.split(parentFront).premise
+        let question = html(fromPlain: text)
+        return premise.isEmpty ? question : "<div>\(question)</div>\(premise)"
     }
 
     /// 文字だけの表を HTML にする(改行は <br>)

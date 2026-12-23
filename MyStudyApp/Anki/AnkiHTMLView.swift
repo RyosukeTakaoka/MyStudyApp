@@ -34,6 +34,7 @@ struct AnkiHTMLView: UIViewRepresentable {
             config.userContentController.add(WeakMessageHandler(context.coordinator), name: AnkiAnswerHighlight.messageName)
         }
         config.userContentController.add(WeakMessageHandler(context.coordinator), name: AnkiHTMLPage.heightMessageName)
+        config.userContentController.add(WeakMessageHandler(context.coordinator), name: AnkiPremise.messageName)
         let web = AnkiWebView(frame: .zero, configuration: config)
         web.onWidthChange = { [weak web, weak coordinator = context.coordinator] in
             guard let web else { return }
@@ -72,6 +73,7 @@ struct AnkiHTMLView: UIViewRepresentable {
     static func dismantleUIView(_ web: WKWebView, coordinator: Coordinator) {
         web.configuration.userContentController.removeScriptMessageHandler(forName: AnkiAnswerHighlight.messageName)
         web.configuration.userContentController.removeScriptMessageHandler(forName: AnkiHTMLPage.heightMessageName)
+        web.configuration.userContentController.removeScriptMessageHandler(forName: AnkiPremise.messageName)
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
@@ -84,10 +86,17 @@ struct AnkiHTMLView: UIViewRepresentable {
         var onCloze: ((URL) -> Void)?
         var onSelection: ((AnkiClozeWord?) -> Void)?
 
-        /// 中身の高さ・答えの中で選んだところ(JavaScript から)
+        /// 中身の高さ・前提や条文の開け閉め・答えの中で選んだところ(JavaScript から)
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
             if message.name == AnkiHTMLPage.heightMessageName {
                 if isLoaded, let web = message.webView { setHeight(message.body, in: web) }
+                return
+            }
+            if message.name == AnkiPremise.messageName {
+                let body = message.body as? [String: Any]
+                if let kind = body?["kind"] as? String, let closed = body?["closed"] as? Bool {
+                    AnkiPremise.setClosed(closed, kind: kind)
+                }
                 return
             }
             guard message.name == AnkiAnswerHighlight.messageName else { return }
