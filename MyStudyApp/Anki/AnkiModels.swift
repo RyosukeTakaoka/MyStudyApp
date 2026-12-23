@@ -141,6 +141,8 @@ struct AnkiDeck: Codable, Equatable, Identifiable, Sendable {
 
     /// 名前の最後の部分(画面に出す名前)
     var shortName: String { name.components(separatedBy: "::").last ?? name }
+    /// 上のデッキから子デッキまでの名前(「論点 › 流れ › マスター問題集」)。カードがどこに入っているかを出すとき
+    var pathText: String { name.components(separatedBy: "::").joined(separator: " › ") }
     /// 親デッキの名前(いちばん上なら nil)
     var parentName: String? {
         let parts = name.components(separatedBy: "::")
