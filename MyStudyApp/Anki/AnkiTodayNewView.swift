@@ -28,7 +28,7 @@ struct AnkiTodayNewView: View {
     struct Item: Identifiable {
         let id: UUID          // カードの id
         let noteId: UUID      // ★ はノートの言葉につける
-        let deckName: String
+        let deckPath: String  // 子デッキまでの名前(「論点 › 流れ › マスター問題集」)
         let front: String     // 表(文字だけ)
         let frontHTML: String // 表(HTML)。数式・表・画像があるときはこちらを WebView で出す
         let back: String      // 裏の答え(文字だけ。メモは入れない)
@@ -275,10 +275,6 @@ struct AnkiTodayNewView: View {
                     .padding(.horizontal, 6).padding(.vertical, 2)
                     .background(Capsule().fill(Self.color(item.kind).opacity(0.18)))
                     .foregroundStyle(Self.color(item.kind))
-                Text(item.deckName)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
                 if item.isLong {
                     Text("長い")
                         .font(.caption2.weight(.bold))
@@ -310,6 +306,11 @@ struct AnkiTodayNewView: View {
                     .buttonStyle(.borderless)
                 }
             }
+            // どのデッキのカードか(「論点 › 流れ › …」。長いので問題文のすぐ上に 1 行とる)
+            Label(item.deckPath, systemImage: "folder")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             if item.frontNeedsWeb {
                 // 数式・表・画像のある表は、HTML のまま(太字の見出しらしさは残す)
                 AnkiCardHTML(html: "<div style=\"font-weight:600\">\(item.frontHTML)</div>", fontSize: Self.bodySize)
@@ -591,7 +592,7 @@ struct AnkiTodayNewView: View {
         let key = AnkiDay.key(of: queue.now)
         dayKey = key
         let notes = Dictionary(store.snapshot.notes.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        let deckNames = Dictionary(store.snapshot.decks.map { ($0.id, $0.shortName) }, uniquingKeysWith: { a, _ in a })
+        let deckPaths = Dictionary(store.snapshot.decks.map { ($0.id, $0.pathText) }, uniquingKeysWith: { a, _ in a })
         let subjectOf = Dictionary(store.snapshot.decks.map { ($0.id, $0.name.components(separatedBy: "::").first ?? $0.name) },
                                   uniquingKeysWith: { a, _ in a })
         let makeItem = { (card: AnkiCard, kind: AnkiQueue.TodayKind) -> Item? in
@@ -604,7 +605,7 @@ struct AnkiTodayNewView: View {
                 : nil
             return Item(id: card.id,
                         noteId: card.noteId,
-                        deckName: deckNames[card.deckId] ?? "",
+                        deckPath: deckPaths[card.deckId] ?? "",
                         front: AnkiHTML.plain(note.front),
                         frontHTML: note.front,
                         back: back,

@@ -76,6 +76,7 @@ struct AnkiStudyView: View {
                     VStack(alignment: .leading, spacing: 14) {
                         countsHeader
                         planLabel
+                        deckPathLabel(card)
                         AnkiCardHTML(html: note.front)
                         Divider()
                         if phase == .question {
@@ -228,6 +229,19 @@ struct AnkiStudyView: View {
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
                 .accessibilityLabel("予定 \(line.title) \(line.part.text)")
+        }
+    }
+
+    /// このカードが入っているデッキ(「論点 › 流れ › マスター問題集」)。親デッキを選んで回していても、
+    /// 「流れ」なのか「基準寄り」なのかが問題文の前にわかるように出す
+    @ViewBuilder
+    private func deckPathLabel(_ card: AnkiCard) -> some View {
+        if let deck = store.deck(id: card.deckId) {
+            Label(deck.pathText, systemImage: "folder")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityLabel("デッキ \(deck.pathText)")
         }
     }
 
