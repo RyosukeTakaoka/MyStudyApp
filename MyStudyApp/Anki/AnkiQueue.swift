@@ -10,11 +10,15 @@ import Foundation
 //   (プリセットの「1 周目は Again を最後に」がオンなら: 復習 → 新規 → 学習中のカード)
 // ・子カード: 子を覚えているあいだの親(parent_paused)と、親に戻ったあとの子(resting)は出さない。
 //   子カードの新規は上限に数えず、作った日から出す(ほかの新規より先に、順番どおり)
+// ・「あとで調べる」を押したカード: 説明が入るまで出さない・数えない(waitingIds)。出る日や覚え具合は変えないので、
+//   止まっているあいだに期日がすぎていたら、説明が入った日に出る
 struct AnkiQueue {
     var decks: [AnkiDeck]
     var presets: [UUID: AnkiPreset]
     var cards: [AnkiCard]
     var todayReviews: [AnkiTodayReview]
+    /// 「あとで調べる」を押して、まだ説明が入っていないカード
+    var waitingIds: Set<UUID> = []
     var now: Date
 
     /// 学習中のカードを、何秒前倒しで出してよいか(Anki の初期設定 20 分)
@@ -45,6 +49,7 @@ struct AnkiQueue {
     private func isAvailable(_ card: AnkiCard) -> Bool {
         if card.state.suspended { return false }
         if card.state.parentPaused { return false }
+        if waitingIds.contains(card.id) { return false }
         if card.isChild, card.state.childState == AnkiCardState.childResting { return false }
         if let buried = card.state.buriedUntil, buried >= todayKey { return false }
         return true
@@ -164,6 +169,8 @@ struct AnkiQueue {
             guard let id = review.cardId, let card = cardById[id], seen.insert(id).inserted else { continue }
             // 子を覚えているあいだの親・休んでいる子は出さない
             if card.state.parentPaused || (card.isChild && card.state.childState == AnkiCardState.childResting) { continue }
+            // 説明待ちのカードも出さない(意味がわからないまま覚えない)
+            if waitingIds.contains(id) { continue }
             let kind: TodayKind = switch review.beforeStage {
             case .new?: .new
             case .learning?, .relearning?: .learning

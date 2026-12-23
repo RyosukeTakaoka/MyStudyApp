@@ -255,6 +255,7 @@ final class AnkiStore {
             presets: Dictionary(uniqueKeysWithValues: snapshot.presets.map { ($0.id, $0) }),
             cards: snapshot.cards,
             todayReviews: snapshot.todayReviews.filter { AnkiDay.key(of: $0.reviewedAt) == today },
+            waitingIds: Set(snapshot.lookupMarks.filter(\.isWaiting).map(\.cardId)),
             now: date)
     }
 
@@ -643,9 +644,14 @@ final class AnkiStore {
 
     // MARK: あとで調べる(答えを見て、あとで調べたいと思ったカード)
 
-    /// そのカードに「あとで調べる」がついているか
-    func isMarkedForLookup(cardId: UUID) -> Bool {
-        snapshot.lookupMarks.contains { $0.cardId == cardId }
+    /// そのカードの「あとで調べる」のしるし(なければ nil)
+    func lookupMark(cardId: UUID) -> AnkiLookupMark? {
+        snapshot.lookupMarks.first { $0.cardId == cardId }
+    }
+
+    /// 「あとで調べる」を押して、説明を待っているか(このあいだは出ない)
+    func isWaitingForExplanation(cardId: UUID) -> Bool {
+        lookupMark(cardId: cardId)?.isWaiting ?? false
     }
 
     /// 「あとで調べる」がついているカード(新しくつけた順)。カードが消えたものは出さない
@@ -653,19 +659,20 @@ final class AnkiStore {
         let cards = Dictionary(snapshot.cards.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return snapshot.lookupMarks
             .sorted { $0.createdAt > $1.createdAt }
-            .compactMap { mark in cards[mark.cardId].map { AnkiLookupEntry(card: $0, markedAt: mark.createdAt) } }
+            .compactMap { mark in
+                cards[mark.cardId].map { AnkiLookupEntry(card: $0, markedAt: mark.createdAt, isWaiting: mark.isWaiting) }
+            }
     }
 
     /// 「あとで調べる」をつける・外す。端末ですぐ変えて、裏でサーバーに送る(電波がなければ、あとで送る)
-    /// (答えの記録や FSRS には何もしない。しるしをつけるだけ)
+    /// (答えの記録や FSRS には何もしない。つけると、説明が入るまでカードが出なくなる。外すとすぐ出る)
+    /// 説明が入ったカードにもう一度つけると、また説明待ちになる
     func setLookup(cardId: UUID, on: Bool) {
-        guard isMarkedForLookup(cardId: cardId) != on else { return }
+        if on, isWaitingForExplanation(cardId: cardId) { return }
+        if !on, lookupMark(cardId: cardId) == nil { return }
         let at = now()
-        if on {
-            snapshot.lookupMarks.append(AnkiLookupMark(cardId: cardId, createdAt: at))
-        } else {
-            snapshot.lookupMarks.removeAll { $0.cardId == cardId }
-        }
+        snapshot.lookupMarks.removeAll { $0.cardId == cardId }
+        if on { snapshot.lookupMarks.append(AnkiLookupMark(cardId: cardId, createdAt: at)) }
         pendingLookups.removeAll { $0.cardId == cardId }
         pendingLookups.append(AnkiLookupMarkChange(cardId: cardId, on: on, at: at))
         save()
@@ -676,6 +683,10 @@ final class AnkiStore {
     nonisolated static func applying(_ changes: [AnkiLookupMarkChange], to marks: [AnkiLookupMark]) -> [AnkiLookupMark] {
         var result = marks
         for change in changes {
+            // 送れたかわからないまま残っている分より、あとに説明が入っていたら、説明待ちにもどさない(サーバーと同じ)
+            if change.on, result.contains(where: { $0.cardId == change.cardId && ($0.explainedAt ?? .distantPast) >= change.at }) {
+                continue
+            }
             result.removeAll { $0.cardId == change.cardId }
             if change.on { result.append(AnkiLookupMark(cardId: change.cardId, createdAt: change.at)) }
         }

@@ -433,10 +433,16 @@ struct AnkiClozeMarkChange: Codable, Equatable, Sendable {
 struct AnkiLookupMark: Codable, Equatable, Sendable {
     var cardId: UUID
     var createdAt: Date
+    /// 説明が入った時刻(チャットの Claude が anki_lookup_explained で入れる)。nil = 説明待ち
+    var explainedAt: Date? = nil
+
+    /// 説明待ち。このあいだは、カードを出さない・残りの枚数に数えない
+    var isWaiting: Bool { explainedAt == nil }
 
     enum CodingKeys: String, CodingKey {
         case cardId = "card_id"
         case createdAt = "created_at"
+        case explainedAt = "explained_at"
     }
 }
 
@@ -457,5 +463,7 @@ struct AnkiLookupMarkChange: Codable, Equatable, Sendable {
 struct AnkiLookupEntry: Identifiable, Equatable {
     var card: AnkiCard
     var markedAt: Date
+    /// 説明待ち(false = 説明が入って、また出るようになった)
+    var isWaiting: Bool
     var id: UUID { card.id }
 }
