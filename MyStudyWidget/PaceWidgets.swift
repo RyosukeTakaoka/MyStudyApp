@@ -36,14 +36,19 @@ struct PaceEntry: TimelineEntry {
         let items = [item(now - 100, now - 60, "単語", "英語", done: true), item(now - 47, now + 43, "英語リーディング", "英語"),
                      item(now + 60, now + 150, "ゼミ資料", "学校"), item(now + 170, now + 300, "アプリ開発", "その他")]
         let monday = DayKey.mondayOfWeek(key)
-        let days = [(360, 330), (300, 310), (360, 280), (300, 222), (360, 0), (240, 0), (240, 0)].enumerated().map {
-            WeekPace.Day(dayKey: DayKey.adding($0.offset, to: monday), planned: $0.element.0, actual: $0.element.1)
+        let days = [(360, 330), (300, 310), (360, 280), (300, 270), (360, 300), (240, 200), (240, 200)].enumerated().map { offset, day in
+            let dayKey = DayKey.adding(offset, to: monday)
+            return WeekPace.Day(dayKey: dayKey, planned: day.0, actual: dayKey < key ? day.1 : (dayKey == key ? 222 : 0))
         }
+        let sofar = days.filter { $0.dayKey < key }.reduce(250) { $0 + $1.planned }
+        let nowDate = DayKey.date(dayKey: key, minutes: now) ?? date
+        let timer = RunningTimer(itemId: items[1].id, title: items[1].title, subject: "英語", startedAt: nowDate.addingTimeInterval(-42 * 60),
+                                 plannedEnd: nil, isAuto: false, itemDate: key)
         return PaceEntry(date: date, dayKey: key,
-                         pace: DayPace.compute(items: items, dayKey: key, now: DayKey.date(dayKey: key, minutes: now), target: now + 295),
+                         pace: DayPace.compute(items: items, dayKey: key, now: nowDate, timers: [timer], target: now + 300),
                          studied: 222, target: 360,
-                         records: [.init(start: now - 98, end: now - 62, subject: "英語"), .init(start: now - 47, end: now, subject: "英語")],
-                         week: WeekPace(weekStart: monday, days: days, plannedSoFar: 1310), running: nil, hasData: true)
+                         records: [.init(start: now - 98, end: now - 62, subject: "英語"), .init(start: now - 42, end: now, subject: "英語")],
+                         week: WeekPace(weekStart: monday, days: days, plannedSoFar: sofar), running: nil, hasData: true)
     }
 }
 
