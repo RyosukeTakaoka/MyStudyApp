@@ -59,7 +59,7 @@ struct RootView: View {
                     }
                 }
         } else {
-            SetupNeededView()
+            SetupNeededView { guest = GuestSession() }
         }
     }
 

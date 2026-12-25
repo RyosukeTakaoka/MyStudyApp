@@ -587,14 +587,14 @@ where user_id = 'ここにuser_idを入れる' order by pinned desc, category, s
 
 ### 終わる時刻の目標(`study_prefs`、1人1行。読むだけ)
 
-ユーザーがアプリの設定で決めた値です(行が無ければ、まだ決めていない)。**計画は `day_end` に間に合うように立ててください。**
+ユーザーがアプリの設定で決めた値です(行が無ければ、まだ決めていない)。**計画は `day_end_minutes` に間に合うように立ててください。**
 
 ```sql
-select day_end, wake, daily_minutes, day_ends from study_prefs where user_id = 'ユーザーのID';
+select day_end_minutes, wake_minutes, daily_minutes, day_ends from study_prefs where user_id = 'ユーザーのID';
 ```
 
-- `day_end`・`wake`: 0時からの分(22:00 = 1320)。`daily_minutes`: 1日に使いたい時間(分)
-- `day_ends`: その日だけの終わる時刻(例 `{"2026-12-26": 1380}`)。あれば `day_end` より優先
+- `day_end_minutes`・`wake_minutes`: 0時からの分(22:00 = 1320)。`daily_minutes`: 1日に使いたい時間(分)
+- `day_ends`: その日だけの終わる時刻(例 `{"2026-12-26": 1380}`)。あれば `day_end_minutes` より優先
 - このテーブルはユーザーが決めるものなので、頼まれたとき以外は書きかえない(`20261225000000` を本番に入れるまでは、テーブルが無い)
 
 ---

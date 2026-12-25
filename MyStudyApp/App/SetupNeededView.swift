@@ -2,6 +2,9 @@ import SwiftUI
 
 // Secrets.xcconfig がまだ無い(または書き換え忘れている)ときに出す案内画面。
 struct SetupNeededView: View {
+    /// 見本のデータで見てみる
+    var onGuest: () -> Void = {}
+
     var body: some View {
         ContentUnavailableView {
             Label("Supabase の設定が必要です", systemImage: "wrench.and.screwdriver")
@@ -14,6 +17,9 @@ struct SetupNeededView: View {
             SUPABASE_HOST には「https://」を付けず、\
             「xxxx.supabase.co」の形で書きます。
             """)
+        } actions: {
+            Button("サインインしないで見てみる", action: onGuest)
+                .buttonStyle(OutlineButtonStyle())
         }
     }
 }

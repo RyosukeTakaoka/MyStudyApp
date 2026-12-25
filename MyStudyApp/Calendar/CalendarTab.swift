@@ -329,9 +329,8 @@ private struct CalendarDayView: View {
                     .background(isHeld ? Theme.yellowFill : Theme.bg.opacity(0.01),
                                 in: RoundedRectangle(cornerRadius: radius(entry.start, entry.end), style: .continuous))
                     .dashedBorder(color, radius: radius(entry.start, entry.end))
-                    .contentShape(Rectangle())
+                    .overlay { holdDrag(entry) }
                     .scaleEffect(isHeld ? 1.03 : 1)
-                    .gesture(dragGesture(entry))
                     .offset(x: width * CGFloat(place.lane), y: y(entry.start, first))
                     .zIndex(isHeld ? 2 : 1)
                     .accessibilityElement(children: .ignore)
@@ -353,31 +352,25 @@ private struct CalendarDayView: View {
     }
 
     /// 長押ししてから上下に動かす(5分ずつ)。ふつうに指をすべらせたときは、画面のスクロールになる
-    private func dragGesture(_ entry: DayPace.Entry) -> some Gesture {
-        LongPressGesture(minimumDuration: 0.25)
-            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
-            .onChanged { value in
-                guard entry.canMove, case .second(true, let drag) = value else { return }
-                if dragging != entry.id {
-                    dragging = entry.id
-                    dragMinutes = 0
-                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                }
-                guard let drag else { return }
-                let minutes = Int((Double(drag.translation.height) / minuteHeight / 5).rounded()) * 5
-                if minutes != dragMinutes {
-                    dragMinutes = minutes
-                    UISelectionFeedbackGenerator().selectionChanged()
-                }
+    private func holdDrag(_ entry: DayPace.Entry) -> some View {
+        HoldDragView(isEnabled: entry.canMove) {
+            dragging = entry.id
+            dragMinutes = 0
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        } onMove: { distance in
+            guard dragging == entry.id else { return }
+            let minutes = Int((Double(distance) / minuteHeight / 5).rounded()) * 5
+            if minutes != dragMinutes {
+                dragMinutes = minutes
+                UISelectionFeedbackGenerator().selectionChanged()
             }
-            .onEnded { _ in
-                if dragging == entry.id, dragMinutes != 0 {
-                    let base = store.pace(timer: timer, now: Date())
-                    moves = liveMoves(base)
-                }
-                dragging = nil
-                dragMinutes = 0
+        } onEnd: { completed in
+            if completed, dragging == entry.id, dragMinutes != 0 {
+                moves = liveMoves(store.pace(timer: timer, now: Date()))
             }
+            dragging = nil
+            dragMinutes = 0
+        }
     }
 
     /// 保存していないずれ + いま動かしている分
