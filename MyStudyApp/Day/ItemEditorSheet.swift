@@ -115,10 +115,11 @@ struct ItemEditorSheet: View {
                 if let errorMessage {
                     Section {
                         Text(errorMessage)
-                            .foregroundStyle(.red)
+                            .foregroundStyle(.appRed)
                     }
                 }
             }
+            .themedList()
             .navigationTitle(original == nil ? "予定を足す" : "予定を直す")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -248,7 +249,7 @@ struct ItemEditorSheet: View {
                 .padding(.vertical, 6)
                 .frame(minWidth: 36)
                 .foregroundStyle(isOn ? Color.white : Color.primary)
-                .background(isOn ? Color.accentColor : (isDone ? Color.green.opacity(0.25) : Color.secondary.opacity(0.12)),
+                .background(isOn ? Color.accentColor : (isDone ? Color.appGreen.opacity(0.25) : Color.secondary.opacity(0.12)),
                             in: RoundedRectangle(cornerRadius: 8))
         }
         .buttonStyle(.plain)

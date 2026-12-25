@@ -1,0 +1,4 @@
+# 「あなた専用のURL」で AI とつなぐ関数。
+# 鍵は URL の中にあり、関数が自分で確かめるので、Supabase のログインの確認(JWT)は使わない
+[functions.mystudy-mcp]
+verify_jwt = false

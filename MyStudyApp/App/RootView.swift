@@ -3,9 +3,26 @@ import SwiftUI
 // いちばん外側の画面。状態に応じて、どの画面を出すかを決めます。
 struct RootView: View {
     @State private var auth = AuthStore()
+    /// サインインしないで、見本を見ているか
+    @State private var guest: GuestSession?
 
     var body: some View {
-        if AppConfig.isConfigured {
+        #if DEBUG
+        if let screen = DebugScreen.requested {
+            screen
+        } else {
+            main
+        }
+        #else
+        main
+        #endif
+    }
+
+    @ViewBuilder
+    private var main: some View {
+        if let guest {
+            GuestTabView(auth: auth, session: guest) { self.guest = nil }
+        } else if AppConfig.isConfigured {
             content
                 // 画面が出ているあいだ、ログイン状態の変化を受け取りつづける
                 .task { await auth.observeAuthChanges() }
@@ -20,10 +37,14 @@ struct RootView: View {
                         StudyTimer().cancelAll()
                         ScreenTimeController.resetAll()
                         PlanBoardStore.clearSaved()
+                        DayGoalStore.shared.clear()
+                        ConnectorStore.signedOut()
+                        UserDefaults.standard.removeObject(forKey: AppSettings.onboardedKey)
                         SleepCache.clearSaved()
                         ExamStore.clearSaved()
                         TargetBandStore.clearSaved()
                         WeekWidgetStore.write(.empty)
+                        PaceWidgetStore.update { $0 = PaceWidgetSnapshot() }
                         _ = TimerWidgetActions.takeEvents()
                         SessionQueue.clearSaved()
                         PauseReasonQueue.clearSaved()
@@ -38,7 +59,7 @@ struct RootView: View {
                     }
                 }
         } else {
-            SetupNeededView()
+            SetupNeededView { guest = GuestSession() }
         }
     }
 
@@ -48,7 +69,7 @@ struct RootView: View {
         case .loading:
             ProgressView()
         case .signedOut:
-            LoginView(auth: auth)
+            LoginView(auth: auth) { guest = GuestSession() }
         case .signedIn(let userId):
             MainTabView(auth: auth, userId: userId)
                 // ユーザーが変わったら、画面とデータを作り直す

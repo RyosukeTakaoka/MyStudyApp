@@ -137,7 +137,7 @@ struct AnkiTodayNewView: View {
                         .padding(.top, 8)
                     } label: {
                         Label("覚えた \(finished.count)枚", systemImage: "checkmark.circle.fill")
-                            .foregroundStyle(.green)
+                            .foregroundStyle(.appGreen)
                     }
                 }
             }
@@ -232,7 +232,7 @@ struct AnkiTodayNewView: View {
                     .foregroundStyle(.secondary)
             }
             ProgressView(value: Double(finished.count), total: Double(max(shownItems.count, 1)))
-                .tint(.green)
+                .tint(.appGreen)
             Text(tip)
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -279,8 +279,8 @@ struct AnkiTodayNewView: View {
                     Text("長い")
                         .font(.caption2.weight(.bold))
                         .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(Capsule().fill(Color.orange.opacity(0.2)))
-                        .foregroundStyle(.orange)
+                        .background(Capsule().fill(Color.appOrange.opacity(0.2)))
+                        .foregroundStyle(.appOrange)
                 }
                 Text("\(item.length)字")
                     .font(.caption2.monospacedDigit())
@@ -290,8 +290,8 @@ struct AnkiTodayNewView: View {
                     Text("★\(markCount)")
                         .font(.caption2.weight(.bold))
                         .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(Capsule().fill(Color.orange.opacity(0.2)))
-                        .foregroundStyle(.orange)
+                        .background(Capsule().fill(Color.appOrange.opacity(0.2)))
+                        .foregroundStyle(.appOrange)
                 }
                 Spacer()
                 // 「覚えた」は「今日覚えるカード」の一覧のチェック。1 枚だけのときは出さない
@@ -301,7 +301,7 @@ struct AnkiTodayNewView: View {
                     } label: {
                         Label("覚えた", systemImage: isDone ? "checkmark.circle.fill" : "circle")
                             .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(isDone ? Color.green : Color.secondary)
+                            .foregroundStyle(isDone ? Color.appGreen : Color.secondary)
                     }
                     .buttonStyle(.borderless)
                 }
@@ -498,8 +498,8 @@ struct AnkiTodayNewView: View {
             Label(label, systemImage: isMarked ? "star.fill" : "star")
                 .font(.footnote.weight(isMarked ? .semibold : .regular))
                 .padding(.horizontal, 8).padding(.vertical, 4)
-                .background(Capsule().fill(isMarked ? Color.orange.opacity(0.22) : Color.secondary.opacity(0.12)))
-                .foregroundStyle(isMarked ? Color.orange : Color.secondary)
+                .background(Capsule().fill(isMarked ? Color.appOrange.opacity(0.22) : Color.secondary.opacity(0.12)))
+                .foregroundStyle(isMarked ? Color.appOrange : Color.secondary)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(isMarked ? "\(label) の ★ を外す" : "\(label) に ★ をつける")
@@ -520,7 +520,7 @@ struct AnkiTodayNewView: View {
         for piece in AnkiCloze.pieces(item.back, amount: 3) {
             if piece.blank != nil, marked.contains(piece.clozeWord) {
                 var part = AttributedString("★" + piece.text)
-                part.backgroundColor = Color.orange.opacity(0.25)
+                part.backgroundColor = Color.appOrange.opacity(0.25)
                 part.font = Font.body.weight(.semibold)
                 out += part
             } else {
@@ -544,10 +544,10 @@ struct AnkiTodayNewView: View {
             // ★ の穴は、オレンジで「★」を前につける(隠れているときも、苦手な穴だとわかるように)
             var part = AttributedString(isMarked ? "★" + body : body)
             if isMarked {
-                part.backgroundColor = open ? Color.orange.opacity(0.35) : Color.orange.opacity(0.18)
-                part.foregroundColor = open ? Color.primary : Color.orange
+                part.backgroundColor = open ? Color.appOrange.opacity(0.35) : Color.appOrange.opacity(0.18)
+                part.foregroundColor = open ? Color.primary : Color.appOrange
             } else {
-                part.backgroundColor = open ? Color.yellow.opacity(0.35) : Color.accentColor.opacity(0.12)
+                part.backgroundColor = open ? Color.appYellow.opacity(0.35) : Color.accentColor.opacity(0.12)
                 part.foregroundColor = open ? Color.primary : Color.accentColor
             }
             part.font = Font.body.weight(.semibold)
@@ -581,9 +581,9 @@ struct AnkiTodayNewView: View {
     /// Anki のデッキ一覧と同じ色(新規 = 青、学習中 = 赤、復習 = 緑)
     static func color(_ kind: AnkiQueue.TodayKind) -> Color {
         switch kind {
-        case .new: .blue
-        case .learning: .red
-        case .review: .green
+        case .new: .appBlue
+        case .learning: .appRed
+        case .review: .appGreen
         }
     }
 

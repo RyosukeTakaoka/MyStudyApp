@@ -4,6 +4,8 @@ import SwiftUI
 // 集中モード(スクリーンタイム)の設定画面。
 struct FocusSettingsView: View {
     @Bindable var screenTime: ScreenTimeController
+    /// 今日の予定(いちばん上の帯に、止める時間を出す)
+    var items: [PlanItem] = []
     @AppStorage(AppSettings.focusDuringTimerKey) private var duringTimer = true
     @AppStorage(AppSettings.focusAutoBlocksKey) private var autoBlocks = true
     @State private var showsPicker = false
@@ -23,14 +25,27 @@ struct FocusSettingsView: View {
         NavigationStack {
             Form {
                 Section {
-                    Text("勉強中は、選んだアプリ(Anki など)以外を開けないようにします。時間になると自動で解除されます。")
-                        .font(.subheadline)
+                    VStack(alignment: .leading, spacing: 16) {
+                        Text("予定の時間だけ、\nほかのアプリを止めます").headline()
+                        FocusStrip(items: items, isOn: autoBlocks)
+                        VStack(alignment: .leading, spacing: 12) {
+                            VStack(alignment: .leading, spacing: 5) {
+                                ValueRow(title: "予定ブロックの時間", value: autoBlocks ? "オン" : "オフ", valueColor: autoBlocks ? .appGreen : Theme.secondary)
+                                Text("15分未満の予定は対象外です。チェックを付けると、その予定の集中モードは終わります。").note()
+                            }
+                            ValueRow(title: "使ってよいアプリ", value: "\(screenTime.allowedAppCount)個")
+                            ValueRow(title: "いつでも止めるサイト", value: "\(screenTime.permanentDomains.count)件")
+                        }
+                        .card()
+                    }
                 }
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 4, leading: 2, bottom: 4, trailing: 2))
 
                 Section("1. スクリーンタイムの許可") {
                     if screenTime.isAuthorized {
                         Label("許可されています", systemImage: "checkmark.circle.fill")
-                            .foregroundStyle(.green)
+                            .foregroundStyle(.appGreen)
                     } else {
                         Button("スクリーンタイムの使用を許可する") {
                             Task { await screenTime.requestAuthorization() }
@@ -72,7 +87,7 @@ struct FocusSettingsView: View {
                     if let problem = screenTime.registrationProblem {
                         Text(problem)
                             .font(.footnote)
-                            .foregroundStyle(.red)
+                            .foregroundStyle(.appRed)
                     }
                 } header: {
                     Text("自動で集中モードになる時間帯")
@@ -100,10 +115,11 @@ struct FocusSettingsView: View {
                     Section {
                         Text(message)
                             .font(.footnote)
-                            .foregroundStyle(.red)
+                            .foregroundStyle(.appRed)
                     }
                 }
             }
+            .themedList()
             // Apple が用意しているアプリ選択画面(このアプリには、選んだアプリの名前は見えない仕組み)
             .familyActivityPicker(isPresented: $showsPicker, selection: $screenTime.selection)
             // ニコニコ動画のアプリ・サイトを選ぶ画面(1日の使用上限と常時ブロックの、両方のボタンから開く)
@@ -159,7 +175,7 @@ struct FocusSettingsView: View {
             if let problem = screenTime.dailyLimitProblem {
                 Text(problem)
                     .font(.footnote)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(.appRed)
             }
         } header: {
             Text("1日の使用上限")
@@ -191,12 +207,12 @@ struct FocusSettingsView: View {
             if screenTime.dailyLimitReached.contains(rule.id) {
                 Text("今日はもう使えません")
                     .font(.caption.bold())
-                    .foregroundStyle(.red)
+                    .foregroundStyle(.appRed)
             }
             if let pending = screenTime.pendingDailyLimit(id: rule.id) {
                 Text(Self.pendingText(pending, current: rule))
                     .font(.caption)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(.appYellow)
             }
             if DailyLimitStore.isEmptySelection(selection) {
                 Text("アプリやサイトがまだ選ばれていないので、数えていません")
@@ -301,6 +317,94 @@ struct FocusSettingsView: View {
         .onChange(of: permanentSelection) { _, selection in
             screenTime.addPermanentApps(selection)
             permanentSelection = PermanentBlockStore.apps()
+        }
+    }
+}
+
+/// 今日の、アプリを止める時間の帯(7時〜22時。予定がはみ出す日は広げる)
+struct FocusStrip: View {
+    let items: [PlanItem]
+    let isOn: Bool
+
+    var body: some View {
+        let blocks = items.filter { $0.isStudy && PaceMath.planned($0) >= 15 }.compactMap { item in
+            item.startMinutes.map { (id: item.id, start: $0, end: $0 + PaceMath.planned(item), done: item.done, subject: item.displaySubject) }
+        }
+        let first = min(7 * 60, (blocks.map(\.start).min() ?? 7 * 60) / 60 * 60)
+        let last = max(22 * 60, ((blocks.map(\.end).max() ?? 22 * 60) + 59) / 60 * 60)
+        let length = Double(last - first)
+        VStack(spacing: 6) {
+            GeometryReader { geometry in
+                ZStack(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 8).fill(Theme.line)
+                    ForEach(blocks, id: \.id) { block in
+                        RoundedRectangle(cornerRadius: 5)
+                            .fill(isOn && !block.done ? SubjectStyle.color(for: block.subject) : Theme.dim)
+                            .frame(width: max(3, geometry.size.width * Double(block.end - block.start) / length))
+                            .offset(x: geometry.size.width * Double(block.start - first) / length)
+                    }
+                    TimelineView(.everyMinute) { context in
+                        let now = Double(DayKey.minutesOfDay(context.date) - first)
+                        if now >= 0, now <= length {
+                            Rectangle().fill(Color.appRed).frame(width: 2)
+                                .offset(x: geometry.size.width * now / length)
+                        }
+                    }
+                }
+            }
+            .frame(height: 34)
+            HStack {
+                ForEach(0..<6, id: \.self) { index in
+                    Text("\((first + (last - first) * index / 5) / 60)")
+                    if index < 5 { Spacer() }
+                }
+            }
+            .font(.system(size: 11).monospacedDigit())
+            .foregroundStyle(Theme.dim)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("今日、アプリを止める予定は\(blocks.filter { !$0.done }.count)つです")
+    }
+}
+
+/// 「集中モード中」の画面(今日の画面の帯を押すと開く)
+struct FocusNowView: View {
+    let screenTime: ScreenTimeController
+    /// いまの予定
+    let item: PlanItem?
+    /// 「今日の予定を早く終える」を押したとき
+    let onEndEarly: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var confirms = false
+
+    var body: some View {
+        VStack(spacing: 18) {
+            Spacer()
+            Text("集中モード中").font(.system(size: 13, weight: .bold)).foregroundStyle(Color.appYellow)
+            Text(item.map { "いまは\($0.displaySubject)の時間です" } ?? "いまは集中する時間です")
+                .font(.system(size: 26, weight: .black)).multilineTextAlignment(.center).foregroundStyle(Theme.text)
+            if let until = screenTime.activeUntil {
+                Text("\(ClockText.text(DayKey.minutesOfDay(until))) まで")
+                    .font(.system(size: 44, weight: .heavy)).monospacedDigit().foregroundStyle(Theme.text)
+            }
+            Text("使ってよいアプリのほかは、予定が終わると自動で開けるようになります。")
+                .font(.system(size: 13)).lineSpacing(5).multilineTextAlignment(.center).foregroundStyle(Theme.secondary)
+            Spacer()
+            Button("MyStudyに戻る") { dismiss() }.buttonStyle(PrimaryButtonStyle(height: 54))
+            Button("いまの集中モードを早く終える") { confirms = true }
+                .font(.system(size: 13)).foregroundStyle(Theme.secondary).frame(minHeight: 40)
+        }
+        .padding(24)
+        .frame(maxWidth: 480)
+        .frame(maxWidth: .infinity)
+        .presentationBackground(Theme.deepBG)
+        .confirmationDialog("集中モードを終えますか?", isPresented: $confirms, titleVisibility: .visible) {
+            Button("終える", role: .destructive) {
+                onEndEarly()
+                dismiss()
+            }
+        } message: {
+            Text("止めているアプリが、すぐに開けるようになります。")
         }
     }
 }

@@ -6,7 +6,8 @@ import Foundation
 @MainActor
 enum LiveActivityController {
     /// 表示を始める(タイマーごとに1つ。同じ予定の表示があれば、出し直す)
-    static func start(_ timer: RunningTimer, nextTitle: String?, nextStart: Date?) {
+    static func start(_ timer: RunningTimer, nextTitle: String?, nextStart: Date?,
+                      plannedMinutes: Int? = nil, dayEnd: Date? = nil, lateMinutes: Int? = nil) {
         // 設定アプリでライブアクティビティがオフになっていたら何もしない
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         end(itemId: timer.itemId)
@@ -19,7 +20,11 @@ enum LiveActivityController {
             pausedElapsed: timer.isPaused ? timer.priorSeconds + timer.accumulatedSeconds : nil,
             plannedEnd: timer.plannedEnd,
             nextTitle: nextTitle,
-            nextStart: nextStart
+            nextStart: nextStart,
+            plannedMinutes: plannedMinutes,
+            finishAt: plannedMinutes.map { timer.finishDate(plannedMinutes: $0, now: Date()) },
+            dayEndAt: dayEnd,
+            lateMinutes: lateMinutes
         )
         do {
             _ = try Activity.request(
@@ -38,6 +43,14 @@ enum LiveActivityController {
             var state = activity.content.state
             state.startedAt = timer.displayStart
             state.pausedElapsed = timer.isPaused ? timer.priorSeconds + timer.accumulatedSeconds : nil
+            // 再開したら、止まっていた分だけ終わりの時刻をうしろにずらす
+            if !timer.isPaused, let planned = state.plannedMinutes, let old = state.finishAt {
+                let finish = timer.finishDate(plannedMinutes: planned, now: Date())
+                let delay = max(0, finish.timeIntervalSince(old))
+                state.finishAt = finish
+                state.dayEndAt = state.dayEndAt?.addingTimeInterval(delay)
+                state.lateMinutes = state.lateMinutes.map { $0 + Int((delay / 60).rounded()) }
+            }
             Task {
                 await activity.update(ActivityContent(state: state, staleDate: nil, relevanceScore: relevance(timer)))
             }

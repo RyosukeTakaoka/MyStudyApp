@@ -53,6 +53,7 @@ struct DayChartDetailView: View {
                     reviewList
                 }
             }
+            .themedList()
             .navigationTitle(DayKey.displayText(dayKey))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -139,7 +140,7 @@ struct DayChartDetailView: View {
                         subjectTotalsSection
                     }
                     if !timeline.segments.isEmpty {
-                        Section("実測(外側の輪)") {
+                        Section("実際(外側の輪)") {
                             ForEach(timeline.segments) { segment in
                                 segmentRow(segment) { toggle(segment) }
                             }
@@ -537,8 +538,8 @@ private struct DayTimetable: View {
             // 今の時刻
             if let nowLine, nowLine > 0, nowLine < 1440 {
                 HStack(spacing: 0) {
-                    Circle().fill(Color.red).frame(width: 7, height: 7)
-                    Rectangle().fill(Color.red).frame(height: 1.5)
+                    Circle().fill(Color.appRed).frame(width: 7, height: 7)
+                    Rectangle().fill(Color.appRed).frame(height: 1.5)
                 }
                 .frame(width: columns.rightEdge - columns.planX + 4)
                 .offset(x: columns.planX - 4, y: y(nowLine) - 3.5)
@@ -762,7 +763,7 @@ private struct ScrubbableRing: View {
         let minute = layout.minute(at: location)
         fingerMinute = minute
         let found = hit(at: minute)
-        // 指が予定の輪(内側)の上なら予定を、それ以外は実測を選ぶ
+        // 指が予定の輪(内側)の上なら予定を、それ以外は実際を選ぶ
         let onPlanRing = radius < layout.inner - 4
         let next = onPlanRing ? (found.plan?.id ?? found.actuals.first?.id) : (found.actuals.first?.id ?? found.plan?.id)
         if next != selectedId { selectedId = next }
@@ -892,7 +893,7 @@ private struct DeviationRow: View {
 
     private var iconColor: Color {
         switch deviation.status {
-        case .done: return .green
+        case .done: return .appGreen
         case .inProgress: return .accentColor
         default: return .secondary
         }

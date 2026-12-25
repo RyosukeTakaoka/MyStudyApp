@@ -42,7 +42,7 @@ struct OutsideCheckButton: View {
             if home.isLocating {
                 ProgressView("場所を調べています…").font(.footnote)
             } else if let message {
-                Text(message).font(.footnote).foregroundStyle(.orange)
+                Text(message).font(.footnote).foregroundStyle(.appYellow)
             }
         }
     }
@@ -94,7 +94,7 @@ struct LeaveSkipView: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                     if isWrong {
-                        Text("パスワードがちがいます").foregroundStyle(.red).font(.footnote)
+                        Text("パスワードがちがいます").foregroundStyle(.appRed).font(.footnote)
                     }
                     Button("今日は出かけないことにする", action: skip)
                         .disabled(reason == nil || password.isEmpty)
@@ -102,6 +102,7 @@ struct LeaveSkipView: View {
                     Text("この出発のアラームは鳴らなくなり、スマホの制限も外れます。理由は、この端末の「アラームの記録」にだけ残ります。あとで出発の時刻を組み直したら、新しい時刻ではまた動きます。")
                 }
             }
+            .themedList()
             .navigationTitle("今日は出かけない")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -160,7 +161,7 @@ struct LeaveLockSettingsSection: View {
             if lockEnabled && !lock.isReady {
                 Label("まだ動きません。上のボタンで MyStudy を選んでください。", systemImage: "exclamationmark.triangle")
                     .font(.footnote)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(.appYellow)
             }
             if lockEnabled {
                 ForEach(lock.windows, id: \.id) { window in
@@ -170,7 +171,7 @@ struct LeaveLockSettingsSection: View {
                 }
             }
             if let text = message ?? lock.problem {
-                Text(text).font(.footnote).foregroundStyle(.red)
+                Text(text).font(.footnote).foregroundStyle(.appRed)
             }
         } header: {
             Text("③ 家を出るまでスマホを止める")

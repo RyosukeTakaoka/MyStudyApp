@@ -27,6 +27,7 @@ struct AnkiLookupListView: View {
                         footer: "「答えを見る」で解説を読めます。わかったら「調べた」で一覧から外してください。")
             }
         }
+        .themedList()
         .navigationTitle("あとで調べる")
         .navigationBarTitleDisplayMode(.inline)
     }

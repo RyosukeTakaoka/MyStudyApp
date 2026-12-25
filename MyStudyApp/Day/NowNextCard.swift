@@ -28,10 +28,10 @@ struct NowNextCard: View {
                     if let current = state.current {
                         HStack(alignment: .firstTextBaseline) {
                             Text(current.title)
-                                .font(.title2.bold())
+                                .font(.system(size: 18, weight: .heavy))
                             if current.done {
                                 Image(systemName: "checkmark.circle.fill")
-                                    .foregroundStyle(.green)
+                                    .foregroundStyle(.appGreen)
                             }
                         }
                         Text(detail(for: current, prefix: "あと", minutes: state.minutesLeft))
@@ -43,20 +43,19 @@ struct NowNextCard: View {
                             } label: {
                                 Label("タイマー開始", systemImage: "play.fill")
                             }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
+                            .buttonStyle(PrimaryButtonStyle(height: 44))
                             .padding(.top, 4)
                         }
                     } else if let event = currentEvent(at: context.date) {
                         // 予定が無い時間は、カレンダーの予定(例: 授業の「化学」)を出す
                         Label(event.title, systemImage: "calendar")
-                            .font(.title2.bold())
+                            .font(.system(size: 18, weight: .heavy))
                         Text(eventDetail(event, now: context.date))
                             .font(.subheadline.monospacedDigit())
                             .foregroundStyle(.secondary)
                     } else {
                         Text("予定なし")
-                            .font(.title2.bold())
+                            .font(.system(size: 18, weight: .heavy))
                             .foregroundStyle(.secondary)
                     }
                 }

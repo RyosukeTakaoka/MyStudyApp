@@ -17,6 +17,13 @@ struct StudyActivityAttributes: ActivityAttributes {
         var plannedEnd: Date?
         var nextTitle: String?
         var nextStart: Date?
+        /// 予定の長さ(分)。長さの決まっていない予定なら nil
+        var plannedMinutes: Int?
+        /// このままなら、この予定が終わる時刻
+        var finishAt: Date?
+        /// このままなら、今日が終わる時刻と、目標より何分おそいか
+        var dayEndAt: Date?
+        var lateMinutes: Int?
     }
 
     /// 表示中に変わらない値

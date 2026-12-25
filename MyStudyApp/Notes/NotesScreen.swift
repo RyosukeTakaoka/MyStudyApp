@@ -75,6 +75,7 @@ struct NotesScreen: View {
     /// 一覧につける共通の設定(題名・検索・引っぱって更新・同期)
     private func decorated(_ list: some View) -> some View {
         list
+            .themedList()
             .navigationTitle("資料")
             // 題名と本文から探せる
             .searchable(text: $searchText, prompt: "資料を検索")
@@ -107,14 +108,14 @@ private struct NoteRow: View {
             if note.pinned {
                 Image(systemName: "pin.fill")
                     .font(.caption)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(.appYellow)
             }
             Text(note.title)
             Spacer()
             if progress.total > 0 {
                 Text("\(progress.done)/\(progress.total)")
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(progress.done == progress.total ? Color.green : Color.secondary)
+                    .foregroundStyle(progress.done == progress.total ? Color.appGreen : Color.secondary)
             }
         }
     }
@@ -132,6 +133,7 @@ struct NoteDetailScreen: View {
                 onToggleCheck: { line in store.toggleCheck(noteId: noteId, line: line) },
                 onRefresh: { await store.sync() }
             )
+            .themedList()
             .navigationTitle(note.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

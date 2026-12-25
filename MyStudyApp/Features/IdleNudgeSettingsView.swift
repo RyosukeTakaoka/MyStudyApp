@@ -45,6 +45,7 @@ struct IdleNudgeSettingsView: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             }
+            .themedList()
             .navigationTitle("離れたら知らせる")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

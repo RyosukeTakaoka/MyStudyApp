@@ -45,6 +45,14 @@ enum CalendarMath {
         return Array(repeating: nil, count: weekday - 1) + days.map { Optional($0) }
     }
 
+    /// カレンダーのマス目(月曜はじまり)
+    static func mondayGrid(monthStart: String, calendar: Calendar = DayKey.gregorian()) -> [String?] {
+        guard let first = DayKey.date(from: monthStart, calendar: calendar) else { return [] }
+        let weekday = calendar.component(.weekday, from: first)   // 1 = 日曜、2 = 月曜
+        let days = DayKey.keys(from: monthStart, to: monthEnd(monthStart, calendar: calendar), calendar: calendar)
+        return Array(repeating: nil, count: (weekday + 5) % 7) + days.map { Optional($0) }
+    }
+
     /// "2026年11月"
     static func monthTitle(_ monthStart: String) -> String {
         let parts = monthStart.split(separator: "-").compactMap { Int($0) }

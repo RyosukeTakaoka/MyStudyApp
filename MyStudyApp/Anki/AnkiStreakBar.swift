@@ -15,10 +15,10 @@ struct AnkiStreakBar: View {
         let best = beating ? streak.bestAtStart : streak.bestSeconds
         HStack(spacing: 6) {
             Image(systemName: beating ? "crown.fill" : "flame")
-                .foregroundStyle(beating ? Color.orange : Color.secondary)
+                .foregroundStyle(beating ? Color.appOrange : Color.secondary)
                 .symbolEffect(.bounce, value: bounce)
             Text("連続 " + AnkiStreak.clock(seconds))
-                .foregroundStyle(beating ? Color.orange : Color.secondary)
+                .foregroundStyle(beating ? Color.appOrange : Color.secondary)
             Text("・ベスト " + (best > 0 ? AnkiStreak.clock(best) : "なし"))
                 .foregroundStyle(.secondary)
         }
@@ -31,11 +31,11 @@ struct AnkiStreakBar: View {
     /// 知らせ(トースト)の色。長く続くほど暖かい色
     static func color(level: Int) -> Color {
         switch level {
-        case 0: .gray
-        case 1: .blue
-        case 2: .green
-        case 3: .orange
-        default: .red
+        case 0: .appGray
+        case 1: .appBlue
+        case 2: .appGreen
+        case 3: .appOrange
+        default: .appRed
         }
     }
 }

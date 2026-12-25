@@ -143,11 +143,11 @@ struct WidgetFrame<Content: View>: View {
             }
         }
         .lineLimit(1)
-        .foregroundStyle(.white)
+        .foregroundStyle(tint)
         .padding(.horizontal, margins.leading)
         .padding(.vertical, 11)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(tint.gradient)
+        .background(Theme.raised)
         .widgetAccentable()
     }
 }

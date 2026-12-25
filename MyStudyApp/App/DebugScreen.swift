@@ -1,0 +1,54 @@
+#if DEBUG
+import SwiftUI
+
+/// 開発用: 起動の引数 `-screen 名前` で、見本のデータの画面を直接開く(シミュレーターで見た目を確かめるため)。
+/// 配信するアプリには入らない
+struct DebugScreen: View {
+    let name: String
+    @State private var auth = AuthStore()
+    @State private var timeline = DayTimeline.empty
+    private static let guest = GuestSession()
+    private var store: DayStore { Self.guest.dayStore }
+    private var timer: StudyTimer { Self.guest.timer }
+    private var nap: NapAlarm { Self.guest.nap }
+
+    static var requested: DebugScreen? {
+        UserDefaults.standard.string(forKey: "screen").map(DebugScreen.init(name:))
+    }
+
+    var body: some View {
+        switch name {
+        case "login": LoginView(auth: auth) {}
+        case "calendar": GuestTabView(auth: auth, session: Self.guest) {}
+        case "month": GuestTabView(auth: auth, session: Self.guest, showsMonth: true) {}
+        case "day": GuestTabView(auth: auth, session: Self.guest, tab: .day) {}
+        case "plans": GuestTabView(auth: auth, session: Self.guest, tab: .plans) {}
+        case "summary": DaySummaryView(store: store, timer: timer)
+        case "timers": TimersScreen(store: store, timer: timer, onTogglePause: { _ in }, onStop: { _, _ in }, onStart: { _ in })
+        case "tomorrow": DayEndEditor(dayKey: DayKey.adding(1, to: DayKey.today()))
+        case "ring":
+            List {
+                DayChartSection(dayKey: store.today, timeline: $timeline, plans: store.blocks, sampleSessions: store.sampleSessions)
+                DayRecordSection(timeline: timeline)
+            }
+            .themedList()
+        case "ringdetail": DayChartDetailView(dayKey: store.today,
+                                                 timeline: DayTimeline.build(sessions: store.sampleSessions ?? [], dayKey: store.today))
+        case "settings": AppSettingsView()
+        case "connector": NavigationStack { ConnectorSettingsView() }
+        case "focus": FocusSettingsView(screenTime: ScreenTimeController(), items: store.items)
+        case "focusnow": FocusNowView(screenTime: ScreenTimeController(), item: store.items.first) {}
+        case "alarm":
+            AlarmLockView(session: AlarmSession(kind: .wake, day: DayKey.today(), fireDates: [Date()]),
+                          today: .make(store: store), nap: nap) {}
+        case "nap": NapAlarmView(nap: nap, today: .make(store: store))
+        default:
+            if name.hasPrefix("step"), let number = Int(name.dropFirst(4)), let step = OnboardingView.Step(rawValue: number) {
+                OnboardingView(store: store, step: step) {}
+            } else {
+                Text("知らない画面: \(name)")
+            }
+        }
+    }
+}
+#endif

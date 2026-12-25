@@ -40,6 +40,7 @@ struct AnkiChildrenListView: View {
                 }
             }
         }
+        .themedList()
         .navigationTitle("子カード")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -52,7 +53,7 @@ struct AnkiChildrenListView: View {
         let learned = child.state.stage == .review && child.state.intervalDays >= days
         return HStack(alignment: .top, spacing: 8) {
             Image(systemName: learned ? "checkmark.circle.fill" : "circle")
-                .foregroundStyle(learned ? Color.green : Color.secondary)
+                .foregroundStyle(learned ? Color.appGreen : Color.secondary)
             VStack(alignment: .leading, spacing: 2) {
                 let back = store.note(for: child)?.back ?? ""
                 if AnkiMath.needsWebView(back) {

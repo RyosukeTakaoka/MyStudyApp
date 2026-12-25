@@ -53,7 +53,7 @@ struct WeekWidget: Widget {
         StaticConfiguration(kind: WeekWidgetStore.kind, provider: WeekProvider()) { entry in
             WeekWidgetView(entry: entry)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .containerBackground(.fill.tertiary, for: .widget)
+                .darkWidget()
         }
         .configurationDisplayName("今週の計画")
         .description("週・月タブの今週のやることと、箱の進み具合を表示します。")
@@ -116,10 +116,10 @@ private struct WeekHeader: View {
                 Spacer(minLength: 0)
                 Text("\(week.done)/\(week.total)")
                     .font(.subheadline.monospacedDigit().bold())
-                    .foregroundStyle(week.total > 0 && week.done >= week.total ? Color.green : Color.primary)
+                    .foregroundStyle(week.total > 0 && week.done >= week.total ? Color.appGreen : Color.primary)
             }
             ProgressView(value: Double(week.done), total: Double(max(week.total, 1)))
-                .tint(.green)
+                .tint(.appGreen)
         }
     }
 }
@@ -137,7 +137,7 @@ private struct WidgetGoalRow: View {
                 Spacer(minLength: 4)
                 Text("\(goal.done)/\(goal.target)")
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(goal.target > 0 && goal.done >= goal.target ? Color.green : Color.secondary)
+                    .foregroundStyle(goal.target > 0 && goal.done >= goal.target ? Color.appGreen : Color.secondary)
             }
             BoxStrip(goal: goal)
         }
@@ -154,13 +154,13 @@ private struct BoxStrip: View {
             HStack(spacing: 2) {
                 ForEach(1...goal.target, id: \.self) { box in
                     RoundedRectangle(cornerRadius: 2)
-                        .fill(done.contains(box) ? Color.green : Color.secondary.opacity(0.25))
+                        .fill(done.contains(box) ? Color.appGreen : Color.secondary.opacity(0.25))
                         .frame(height: 7)
                 }
             }
         } else {
             ProgressView(value: Double(goal.done), total: Double(max(goal.target, 1)))
-                .tint(.green)
+                .tint(.appGreen)
         }
     }
 }
@@ -183,7 +183,7 @@ private struct WeekSmallView: View {
             Text("\(week.done)/\(week.total)")
                 .font(.title.monospacedDigit().bold())
             ProgressView(value: Double(week.done), total: Double(max(week.total, 1)))
-                .tint(.green)
+                .tint(.appGreen)
             Text("\(week.goals.filter { $0.target > 0 && $0.done >= $0.target }.count)/\(week.goals.count) 項目 完了")
                 .font(.caption2)
                 .foregroundStyle(.secondary)

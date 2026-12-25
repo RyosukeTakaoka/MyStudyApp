@@ -61,6 +61,12 @@ enum DayKey {
         return "\(c.month ?? 0)月\(c.day ?? 0)日(\(weekday))"
     }
 
+    /// "2026-12-08" → "12月8日"
+    static func monthDayText(_ key: String) -> String {
+        let parts = key.split(separator: "-").compactMap { Int($0) }
+        return parts.count == 3 ? "\(parts[1])月\(parts[2])日" : key
+    }
+
     /// 短い表示(例: 11/13(金))
     static func shortText(_ key: String, calendar: Calendar = gregorian()) -> String {
         guard let date = date(from: key, calendar: calendar) else { return key }

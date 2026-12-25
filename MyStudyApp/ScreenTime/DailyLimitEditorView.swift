@@ -78,6 +78,7 @@ struct DailyLimitEditorView: View {
                 }
             }
             .familyActivityPicker(isPresented: $showsPicker, selection: $draft.selection)
+            .themedList()
             .navigationTitle(isNew ? "決まりを足す" : "決まりを直す")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

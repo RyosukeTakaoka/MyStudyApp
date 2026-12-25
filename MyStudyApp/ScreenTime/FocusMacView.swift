@@ -35,6 +35,7 @@ struct FocusMacView: View {
                     Text("これは Mac にもとからある機能です。時間は自分で決めるので、MyStudy の予定には合わせて動きません。")
                 }
             }
+            .themedList()
             .navigationTitle("集中モード")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

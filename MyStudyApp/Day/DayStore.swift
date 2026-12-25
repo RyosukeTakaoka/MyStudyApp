@@ -45,6 +45,8 @@ final class DayStore {
         }
     }
     private var lastPublishedSnapshot: WidgetSnapshot?
+    /// 見本の画面(サインインしないで見る)のタイマーの記録。本物のときは nil
+    var sampleSessions: [StudySession]?
     /// ふりかえりの入力欄の中身(保存前の下書き)
     var reflectionDraft = ""
 
@@ -167,7 +169,8 @@ final class DayStore {
         for key in [today, DayKey.adding(1, to: today)] {
             days[key] = WidgetSnapshot.Day(
                 goal: local.days(on: [key]).first?.info.goal,
-                items: PlanItem.sortedForDisplay(local.items(on: [key]).map(\.item))
+                items: PlanItem.sortedForDisplay(local.items(on: [key]).map(\.item)),
+                targetMinutes: local.days(on: [key]).first?.info.targetMinutes
             )
         }
         return WidgetSnapshot(days: days)
