@@ -53,6 +53,7 @@ struct DayChartDetailView: View {
                     reviewList
                 }
             }
+            .themedList()
             .navigationTitle(DayKey.displayText(dayKey))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

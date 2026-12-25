@@ -96,8 +96,9 @@ struct SampleData: Sendable {
 
     static func make(now: Date = Date()) -> SampleData {
         let today = DayKey.today(now: now)
-        // 夜中や早朝に開いても見本らしく見えるように、「いま」を 10:00〜20:00 の中に入れる
-        let minute = min(max(DayKey.minutesOfDay(now), 10 * 60), 20 * 60)
+        let minute = DayKey.minutesOfDay(now)
+        // 0時すぎに開いたときは、タイマーが前の日にはみ出さないようにする
+        let elapsed = min(42, max(1, minute - 6))
         var items: [PlanItem] = []
         var sessions: [StudySession] = []
 
@@ -117,13 +118,25 @@ struct SampleData: Sendable {
         }
 
         // 今日: 朝の予定は終わり、英語が動いていて、あとの予定がのこっている
-        let base = minute - 47
-        _ = add(today, base - 75, base - 45, "単語", "英語", actual: 30, late: 2, goal: "英単語", box: [5])
-        let english = add(today, base - 5, base + 85, "英語リーディング", "英語", goal: "英語の長文", box: [3])
-        _ = add(today, base + 100, base + 190, "ゼミ資料", "学校", goal: "ゼミ資料", box: [2])
-        _ = add(today, base + 200, base + 260, "ジム", "生活")
-        let lastEnd = min(base + 390, 23 * 60 + 30)
-        _ = add(today, base + 270, lastEnd, "アプリ開発", "その他", goal: "アプリ開発", box: [4])
+        let start = max(0, minute - elapsed - 5)
+        let english = add(today, start, min(start + 90, 24 * 60 - 6), "英語リーディング", "英語", goal: "英語の長文", box: [3])
+        var next = start + 105, before = start - 30
+        var lastEnd = min(start + 90, 24 * 60 - 6)
+        if before >= 30 { _ = add(today, before - 30, before, "単語", "英語", actual: 30, late: 2, goal: "英単語", box: [5]) }
+        before -= 45
+        for (title, subject, length, goal, box) in [("ゼミ資料", "学校", 90, "ゼミ資料", 2), ("ジム", "生活", 60, nil, 0),
+                                                    ("アプリ開発", "その他", 120, "アプリ開発", 4)] as [(String, String, Int, String?, Int)] {
+            let boxes = box == 0 ? [] : [box]
+            if next + length <= 23 * 60 + 30 {
+                _ = add(today, next, next + length, title, subject, goal: goal, box: boxes)
+                lastEnd = next + length
+                next += length + 15
+            } else if before - length >= 0 {
+                // 夜おそくて入らない分は、もう終わったことにする
+                _ = add(today, before - length, before, title, subject, actual: length, goal: goal, box: boxes)
+                before -= length + 15
+            }
+        }
 
         // 前後の日
         let monday = DayKey.mondayOfWeek(today)
@@ -139,7 +152,7 @@ struct SampleData: Sendable {
             _ = add(day, 20 * 60, 22 * 60, "アプリ開発", "その他", actual: done(120), late: late)
         }
 
-        let started = now.addingTimeInterval(-42 * 60 - 18)
+        let started = now.addingTimeInterval(TimeInterval(-elapsed * 60 - 18))
         let running = RunningTimer(itemId: english.id, title: english.title, subject: english.subject, startedAt: started,
                                    plannedEnd: nil, isAuto: false, itemDate: today)
 

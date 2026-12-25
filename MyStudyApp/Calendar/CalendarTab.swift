@@ -195,13 +195,18 @@ private struct CalendarDayView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     ZStack(alignment: .topLeading) {
+                        // スクロールで移動する先の目印(offset で動かした文字は、目印にならないため)
+                        VStack(spacing: 0) {
+                            ForEach(Array(stride(from: first, to: last, by: hourStep)), id: \.self) { minute in
+                                Color.clear.frame(height: CGFloat(Double(min(hourStep, last - minute)) * minuteHeight)).id(minute)
+                            }
+                        }
                         // 時刻
                         ForEach(Array(stride(from: first, through: last, by: hourStep)), id: \.self) { minute in
                             Text(ClockText.text(minute))
                                 .font(.system(size: 11).monospacedDigit())
                                 .foregroundStyle(Theme.dim)
                                 .offset(y: y(minute, first) - (minute == first ? 0 : 7))
-                                .id(minute)
                         }
                         HStack(alignment: .top, spacing: 10) {
                             Color.clear.frame(width: 40)

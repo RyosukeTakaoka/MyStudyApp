@@ -119,6 +119,7 @@ struct ItemEditorSheet: View {
                     }
                 }
             }
+            .themedList()
             .navigationTitle(original == nil ? "予定を足す" : "予定を直す")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

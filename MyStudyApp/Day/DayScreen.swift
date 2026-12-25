@@ -544,6 +544,7 @@ struct DayScreen: View {
                 VStack(spacing: 0) {
                     Text(DayKey.displayText(store.selectedDate))
                         .font(.headline)
+                        .fixedSize()
                     if let label = DayKey.relativeLabel(store.selectedDate, today: store.today) {
                         Text(label)
                             .font(.caption2)
@@ -564,13 +565,6 @@ struct DayScreen: View {
             .accessibilityLabel("次の日")
 
             Button {
-                onOpenMonth()
-            } label: {
-                Image(systemName: "calendar")
-            }
-            .accessibilityLabel("カレンダー")
-
-            Button {
                 showsAddItem = true
             } label: {
                 Image(systemName: "plus")
@@ -583,6 +577,7 @@ struct DayScreen: View {
                 Button("設定(終わる時刻・通知・AI)…", systemImage: "gearshape") {
                     showsSettings = true
                 }
+                Button("月のカレンダー", systemImage: "calendar", action: onOpenMonth)
                 Toggle(isOn: $focusAutoBlocks) {
                     Label("予定の時間に自動で集中モード", systemImage: "lock.fill")
                 }
@@ -654,7 +649,8 @@ struct DayScreen: View {
                     .buttonStyle(OutlineButtonStyle(height: 44))
             }
             .listRowBackground(Color.clear)
-            .listRowInsets(EdgeInsets())
+            .listRowInsets(EdgeInsets(top: 1, leading: 0, bottom: 1, trailing: 0))
+            .listRowSeparator(.hidden)
         }
     }
 

@@ -25,6 +25,7 @@ struct AnkiDecksScreen: View {
                     }
                 }
             }
+            .themedList()
             .navigationTitle("Anki")
             .navigationDestination(for: UUID.self) { deckId in
                 AnkiStudyView(store: store, deckId: deckId)

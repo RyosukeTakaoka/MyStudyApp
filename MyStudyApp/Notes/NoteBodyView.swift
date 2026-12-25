@@ -71,7 +71,7 @@ struct AnkiCardView: View {
             }
         }
         .padding(16)
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
         .overlay {
             RoundedRectangle(cornerRadius: 14)
                 .stroke(card.added ? Color.appGreen.opacity(0.5) : Color.secondary.opacity(0.25))

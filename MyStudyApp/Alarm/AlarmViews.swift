@@ -212,6 +212,7 @@ struct AlarmSettingsView: View {
                 upcomingSection
                 logSection
             }
+            .themedList()
             .navigationTitle("アラーム")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -500,6 +501,7 @@ struct PasswordEditor: View {
             }
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
+            .themedList()
             .navigationTitle(mode == .create ? "パスワードを決める" : "パスワードを変える")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -552,6 +554,7 @@ struct PasswordCheck: View {
                     }
                 }
             }
+            .themedList()
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

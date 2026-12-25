@@ -4,7 +4,7 @@ import SwiftUI
 struct RootView: View {
     @State private var auth = AuthStore()
     /// サインインしないで、見本を見ているか
-    @State private var isGuest = false
+    @State private var guest: GuestSession?
 
     var body: some View {
         #if DEBUG
@@ -20,8 +20,8 @@ struct RootView: View {
 
     @ViewBuilder
     private var main: some View {
-        if isGuest {
-            GuestTabView(auth: auth) { isGuest = false }
+        if let guest {
+            GuestTabView(auth: auth, session: guest) { self.guest = nil }
         } else if AppConfig.isConfigured {
             content
                 // 画面が出ているあいだ、ログイン状態の変化を受け取りつづける
@@ -69,7 +69,7 @@ struct RootView: View {
         case .loading:
             ProgressView()
         case .signedOut:
-            LoginView(auth: auth) { isGuest = true }
+            LoginView(auth: auth) { guest = GuestSession() }
         case .signedIn(let userId):
             MainTabView(auth: auth, userId: userId)
                 // ユーザーが変わったら、画面とデータを作り直す

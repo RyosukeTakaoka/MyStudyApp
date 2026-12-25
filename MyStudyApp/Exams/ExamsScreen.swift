@@ -89,6 +89,7 @@ struct ExamsScreen: View {
                     }
                 }
             }
+            .themedList()
             .navigationTitle("答練")
             .navigationDestination(for: UUID.self) { id in
                 ExamDetailScreen(store: store, examId: id)
@@ -234,6 +235,7 @@ struct ExamDetailScreen: View {
                     Button("この答練を消す", role: .destructive) { confirmsDelete = true }
                 }
             }
+            .themedList()
             .navigationTitle(exam.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -327,6 +329,7 @@ struct ExamEditorSheet: View {
                     Section { Text(errorMessage).foregroundStyle(.appRed) }
                 }
             }
+            .themedList()
             .navigationTitle(original == nil ? "答練を足す" : "答練を直す")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

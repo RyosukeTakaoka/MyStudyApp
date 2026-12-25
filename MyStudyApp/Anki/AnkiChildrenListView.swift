@@ -40,6 +40,7 @@ struct AnkiChildrenListView: View {
                 }
             }
         }
+        .themedList()
         .navigationTitle("子カード")
         .navigationBarTitleDisplayMode(.inline)
     }

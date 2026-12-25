@@ -66,6 +66,7 @@ struct PlanActualView: View {
                     }
                 }
             }
+            .themedList()
             .navigationTitle("予定と実績 \(DayKey.shortText(weekStart))〜")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

@@ -102,6 +102,7 @@ struct LeaveSkipView: View {
                     Text("この出発のアラームは鳴らなくなり、スマホの制限も外れます。理由は、この端末の「アラームの記録」にだけ残ります。あとで出発の時刻を組み直したら、新しい時刻ではまた動きます。")
                 }
             }
+            .themedList()
             .navigationTitle("今日は出かけない")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
