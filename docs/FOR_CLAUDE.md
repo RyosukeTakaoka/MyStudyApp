@@ -595,7 +595,7 @@ select day_end_minutes, wake_minutes, daily_minutes, day_ends from study_prefs w
 
 - `day_end_minutes`・`wake_minutes`: 0時からの分(22:00 = 1320)。`daily_minutes`: 1日に使いたい時間(分)
 - `day_ends`: その日だけの終わる時刻(例 `{"2026-12-26": 1380}`)。あれば `day_end_minutes` より優先
-- このテーブルはユーザーが決めるものなので、頼まれたとき以外は書きかえない(`20261225000000` を本番に入れるまでは、テーブルが無い)
+- このテーブルはユーザーが決めるものなので、頼まれたとき以外は書きかえない
 
 ---
 

@@ -2,8 +2,8 @@ import SwiftUI
 
 // 終わった日の「勉強した時間帯」の円グラフ。
 // 上が 0時(24時)で、時計回りに1日をぐるっと1周します。
-// 外側の細い輪 = 予定 を科目の色で、
-// 内側の太い輪 = 実際(タイマー・Anki タブの記録)を科目の色でぬります。まん中に日付と合計時間(実際)を出します。
+// 外側の太い輪 = 実際(タイマー・Anki タブの記録)を科目の色で、
+// 内側の細い輪 = 予定 を同じ科目の色でうすく塗ります。まん中に日付と合計時間(実際)を出します。
 // 今日は、いまの時刻に赤い線を引きます。
 /// 大きな円グラフの画面に渡すもの(タップしたときの形のまま見せる)
 struct DayChartDetail: Identifiable {
@@ -195,7 +195,7 @@ struct DayChartSection: View {
         isLoading = true
         latestLoad += 1
         let number = latestLoad
-        // 離脱(タイマーなしでアプリを閉じていた時間)も、内側の輪に黄色で描く(この端末で数えた分)
+        // 離脱(タイマーなしでアプリを閉じていた時間)も、外側の輪に黄色で描く(この端末で数えた分)
         if let sampleSessions {
             timeline = DayTimeline.build(sessions: sampleSessions, dayKey: dayKey)
             isLoading = false
@@ -263,12 +263,10 @@ struct DayRecordSection: View {
 /// 円グラフの輪の大きさ(どこに何を描くか)。描くときと、タップした場所を調べるときで同じ計算を使う
 struct DayRingLayout {
     let center: CGPoint
-    /// いちばん外の半径(= 予定の輪の外側)
+    /// 実測の輪(外側・太い)
     let outer: CGFloat
-    /// 実際の輪(内側・太い)
-    let actualOuter: CGFloat
     let inner: CGFloat
-    /// 予定の輪(外側・細い)
+    /// 予定の輪(内側・細い)
     let planInner: CGFloat
     let planOuter: CGFloat
     /// 実測の輪の、1本ぶんの太さ(タイマーを同時に動かしたときは、輪が何本かに分かれる)
@@ -281,12 +279,11 @@ struct DayRingLayout {
         let side = min(size.width, size.height)
         center = CGPoint(x: size.width / 2, y: size.height / 2)
         outer = side / 2 - 22 * textScale           // 外側に時刻の数字を書く分あける
-        planOuter = outer
-        planInner = outer * 0.87
-        actualOuter = planInner - outer * 0.035      // 予定とのあいだを少しあける
-        inner = outer * 0.5
+        planInner = outer * 0.48
+        planOuter = planInner + (outer - planInner) * 0.28
+        inner = planOuter + 3                        // 予定とのあいだを少しあける
         self.laneCount = max(1, laneCount)
-        laneWidth = (actualOuter - inner) / CGFloat(self.laneCount)
+        laneWidth = (outer - inner) / CGFloat(self.laneCount)
         self.textScale = textScale
     }
 
@@ -308,7 +305,7 @@ struct DayRingLayout {
 
     /// 実測の区間の、輪の外側と内側
     func laneRadii(_ lane: Int) -> (inner: CGFloat, outer: CGFloat) {
-        let laneOuter = actualOuter - CGFloat(lane) * laneWidth
+        let laneOuter = outer - CGFloat(lane) * laneWidth
         return (laneOuter - laneWidth, laneOuter)
     }
 
@@ -334,11 +331,11 @@ struct DayRingLayout {
 
         let candidates: [TimelineSegment]
         let ringRadius: CGFloat
-        if radius >= inner - 6 && radius <= actualOuter + 2 {
-            let lane = min(max(Int((actualOuter - radius) / laneWidth), 0), laneCount - 1)
+        if radius >= inner - 4 && radius <= outer + 6 {
+            let lane = min(max(Int((outer - radius) / laneWidth), 0), laneCount - 1)
             candidates = timeline.segments.filter { $0.lane == lane }
             ringRadius = radius
-        } else if radius > actualOuter + 2 && radius <= outer + 8 {
+        } else if radius >= planInner - 6 && radius < inner - 4 {
             candidates = timeline.planSegments
             ringRadius = (planInner + planOuter) / 2
         } else {
@@ -383,17 +380,17 @@ struct DayRingChart: View {
 
             ZStack {
                 // 1日ぶんの、うすい灰色の輪(実測・予定)
-                ringPath(center: center, inner: inner, outer: layout.actualOuter, from: 0, to: 1440)
+                ringPath(center: center, inner: inner, outer: outer, from: 0, to: 1440)
                     .fill(Theme.line)
                 ringPath(center: center, inner: planInner, outer: planOuter, from: 0, to: 1440)
                     .fill(Theme.line)
 
-                // 予定(外側・細い)
+                // 予定(内側・うすい色)
                 ForEach(timeline.planSegments) { segment in
                     let isSelected = segment.id == selectedId
                     ringPath(center: center, inner: planInner, outer: planOuter,
                              from: segment.startMinute, to: segment.endMinute)
-                        .fill(SubjectStyle.color(for: segment.subject).opacity(isSelected || selectedId == nil ? 0.95 : 0.4))
+                        .fill(SubjectStyle.color(for: segment.subject).opacity(isSelected ? 0.6 : (selectedId == nil ? 0.4 : 0.2)))
                         .overlay {
                             ringPath(center: center, inner: planInner, outer: planOuter,
                                      from: segment.startMinute, to: segment.endMinute)
@@ -405,7 +402,7 @@ struct DayRingChart: View {
                 // 1時間ごとの細い線
                 ForEach(0..<24, id: \.self) { hour in
                     Path { path in
-                        path.move(to: layout.point(radius: inner, minute: Double(hour * 60)))
+                        path.move(to: layout.point(radius: planInner, minute: Double(hour * 60)))
                         path.addLine(to: layout.point(radius: outer, minute: Double(hour * 60)))
                     }
                     .stroke(Color.secondary.opacity(hour % 6 == 0 ? 0.35 : 0.15), lineWidth: hour % 6 == 0 ? 1 : 0.5)
@@ -458,7 +455,7 @@ struct DayRingChart: View {
                     TimelineView(.everyMinute) { context in
                         Path { path in
                             let minute = Double(DayKey.minutesOfDay(context.date))
-                            path.move(to: layout.point(radius: inner * 0.72, minute: minute))
+                            path.move(to: layout.point(radius: planInner * 0.8, minute: minute))
                             path.addLine(to: layout.point(radius: outer + 5 * ts, minute: minute))
                         }
                         .stroke(Color.appRed, style: StrokeStyle(lineWidth: 2, lineCap: .round))
@@ -505,7 +502,7 @@ struct DayRingChart: View {
         }
         .aspectRatio(1, contentMode: .fit)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(DayKey.displayText(dayKey))の勉強 合計\(NowNext.durationText(timeline.totalMinutes))。外側が予定、内側が実際")
+        .accessibilityLabel("\(DayKey.displayText(dayKey))の勉強 合計\(NowNext.durationText(timeline.totalMinutes))。外側が実際、内側が予定")
     }
 
     /// 細かい目盛りの間隔(分)。拡大していなければ出さない
@@ -549,8 +546,8 @@ struct DayRingChart: View {
 struct DayRingLegend: View {
     var body: some View {
         HStack(spacing: 18) {
-            Text("外 予定").foregroundStyle(Theme.secondary)
-            Text("内 実際").foregroundStyle(Theme.lightBlue)
+            Text("外 実際").foregroundStyle(Theme.lightBlue)
+            Text("内 予定").foregroundStyle(Theme.secondary)
             Text("線 いま").foregroundStyle(Color.appRed)
         }
         .font(.system(size: 12))

@@ -140,14 +140,14 @@ struct DayChartDetailView: View {
                         subjectTotalsSection
                     }
                     if !timeline.segments.isEmpty {
-                        Section("実際(内側の輪)") {
+                        Section("実際(外側の輪)") {
                             ForEach(timeline.segments) { segment in
                                 segmentRow(segment) { toggle(segment) }
                             }
                         }
                     }
                     if !timeline.planSegments.isEmpty {
-                        Section("予定(外側の輪)") {
+                        Section("予定(内側の輪)") {
                             ForEach(timeline.planSegments) { segment in
                                 segmentRow(segment) { toggle(segment) }
                             }
@@ -763,8 +763,8 @@ private struct ScrubbableRing: View {
         let minute = layout.minute(at: location)
         fingerMinute = minute
         let found = hit(at: minute)
-        // 指が予定の輪(外側)の上なら予定を、それ以外は実際を選ぶ
-        let onPlanRing = radius > layout.actualOuter + 2
+        // 指が予定の輪(内側)の上なら予定を、それ以外は実際を選ぶ
+        let onPlanRing = radius < layout.inner - 4
         let next = onPlanRing ? (found.plan?.id ?? found.actuals.first?.id) : (found.actuals.first?.id ?? found.plan?.id)
         if next != selectedId { selectedId = next }
     }
