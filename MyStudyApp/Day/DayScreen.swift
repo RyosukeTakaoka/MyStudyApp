@@ -453,6 +453,7 @@ struct DayScreen: View {
             } else if store.selectedDate < store.today {
                 Button("この日のまとめを見る") { showsSummary = true }
                     .buttonStyle(OutlineButtonStyle(height: 44))
+                    .padding(.horizontal, 6)
             }
         }
         .listRowBackground(Color.clear)
@@ -646,11 +647,11 @@ struct DayScreen: View {
         if !timer.timers.isEmpty {
             Section {
                 Button("動いているタイマー \(timer.timers.count)つを見る・足す") { showsTimers = true }
-                    .buttonStyle(OutlineButtonStyle(height: 44))
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(Theme.text)
+                    .frame(maxWidth: .infinity)
             }
-            .listRowBackground(Color.clear)
-            .listRowInsets(EdgeInsets(top: 1, leading: 0, bottom: 1, trailing: 0))
-            .listRowSeparator(.hidden)
+            .listRowBackground(Theme.card)
         }
     }
 

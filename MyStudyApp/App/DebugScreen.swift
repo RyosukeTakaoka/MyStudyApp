@@ -6,6 +6,7 @@ import SwiftUI
 struct DebugScreen: View {
     let name: String
     @State private var auth = AuthStore()
+    @State private var timeline = DayTimeline.empty
     private static let guest = GuestSession()
     private var store: DayStore { Self.guest.dayStore }
     private var timer: StudyTimer { Self.guest.timer }
@@ -25,6 +26,14 @@ struct DebugScreen: View {
         case "summary": DaySummaryView(store: store, timer: timer)
         case "timers": TimersScreen(store: store, timer: timer, onTogglePause: { _ in }, onStop: { _, _ in }, onStart: { _ in })
         case "tomorrow": DayEndEditor(dayKey: DayKey.adding(1, to: DayKey.today()))
+        case "ring":
+            List {
+                DayChartSection(dayKey: store.today, timeline: $timeline, plans: store.blocks, sampleSessions: store.sampleSessions)
+                DayRecordSection(timeline: timeline)
+            }
+            .themedList()
+        case "ringdetail": DayChartDetailView(dayKey: store.today,
+                                                 timeline: DayTimeline.build(sessions: store.sampleSessions ?? [], dayKey: store.today))
         case "settings": AppSettingsView()
         case "connector": NavigationStack { ConnectorSettingsView() }
         case "focus": FocusSettingsView(screenTime: ScreenTimeController(), items: store.items)

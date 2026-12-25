@@ -198,7 +198,8 @@ private struct CalendarDayView: View {
                         // スクロールで移動する先の目印(offset で動かした文字は、目印にならないため)
                         VStack(spacing: 0) {
                             ForEach(Array(stride(from: first, to: last, by: hourStep)), id: \.self) { minute in
-                                Color.clear.frame(height: CGFloat(Double(min(hourStep, last - minute)) * minuteHeight)).id(minute)
+                                Color.clear.frame(height: CGFloat(Double(min(hourStep, last - minute)) * minuteHeight))
+                                    .id("mark\(minute)")
                             }
                         }
                         // 時刻
@@ -234,7 +235,7 @@ private struct CalendarDayView: View {
                     let target = max(first, ((nowMinute ?? first) - 60) / hourStep * hourStep)
                     let aligned = first + (target - first) / hourStep * hourStep
                     try? await Task.sleep(for: .milliseconds(60))
-                    proxy.scrollTo(aligned, anchor: .top)
+                    proxy.scrollTo("mark\(aligned)", anchor: .top)
                 }
             }
         }
