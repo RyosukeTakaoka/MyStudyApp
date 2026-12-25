@@ -26,7 +26,10 @@ final class GuestSession {
                             sessionEdits: SessionEditQueue(fileURL: nil), keepsHistory: false)
         dayStore.sampleSessions = data.sessions
         planStore = PlanBoardStore(api: api, fileURL: nil, widgetDir: nil)
-        DayGoalStore.shared.startGuest(DayGoalPrefs(dayEnd: data.dayEnd, wake: 7 * 60, dailyMinutes: 360))
+        // 目標は毎日 22:00。今日だけは、見本の予定の終わりに合わせる
+        var prefs = DayGoalPrefs(dayEnd: 22 * 60, wake: 7 * 60, dailyMinutes: 360)
+        prefs.dayEnds[DayKey.today()] = data.dayEnd
+        DayGoalStore.shared.startGuest(prefs)
     }
 }
 
