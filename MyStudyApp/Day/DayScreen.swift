@@ -174,8 +174,6 @@ struct DayScreen: View {
             // 予定をチェックしたら、その予定の自動の集中モードを外す
             .onChange(of: store.doneCount) { _, _ in
                 rescheduleFocus()
-                // シャワーの予定を「完了」にしたら、10分後に家を出るアラームを鳴らす
-                Task { await AlarmCoordinator.shared.reschedule() }
                 exportToCalendar()   // チェックを付けたら、カレンダーの題名にも ✓ を付ける
             }
             .sheet(item: $leaveSkip) { window in

@@ -32,7 +32,7 @@ struct AlarmSession: Equatable, Sendable, Identifiable {
     var quietRanges: [Range<Date>] = []
     /// 家を出る: 予定の出発時刻(0時からの分)。同じ日でも出発時刻を組み直したら、別の回として鳴らすため
     var leaveMinutes: Int? = nil
-    /// 家を出る: この時刻までは、パスワードの画面を出さない(パスワードで10分止めた・シャワーが終わって10分以内)
+    /// 家を出る: この時刻までは、パスワードの画面を出さない(パスワードで10分止めたとき)
     var quietUntil: Date? = nil
 
     var id: String { Self.makeId(kind: kind, day: day, leaveMinutes: leaveMinutes) }
@@ -109,14 +109,8 @@ enum AlarmPlanner {
     /// 家を出る: 5分おきに 13 回(60分)
     static let leaveInterval: TimeInterval = 5 * 60
     static let leaveCount = 13
-    /// 家を出る: シャワーの予定を「完了」にしてから、鳴らすまでの時間
-    static let afterShower: TimeInterval = 10 * 60
-    /// 家を出る: シャワーが早く終わっても、予定の出発時刻よりこれ以上は早く鳴らさない(TAC が開く前に着かないように)
-    static let earliestLead: TimeInterval = 15 * 60
     /// 家を出る: パスワードで止めても、家にいれば、これだけたつとまた鳴らす
     static let leavePause: TimeInterval = 10 * 60
-    /// 家を出る: シャワーが遅れても、予定の出発時刻からこの時間でおしまいにする(出発ロックと同じ長さ)
-    static let leaveLimit: TimeInterval = LeaveLock.maxDuration
     /// 最後に鳴ってから、この時間まではパスワードの画面を出す
     static let grace: TimeInterval = 10 * 60
     /// 行き先の目印
@@ -191,34 +185,6 @@ enum AlarmPlanner {
         }
         guard let minutes = candidates.min() else { return nil }
         return DayKey.date(dayKey: day, minutes: minutes, calendar: calendar)
-    }
-
-    /// 家を出る前の「シャワー」の予定(題名が「シャワー」で始まる)を「完了」にした時刻。まだなら nil。
-    /// 出発の予定よりあとに入っているシャワー(夜など)は見ない
-    static func showerDoneAt(day: String, items: [PlanItem], leave: Date,
-                             calendar: Calendar = DayKey.gregorian()) -> Date? {
-        items.compactMap { item -> Date? in
-            guard item.date == day, item.isBlock, !item.isSleep, item.done, let doneAt = item.doneAt,
-                  normalized(item.title).hasPrefix("シャワー"),
-                  let minutes = item.startMinutes,
-                  let start = DayKey.date(dayKey: day, minutes: minutes, calendar: calendar), start <= leave,
-                  DayKey.today(now: doneAt, calendar: calendar) == day
-            else { return nil }
-            return doneAt
-        }.max()
-    }
-
-    /// 家を出るアラームの、鳴らし始めと終わり。
-    /// ・ふつうは、予定の出発時刻から 60 分
-    /// ・シャワーを「完了」にしたら、その 10 分後から(予定より早くても、15 分前まで)。遅れたら、そこから 60 分
-    static func leaveSpan(leave: Date, showerDoneAt: Date?) -> (start: Date, end: Date) {
-        let usual = Double(leaveCount - 1) * leaveInterval
-        guard let ready = showerDoneAt?.addingTimeInterval(afterShower) else {
-            return (leave, leave.addingTimeInterval(usual))
-        }
-        let start = ready < leave ? max(ready, leave.addingTimeInterval(-earliestLead)) : leave
-        let end = min(max(leave, ready).addingTimeInterval(usual), leave.addingTimeInterval(leaveLimit))
-        return (start, end)
     }
 
     /// 学校のある日か。学校に行く予定(授業そのもの・通学)が時間つきである日だけ。
@@ -303,19 +269,9 @@ enum AlarmPlanner {
             // 家を出るアラームは、家の円の中にいるとわかっているときだけ(外・わからないときは鳴らさない)
             if settings.leaveEnabled, settings.presence == .inside, let leave,
                leave > (settings.leaveSince ?? .distantFuture) {
-                let shower = showerDoneAt(day: day, items: items, leave: leave, calendar: calendar)
-                let span = leaveSpan(leave: leave, showerDoneAt: shower)
-                let count = Int(span.end.timeIntervalSince(span.start) / leaveInterval) + 1
-                make(.leave, start: span.start, interval: leaveInterval, count: count,
+                // いつも予定の出発時刻ちょうどから。シャワーなど、ほかの予定が終わったかどうかでは動かさない(12/25 本人の希望)
+                make(.leave, start: leave, interval: leaveInterval, count: leaveCount,
                      leaveMinutes: DayKey.minutesOfDay(leave, calendar: calendar))
-                // シャワーが予定の出発時刻のあとに終わったら、鳴っていても一度止めて、10分後にまた鳴らす
-                if let shower, let last = result.indices.last, result[last].kind == .leave, result[last].day == day {
-                    let ready = shower.addingTimeInterval(afterShower)
-                    if ready > leave {
-                        result[last].resumeAt = ready
-                        result[last].quietUntil = ready
-                    }
-                }
             }
         }
         return result
@@ -325,13 +281,10 @@ enum AlarmPlanner {
             .map { session in
                 // 止めたことがある回は、止めた時刻から数え直す(その回の中の時刻だけ使う)
                 var session = session
-                // (家を出るで、シャワーの「完了」の10分後のほうがあとなら、そちらまで待つ)
                 if let resume = settings.snoozedUntil[session.id], resume >= session.start {
-                    session.resumeAt = max(resume, session.resumeAt ?? resume)
+                    session.resumeAt = resume
                 }
-                if let quiet = settings.quietUntil[session.id] {
-                    session.quietUntil = max(quiet, session.quietUntil ?? quiet)
-                }
+                session.quietUntil = settings.quietUntil[session.id]
                 return session
             }
     }
