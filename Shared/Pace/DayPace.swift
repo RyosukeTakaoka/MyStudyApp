@@ -98,7 +98,8 @@ struct DayPace: Equatable, Sendable {
             entries[index].state = running.isPaused ? .paused : .running
             entries[index].workedMinutes = Int(worked)
             entries[index].start = min(entries[index].plannedStart, nowMinute)
-            entries[index].end = nowMinute + Int(rest.rounded())
+            // タイマーのカードの「このままなら」と同じ分になるように、秒までふくめて足してから切り捨てる
+            entries[index].end = Int(now.timeIntervalSince(dayStart) / 60 + rest)
             if reference == nil || entries[index].end > entries[reference!].end { reference = index }
         }
         // すぎてしまった予定
