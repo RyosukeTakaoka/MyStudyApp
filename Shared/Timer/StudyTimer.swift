@@ -293,6 +293,7 @@ final class StudyTimer {
         // タイマーのウィジェットを描き直してもらう
         #if canImport(WidgetKit)
         WidgetCenter.shared.reloadTimelines(ofKind: TimerWidgetKind.kind)
+        PaceWidgetStore.reload()
         #endif
     }
 }

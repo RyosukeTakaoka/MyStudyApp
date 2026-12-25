@@ -6,8 +6,12 @@ struct MainTabView: View {
     let auth: AuthStore
     let userId: UUID
     /// 下のタブ
-    enum Tab: Hashable { case day, plans, exams, anki, notes }
-    @State private var tab: Tab = .day
+    @State private var tab: AppTab = .day
+    /// カレンダーで、月のほうを出しているか
+    @State private var showsMonth = false
+    /// 勉強時間のタイマーと仮眠アラーム(「今日」とカレンダーの両方で使う)
+    @State private var timer = StudyTimer()
+    @State private var nap = NapAlarm()
     /// 予定とタイマーの記録。「今日」タブのほか、Anki タブからも記録を足す(円グラフ・完了のチェック)
     @State private var dayStore: DayStore
     /// Anki タブを開いている時間を数える係
@@ -31,6 +35,8 @@ struct MainTabView: View {
     @State private var ankiLinkedWhenLeaving: UUID?
     /// 鳴っているアラーム(パスワードを入れるまで、画面をふさぐ)
     @State private var alarmLock: AlarmSession?
+    /// はじめての設定を出しているか
+    @State private var showsOnboarding = false
 
     init(auth: AuthStore, userId: UUID) {
         self.auth = auth
@@ -39,26 +45,19 @@ struct MainTabView: View {
     }
 
     var body: some View {
-        TabView(selection: $tab) {
-            DayScreen(auth: auth, userId: userId, store: dayStore, planStore: planStore, ankiStore: ankiStore)
-                .tabItem { Label("今日", systemImage: "checklist") }
-                .tag(Tab.day)
-
-            PlanBoardScreen(store: planStore)
-                .tabItem { Label("週・月", systemImage: "rectangle.stack") }
-                .tag(Tab.plans)
-
-            ExamsScreen(store: examStore)
-                .tabItem { Label("答練", systemImage: "chart.line.uptrend.xyaxis") }
-                .tag(Tab.exams)
-
-            AnkiDecksScreen(store: ankiStore)
-                .tabItem { Label("Anki", systemImage: "rectangle.on.rectangle.angled") }
-                .tag(Tab.anki)
-
-            NotesScreen()
-                .tabItem { Label("資料", systemImage: "doc.text") }
-                .tag(Tab.notes)
+        AppTabFrame(tabs: AppTab.allCases, selection: $tab) {
+            HomePages(tab: tab) {
+                CalendarTab(store: dayStore, timer: timer, planStore: planStore, ankiStore: ankiStore,
+                            isActive: tab == .calendar, showsMonth: $showsMonth)
+            } day: {
+                DayScreen(auth: auth, userId: userId, store: dayStore, planStore: planStore, ankiStore: ankiStore,
+                          timer: timer, nap: nap, onOpenMonth: openMonth)
+            }
+        } others: {
+            PlanBoardScreen(store: planStore, dayStore: dayStore).tag(AppTab.plans)
+            ExamsScreen(store: examStore).tag(AppTab.exams)
+            AnkiDecksScreen(store: ankiStore).tag(AppTab.anki)
+            NotesScreen().tag(AppTab.notes)
         }
         .task { await planStore.sync() }
         // アプリを開いたとき: 前に離れたまま終わっていた分を記録に入れ、離脱タイマーの表示を用意する
@@ -139,11 +138,28 @@ struct MainTabView: View {
                 try? await Task.sleep(for: .seconds(5))
             }
         }
+        // 「今週の予定と実際」のウィジェットに、今週の分を渡す
+        .task(id: "\(dayStore.lastSyncSucceededAt?.timeIntervalSince1970 ?? 0)|\(dayStore.today)") {
+            guard dayStore.lastSyncSucceededAt != nil else { return }
+            let monday = DayKey.mondayOfWeek(dayStore.today)
+            let items = await dayStore.items(from: monday, to: DayKey.adding(6, to: monday))
+            PaceWidgetStore.update { $0.week = WeekPace.build(items: items, weekStart: monday, now: Date()) }
+        }
+        // はじめての人には、設定の画面を出す(前から使っている人には出さない)
+        .task { showsOnboarding = await OnboardingGate.isNeeded(hasLocalData: !dayStore.items.isEmpty) }
+        .fullScreenCover(isPresented: $showsOnboarding) {
+            OnboardingView(store: dayStore) { showsOnboarding = false }
+        }
         .fullScreenCover(item: $alarmLock) { session in
-            AlarmLockView(session: session) {
+            AlarmLockView(session: session, today: AlarmToday.make(store: dayStore), nap: nap) {
                 alarmLock = nil
             }
         }
+    }
+
+    private func openMonth() {
+        showsMonth = true
+        tab = .calendar
     }
 
     // MARK: - Anki タブ → 円グラフ・予定の完了
@@ -158,13 +174,7 @@ struct MainTabView: View {
     /// どこでアプリを閉じたか(離脱タイマーの表示に出す)
     private var currentPlace: String {
         if let id = ankiStore.openDeckId, let deck = ankiStore.deck(id: id) { return "Anki・\(deck.shortName)" }
-        switch tab {
-        case .day: return "今日"
-        case .plans: return "週・月"
-        case .exams: return "答練"
-        case .anki: return "Anki"
-        case .notes: return "資料"
-        }
+        return tab.title
     }
 
     /// 裏に回ったときに「離れたら知らせる」通知を予約する
@@ -180,7 +190,7 @@ struct MainTabView: View {
 
     /// Anki タブを開いていて、アプリが前に出ているあいだだけ数える。やめたら記録を残す。
     /// 勉強の予定のタイマーが動いているあいだは数えない(タイマーの記録と同じ時間を、二重に数えないため)
-    private func updateAnkiRecording(tab newTab: Tab? = nil, now: Date = Date()) {
+    private func updateAnkiRecording(tab newTab: AppTab? = nil, now: Date = Date()) {
         let isOpen = (newTab ?? tab) == .anki && appIsActive
         // 今日・ウィジェット・ほかの端末で動かしているタイマーも、保存してある場所から読む
         let timerStart = AnkiTimeRecorder.studyTimerStart(TimerWidgetKind.savedTimers())

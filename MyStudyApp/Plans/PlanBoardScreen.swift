@@ -1,10 +1,15 @@
 import SwiftUI
 import UIKit
 
-// 「週・月」タブ: 期間の計画(そもそも終わる?・月の流れ)と、週ごとの計画を表示します。
+// 「週・月」タブ。上の切りかえで、3つの画面を出します。
+//   週: 今週の予定と実際のグラフ / 箱: 今週のやること(押せる箱) / 月: このペースならいつ終わるか・期間の計画
 struct PlanBoardScreen: View {
     /// 週・月の計画(タブの外の MainTabView で作って渡す)
     let store: PlanBoardStore
+    /// 予定(グラフと、「今日の分」の箱の黄色い枠に使う)
+    let dayStore: DayStore
+    enum Mode: String, CaseIterable { case week = "週", boxes = "箱", month = "月" }
+    @AppStorage("plans.mode") private var mode: Mode = .week
     /// 画面の横幅の種類(iPad の広い画面だと .regular)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     /// 箱に曜日(名前)を出すか(上のバーで切りかえる。端末に保存される)
@@ -22,91 +27,109 @@ struct PlanBoardScreen: View {
     }
 
     var body: some View {
-        NavigationStack {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    // 週は多くても10枚ほどなので、ふつうの VStack で十分(「今週」へのスクロールも確実になる)
-                    VStack(alignment: .leading, spacing: 16) {
-                        // 箱に曜日を出すか、番号を出すか(iPhone でも出るように、上のバーではなくここに置く)
-                        Picker("箱の表示", selection: $showsWeekdays) {
+        VStack(spacing: 0) {
+            Picker("出すもの", selection: $mode) {
+                ForEach(Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .frame(maxWidth: 420)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 10)
+
+            switch mode {
+            case .week: WeekPaceView(dayStore: dayStore)
+            case .boxes: boxes
+            case .month: MonthPaceView(dayStore: dayStore, planStore: store)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Theme.bg)
+        // タブを切りかえて戻ってきたときも読み直す(「今日」でチェックして埋まった箱を出すため)
+        .onAppear { Task { await store.sync() } }
+    }
+
+    // MARK: 箱(今週のやること)
+
+    private var boxes: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                // 週は多くても10枚ほどなので、ふつうの VStack で十分(「今週」へのスクロールも確実になる)
+                VStack(alignment: .leading, spacing: 14) {
+                    if let problem = store.problem {
+                        Label(problem, systemImage: "exclamationmark.triangle")
+                            .font(.footnote)
+                            .foregroundStyle(Theme.secondary)
+                    }
+                    if !store.hasLoadedOnce {
+                        ProgressView("読み込み中…")
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 40)
+                    } else if store.sections.isEmpty {
+                        ContentUnavailableView(
+                            "今週の計画がありません",
+                            systemImage: "calendar.badge.plus",
+                            description: Text("Claude に週の計画を作ってもらうと、ここに箱が出ます。")
+                        )
+                    } else {
+                        let today = todayBoxes
+                        if let current = store.sections.first(where: { $0.week.weekStart == store.currentWeekStart }) {
+                            WeekCard(section: current, isCurrent: true, todayBoxes: today, onTapBox: tapBox, onLabelBox: label, onSetStart: setStart)
+                                .id(current.id)
+                            Text("今日の予定にチェックを付けると、つながっている箱が自動でうまります。黄色い枠は今日の分です。").note()
+                        }
+                        Picker("箱の文字", selection: $showsWeekdays) {
                             Text("曜日").tag(true)
                             Text("番号").tag(false)
                         }
                         .pickerStyle(.segmented)
-                        .frame(maxWidth: 260)
-                        if let problem = store.problem {
-                            Label(problem, systemImage: "exclamationmark.triangle")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                        }
+                        .frame(maxWidth: 220)
 
-                        if !store.hasLoadedOnce {
-                            ProgressView("読み込み中…")
-                                .frame(maxWidth: .infinity)
-                                .padding(.top, 40)
-                        } else if store.terms.isEmpty && store.sections.isEmpty {
-                            ContentUnavailableView(
-                                "週・月の計画がありません",
-                                systemImage: "calendar.badge.plus",
-                                description: Text("Claude に週次・月次の計画を作ってもらうと、ここに表示されます。")
-                            )
-                        }
-
-                        ForEach(store.terms) { term in
-                            TermPlanView(term: term)
-                        }
-
-                        // 週のカード。iPhone は1列、iPad は横に2つ(画面が広ければ3つ)ならべる
-                        LazyVGrid(columns: weekColumns, alignment: .leading, spacing: 16) {
-                            ForEach(store.sections) { section in
-                                WeekCard(
-                                    section: section,
-                                    isCurrent: section.week.weekStart == store.currentWeekStart,
-                                    onTapBox: { box, goal in
-                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                        store.tapBox(box, of: goal)
-                                    },
-                                    onLabelBox: { box, goal, label in
-                                        store.setBoxLabel(box, of: goal, to: label)
-                                    },
-                                    onSetStart: { goal, start in
-                                        store.setBoxStart(of: goal, to: start)
-                                    }
-                                )
-                                .id(section.id)
+                        let others = store.sections.filter { $0.week.weekStart != store.currentWeekStart }
+                        if !others.isEmpty {
+                            Text("ほかの週").font(.system(size: 13)).foregroundStyle(Theme.secondary).padding(.top, 10)
+                            // 週のカード。iPhone は1列、iPad は横に2つ(画面が広ければ3つ)ならべる
+                            LazyVGrid(columns: weekColumns, alignment: .leading, spacing: 28) {
+                                ForEach(others) { section in
+                                    WeekCard(section: section, isCurrent: false, onTapBox: tapBox, onLabelBox: label, onSetStart: setStart)
+                                        .id(section.id)
+                                }
                             }
                         }
                     }
-                    .padding()
-                    // 読みやすい幅にする(iPad は横にならべるぶん広め)
-                    .frame(maxWidth: isWide ? 1400 : 820)
-                    .frame(maxWidth: .infinity)
                 }
-                .background(Color(uiColor: .systemGroupedBackground))
-                .navigationTitle("週・月の計画")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button("今週") {
-                            withAnimation { proxy.scrollTo(store.currentWeekStart, anchor: .top) }
-                        }
-                    }
-                }
-                .refreshable { await store.sync() }
-                // タブを切りかえて戻ってきたときも読み直す(「今日」でチェックして埋まった箱を出すため)
-                .onAppear { Task { await store.sync() } }
-                .task {
-                    await store.sync()
-                    proxy.scrollTo(store.currentWeekStart, anchor: .top)
-                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 8)
+                // 読みやすい幅にする(iPad は横にならべるぶん広め)
+                .frame(maxWidth: isWide ? 1400 : 820)
+                .frame(maxWidth: .infinity)
             }
+            .refreshable { await store.sync() }
+            .task {
+                await store.sync()
+                proxy.scrollTo(store.currentWeekStart, anchor: .top)
+            }
+        }
+    }
+
+    private func tapBox(_ box: Int, _ goal: WeekGoal) {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        store.tapBox(box, of: goal)
+    }
+    private func label(_ box: Int, _ goal: WeekGoal, _ label: String?) { store.setBoxLabel(box, of: goal, to: label) }
+    private func setStart(_ goal: WeekGoal, _ start: Int?) { store.setBoxStart(of: goal, to: start) }
+
+    /// 今日の予定とつながっている箱(やることの題名 → 箱の番号)
+    private var todayBoxes: [String: Set<Int>] {
+        dayStore.savedItems(on: dayStore.today).reduce(into: [:]) { result, item in
+            guard let title = item.weekGoalTitle else { return }
+            result[title, default: []].formUnion(item.weekGoalBoxes)
         }
     }
 }
 
 // MARK: - 期間の計画
 
-private struct TermPlanView: View {
+struct TermPlanView: View {
     let term: TermPlan
 
     var body: some View {
@@ -193,6 +216,8 @@ private struct TermPlanView: View {
 private struct WeekCard: View {
     let section: WeekSection
     let isCurrent: Bool
+    /// 今日の予定とつながっている箱(黄色い枠を付ける)
+    var todayBoxes: [String: Set<Int>] = [:]
     let onTapBox: (Int, WeekGoal) -> Void
     /// 箱を長押しして名前(曜日)を選んだとき(nil = 名前を消す)
     let onLabelBox: (Int, WeekGoal, String?) -> Void
@@ -203,92 +228,61 @@ private struct WeekCard: View {
 
     var body: some View {
         let color = PlanColor.color(section.week.color)
-        Card(topColor: color) {
-            VStack(alignment: .leading, spacing: 12) {
-                // 見出し: 期間・ラベル・できた数
-                HStack(alignment: .firstTextBaseline) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(section.title)
-                            .font(.headline)
-                        if let subtitle = section.week.subtitle {
-                            Text(subtitle)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    Spacer()
-                    if let label = section.week.label {
-                        Text(label)
-                            .font(.caption.bold())
-                            .foregroundStyle(color)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .overlay { Capsule().stroke(color, lineWidth: 1.5) }
-                    }
-                    Text("できた \(section.doneCount)/\(section.totalCount)")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .padding(.leading, 8)
+        VStack(alignment: .leading, spacing: 14) {
+            // 見出し: 期間・できた数
+            ScreenTopLine(left: isCurrent ? "今週のやること" : section.title, right: "できた \(section.doneCount)/\(section.totalCount)")
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                if isCurrent {
+                    Text("今週の箱").headline()
+                } else {
+                    Text(section.week.subtitle ?? section.week.label ?? "").font(.system(size: 15, weight: .bold))
+                    Spacer(minLength: 0)
                 }
-                HStack {
-                    if isCurrent {
-                        Label("今週", systemImage: "star.fill")
-                            .font(.caption.bold())
-                            .foregroundStyle(color)
-                    }
-                    Spacer()
-                    // 日ごと・科目ごとの「予定○分 / 実績○分」
-                    Button {
-                        showsPlanActual = true
-                    } label: {
-                        Label("予定と実績", systemImage: "chart.bar.xaxis")
-                            .font(.caption.bold())
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                // 日ごと・科目ごとの「予定○分 / 実績○分」
+                Button("予定と実績") { showsPlanActual = true }
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(Theme.lightBlue)
+                    .fixedSize()
+            }
+            if isCurrent {
+                HStack(spacing: 8) {
+                    if let label = section.week.label { Pill(text: label, color: color) }
+                    Text([section.title, section.week.subtitle].compactMap { $0 }.joined(separator: "  "))
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.secondary)
                 }
+            }
 
-                // その週の行事
-                if !section.week.events.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
-                        ForEach(Array(section.week.events.enumerated()), id: \.offset) { _, event in
-                            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                                Text("•")
-                                Text(event)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                        }
+            // その週の行事
+            if !section.week.events.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(Array(section.week.events.enumerated()), id: \.offset) { _, event in
+                        Text("・\(event)")
+                            .font(.system(size: 13))
+                            .foregroundStyle(Theme.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
+            }
 
-                // やること(グループごと)
-                ForEach(section.groups) { group in
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text(group.name)
-                            .font(.caption.bold())
-                            .foregroundStyle(.secondary)
-                        ForEach(group.goals) { goal in
-                            GoalRow(goal: goal, onTap: { box in onTapBox(box, goal) },
-                                    onLabel: { box, label in onLabelBox(box, goal, label) },
-                                    onSetStart: { start in onSetStart(goal, start) })
-                            if goal.id != group.goals.last?.id {
-                                Divider()
-                            }
-                        }
+            // やること(グループごと)
+            ForEach(section.groups) { group in
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(group.name)
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(Theme.secondary)
+                    ForEach(group.goals) { goal in
+                        GoalRow(goal: goal, todayBoxes: todayBoxes[goal.title] ?? [], onTap: { box in onTapBox(box, goal) },
+                                onLabel: { box, label in onLabelBox(box, goal, label) },
+                                onSetStart: { start in onSetStart(goal, start) })
+                            .card()
                     }
-                    .padding(.top, 4)
                 }
+            }
 
-                // バッファのメモ
-                if let buffer = section.week.buffer, !buffer.isEmpty {
-                    Text(buffer)
-                        .font(.footnote)
-                        .padding(12)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(color.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
-                }
+            // バッファのメモ
+            if let buffer = section.week.buffer, !buffer.isEmpty {
+                Text(buffer).note().padding(12).dashedBorder()
             }
         }
         .sheet(isPresented: $showsPlanActual) {
@@ -300,6 +294,8 @@ private struct WeekCard: View {
 /// やること1つ: 題名・説明と、押せる箱
 private struct GoalRow: View {
     let goal: WeekGoal
+    /// 今日の予定とつながっている箱
+    let todayBoxes: Set<Int>
     let onTap: (Int) -> Void
     /// 長押しで名前を選んだとき(nil = 名前を消す)
     let onLabel: (Int, String?) -> Void
@@ -325,25 +321,26 @@ private struct GoalRow: View {
                 if goal.targetCount > 1 {
                     Text("\(goal.doneCount)/\(goal.targetCount)")
                         .font(.caption.monospacedDigit())
-                        .foregroundStyle(goal.doneCount == goal.targetCount ? Color.green : Color.secondary)
+                        .foregroundStyle(goal.doneCount == goal.targetCount ? Color.appGreen : Color.secondary)
                 }
             }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 36, maximum: 40), spacing: 8)], alignment: .leading, spacing: 8) {
                 ForEach(1...goal.targetCount, id: \.self) { box in
                     let done = goal.doneBoxes.contains(box)
+                    let isToday = todayBoxes.contains(box)
                     Button {
                         onTap(box)
                     } label: {
                         Text(goal.boxLabel(box, weekdays: showsWeekdays))
-                            .font(.footnote.monospacedDigit())
+                            .font(.system(size: 13, weight: .bold).monospacedDigit())
                             .lineLimit(1)
                             .minimumScaleFactor(0.6)
                             .frame(width: 36, height: 36)
-                            .foregroundStyle(done ? Color.white : Color.secondary)
-                            .background(done ? Color.green : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+                            .foregroundStyle(done ? Theme.bg : (isToday ? Color.appYellow : Theme.secondary))
+                            .background(done ? Color.appGreen : (isToday ? Theme.yellowFill : Color.clear), in: RoundedRectangle(cornerRadius: 8))
                             .overlay {
                                 RoundedRectangle(cornerRadius: 8)
-                                    .stroke(done ? Color.green : Color.secondary.opacity(0.35), lineWidth: 1.5)
+                                    .strokeBorder(isToday ? Color.appYellow : (done ? Color.appGreen : Theme.line), lineWidth: isToday ? 2 : 1.5)
                             }
                     }
                     .buttonStyle(.plain)
@@ -395,7 +392,7 @@ private struct Card<Content: View>: View {
         content
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(uiColor: .secondarySystemGroupedBackground))
+            .background(Theme.card)
             .overlay(alignment: .top) {
                 if let topColor {
                     Rectangle()
@@ -406,7 +403,7 @@ private struct Card<Content: View>: View {
             .clipShape(RoundedRectangle(cornerRadius: 14))
             .overlay {
                 RoundedRectangle(cornerRadius: 14)
-                    .stroke(Color.secondary.opacity(0.15))
+                    .stroke(Color.clear)
             }
     }
 }
@@ -415,14 +412,14 @@ private struct Card<Content: View>: View {
 enum PlanColor {
     static func color(_ name: String?) -> Color {
         switch name?.lowercased() {
-        case "blue": return .blue
-        case "yellow", "orange": return .orange
-        case "red": return .red
-        case "purple": return .purple
-        case "green": return .green
-        case "teal": return .teal
-        case "pink": return .pink
-        default: return .gray
+        case "blue": return .appBlue
+        case "yellow", "orange": return .appYellow
+        case "red": return .appRed
+        case "purple": return .appPurple
+        case "green": return .appGreen
+        case "teal": return .appTeal
+        case "pink": return .appPink
+        default: return .appGray
         }
     }
 }

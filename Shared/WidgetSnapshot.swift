@@ -9,6 +9,8 @@ struct WidgetSnapshot: Codable, Equatable {
         /// iPhone のカレンダー(学校の時間割・Google など)の、時間のある予定。
         /// 「今」の予定が無い時間に、ウィジェットの「今」に出す(例: 授業の「化学」)
         var events: [WidgetCalendarEvent] = []
+        /// その日の勉強の目標時間(分)。Claude が決めていなければ nil
+        var targetMinutes: Int?
     }
 
     /// 日付キー("2026-11-13")ごとのデータ
@@ -28,6 +30,7 @@ extension WidgetSnapshot.Day {
         goal = try c.decodeIfPresent(String.self, forKey: .goal)
         items = try c.decode([PlanItem].self, forKey: .items)
         events = try c.decodeIfPresent([WidgetCalendarEvent].self, forKey: .events) ?? []
+        targetMinutes = try c.decodeIfPresent(Int.self, forKey: .targetMinutes)
     }
 }
 

@@ -107,14 +107,14 @@ private struct NoteRow: View {
             if note.pinned {
                 Image(systemName: "pin.fill")
                     .font(.caption)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(.appYellow)
             }
             Text(note.title)
             Spacer()
             if progress.total > 0 {
                 Text("\(progress.done)/\(progress.total)")
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(progress.done == progress.total ? Color.green : Color.secondary)
+                    .foregroundStyle(progress.done == progress.total ? Color.appGreen : Color.secondary)
             }
         }
     }

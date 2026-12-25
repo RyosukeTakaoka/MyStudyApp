@@ -142,7 +142,7 @@ struct AnkiStudyView: View {
                     store.useDrafts(parent: s.parent)
                     if card?.id == s.parent.id { loadNext() }
                     showToast(Toast(text: "子カード \(s.drafts) 枚を今日から出します", systemImage: "square.split.2x1",
-                                    color: .orange))
+                                    color: .appOrange))
                 }
             }
             Button("今はしない", role: .cancel) {}
@@ -193,12 +193,12 @@ struct AnkiStudyView: View {
             guard isVisible, let title = note.userInfo?["title"] as? String else { return }
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             showToast(Toast(text: "予定が完了: \(title.prefix(18))\(title.count > 18 ? "…" : "")",
-                            systemImage: "checkmark.circle.fill", color: .green))
+                            systemImage: "checkmark.circle.fill", color: .appGreen))
         }
         .onReceive(NotificationCenter.default.publisher(for: .ankiAwayReturned)) { note in
             guard isVisible, let away = note.userInfo?["seconds"] as? TimeInterval, away >= 60 else { return }
             showToast(Toast(text: "おかえりなさい(離脱 \(Int(away) / 60)分)", systemImage: "arrow.uturn.backward.circle",
-                            color: .orange))
+                            color: .appOrange))
         }
     }
 
@@ -211,7 +211,7 @@ struct AnkiStudyView: View {
             if let card { familyLabel(card) }
             if let card, let note = store.note(for: card), note.tags.contains("leech") {
                 Label("リーチ", systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption).foregroundStyle(.orange)
+                    .font(.caption).foregroundStyle(.appOrange)
             }
             // 3 分タイマーのすぐ上に、同じ見た目で「連続」と「自己ベスト」
             VStack(alignment: .trailing, spacing: 2) {
@@ -261,7 +261,7 @@ struct AnkiStudyView: View {
         if let parentId = card.parentCardId {
             let total = store.children(of: parentId).count
             Label("子 \(card.childOrder.map { String($0) } ?? "?")/\(total)", systemImage: "square.split.2x1")
-                .font(.caption).foregroundStyle(.orange)
+                .font(.caption).foregroundStyle(.appOrange)
         } else if let progress = store.childProgress(of: card) {
             Label("子 \(progress.total) 枚: \(progress.learned) 枚覚えた", systemImage: "square.split.2x1")
                 .font(.caption).foregroundStyle(.secondary)
@@ -280,7 +280,7 @@ struct AnkiStudyView: View {
                 Image(systemName: over ? "timer.circle.fill" : "timer")
             }
             .font(.subheadline.monospacedDigit().weight(over ? .bold : .regular))
-            .foregroundStyle(over ? Color.red : Color.secondary)
+            .foregroundStyle(over ? Color.appRed : Color.secondary)
             .accessibilityLabel("このカードの時間 \(seconds / 60)分\(seconds % 60)秒。目安は\(limit / 60)分")
         }
     }
@@ -383,7 +383,7 @@ struct AnkiStudyView: View {
                             .font(.subheadline)
                     }
                     .buttonStyle(.bordered)
-                    .tint(.orange)
+                    .tint(.appOrange)
                 }
             }
         }
@@ -399,7 +399,7 @@ struct AnkiStudyView: View {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             store.setLookup(cardId: card.id, on: !marked)
             if !marked {
-                showToast(Toast(text: "このあと、説明が入るまで出しません", systemImage: "bookmark.fill", color: .blue))
+                showToast(Toast(text: "このあと、説明が入るまで出しません", systemImage: "bookmark.fill", color: .appBlue))
             }
         } label: {
             Label(marked ? "あとで調べる ✓" : "あとで調べる",
@@ -407,7 +407,7 @@ struct AnkiStudyView: View {
                 .font(.subheadline)
         }
         .buttonStyle(.bordered)
-        .tint(marked ? .blue : .secondary)
+        .tint(marked ? .appBlue : .secondary)
         .accessibilityLabel(marked ? "あとで調べるのしるしを外す" : "あとで調べるのしるしをつける")
     }
 
@@ -447,7 +447,7 @@ struct AnkiStudyView: View {
                     .font(.subheadline.weight(.semibold))
             }
             .buttonStyle(.borderedProminent)
-            .tint(.yellow)
+            .tint(.appYellow)
             .foregroundStyle(.black)
         } else if marks.isEmpty {
             Text("気をつけたいところは、答えを指でなぞって選ぶとハイライトできます(次にこのカードが出たときも残ります)")
@@ -468,7 +468,7 @@ struct AnkiStudyView: View {
                                   systemImage: "xmark")
                                 .font(.footnote)
                                 .padding(.horizontal, 8).padding(.vertical, 4)
-                                .background(Capsule().fill(Color.yellow.opacity(0.3)))
+                                .background(Capsule().fill(Color.appYellow.opacity(0.3)))
                                 .foregroundStyle(.primary)
                         }
                         .buttonStyle(.plain)
@@ -504,12 +504,12 @@ struct AnkiStudyView: View {
             var piece = AttributedString(segment.text)
             switch segment.kind {
             case .good:
-                piece.backgroundColor = Color.green.opacity(0.28)
+                piece.backgroundColor = Color.appGreen.opacity(0.28)
             case .bad, .missing:
-                piece.backgroundColor = Color.red.opacity(0.28)
-                piece.foregroundColor = .red
+                piece.backgroundColor = Color.appRed.opacity(0.28)
+                piece.foregroundColor = .appRed
             case .mistake:
-                piece.backgroundColor = Color.purple.opacity(0.38)
+                piece.backgroundColor = Color.appPurple.opacity(0.38)
             case .plain:
                 break
             }
@@ -523,7 +523,7 @@ struct AnkiStudyView: View {
         VStack(alignment: .leading, spacing: 6) {
             Label("よくある間違い(紫のところ)", systemImage: "exclamationmark.bubble.fill")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(.purple)
+                .foregroundStyle(.appPurple)
             ForEach(mistakeHits) { hit in
                 VStack(alignment: .leading, spacing: 2) {
                     Text(Self.mistakeText(hit))
@@ -536,7 +536,7 @@ struct AnkiStudyView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(8)
-        .background(Color.purple.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+        .background(Color.appPurple.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
         .accessibilityElement(children: .combine)
     }
 
@@ -547,7 +547,7 @@ struct AnkiStudyView: View {
     }
 
     private func keywordChip(_ r: AnkiKeywordResult) -> some View {
-        let color: Color = r.found ? .green : (r.required ? .red : .gray)
+        let color: Color = r.found ? .appGreen : (r.required ? .appRed : .appGray)
         let icon = r.found ? "checkmark" : "xmark"
         let how: String = switch r.method {
         case "reading": "(読み)"
@@ -560,7 +560,7 @@ struct AnkiStudyView: View {
             .font(.footnote)
             .padding(.horizontal, 8).padding(.vertical, 4)
             .background(color.opacity(0.18), in: Capsule())
-            .foregroundStyle(color == .gray ? Color.secondary : color)
+            .foregroundStyle(color == .appGray ? Color.secondary : color)
     }
 
     private var buttons: some View {
@@ -599,7 +599,7 @@ struct AnkiStudyView: View {
 
     private func ratingButton(_ o: AnkiOutcome) -> some View {
         let names = ["もう一度", "難しい", "正解", "簡単"]
-        let colors: [Color] = [.red, .orange, .green, .blue]
+        let colors: [Color] = [.appRed, .appOrange, .appGreen, .appBlue]
         let isAuto = autoRating == o.rating
         return VStack(spacing: 2) {
             Text(o.label).font(.caption2).foregroundStyle(.secondary)
@@ -735,10 +735,10 @@ struct AnkiStudyView: View {
             if let parent = store.card(id: parentId) { suggestion = Suggestion(parent: parent, drafts: drafts) }
         case .childrenWoken(let count):
             showToast(Toast(text: "子カード \(count) 枚をもう一度出します(このカードはお休み)",
-                            systemImage: "square.split.2x1", color: .orange))
+                            systemImage: "square.split.2x1", color: .appOrange))
         case .parentReturns:
             showToast(Toast(text: "子を全部覚えました。元のカードが明日もどります", systemImage: "arrow.uturn.left.circle.fill",
-                            color: .green))
+                            color: .appGreen))
         case nil:
             break
         }
@@ -788,7 +788,7 @@ struct AnkiStudyView: View {
         switch event {
         case .enteredGraph:
             notifier.notificationOccurred(.success)
-            showToast(Toast(text: "円グラフ入り!", systemImage: "chart.pie.fill", color: .blue))
+            showToast(Toast(text: "円グラフ入り!", systemImage: "chart.pie.fill", color: .appBlue))
         case .milestone(let seconds):
             notifier.notificationOccurred(.success)
             showToast(Toast(text: "\(AnkiStreak.milestoneText(seconds)) 連続!", systemImage: "flame.fill",
@@ -796,14 +796,14 @@ struct AnkiStudyView: View {
         case .newBest:
             UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
             notifier.notificationOccurred(.success)
-            showToast(Toast(text: "自己ベスト更新!", systemImage: "crown.fill", color: .orange))
+            showToast(Toast(text: "自己ベスト更新!", systemImage: "crown.fill", color: .appOrange))
         case .newTodayBest:
             notifier.notificationOccurred(.success)
-            showToast(Toast(text: "今日のベスト更新!", systemImage: "star.fill", color: .purple))
+            showToast(Toast(text: "今日のベスト更新!", systemImage: "star.fill", color: .appPurple))
         case .idleReset(let length):
             notifier.notificationOccurred(.warning)
             showToast(Toast(text: "3分さわらなかったのでリセット(\(AnkiStreak.clock(length)))",
-                            systemImage: "arrow.counterclockwise", color: .gray))
+                            systemImage: "arrow.counterclockwise", color: .appGray))
         }
         streakBounce += 1
         streak.save()

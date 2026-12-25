@@ -124,7 +124,7 @@ struct AnkiSplitView: View {
             .buttonStyle(.bordered)
         }
         .padding()
-        .background(Color.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
+        .background(Color.appOrange.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
     }
 
     private var chooser: some View {
@@ -181,7 +181,7 @@ struct AnkiSplitView: View {
                 .font(.callout)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(8)
-                .background(Color.yellow.opacity(0.15), in: RoundedRectangle(cornerRadius: 8))
+                .background(Color.appYellow.opacity(0.15), in: RoundedRectangle(cornerRadius: 8))
             if !keywords.isEmpty {
                 Text("キーワード: " + keywords.map(\.text).joined(separator: "・"))
                     .font(.caption)

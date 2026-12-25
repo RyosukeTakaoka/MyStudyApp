@@ -83,11 +83,11 @@ struct TodayWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "TodayWidget", provider: TodayProvider()) { entry in
             // ホーム画面の全サイズで、上に色つきの帯(アイコン・MyStudy・名前・完了の数)を出す
-            WidgetFrame(title: "今日の予定", systemImage: "checklist", tint: .blue,
+            WidgetFrame(title: "今日の予定", systemImage: "checklist", tint: .appBlue,
                         trailing: entry.hasData ? "\(entry.doneCount)/\(entry.items.count)" : nil) {
                 TodayWidgetView(entry: entry)
             }
-            .containerBackground(.fill.tertiary, for: .widget)
+            .darkWidget()
         }
         // 帯を端までぬるため、OS の余白を切る(中身の余白は WidgetFrame が、ほかの大きさも今までどおりに付け直す)
         .contentMarginsDisabled()
@@ -210,7 +210,7 @@ struct WidgetItemRow: View {
             Button(intent: ToggleItemIntent(itemId: item.id)) {
                 Image(systemName: item.done ? "checkmark.circle.fill" : "circle")
                     .font(.title3)
-                    .foregroundStyle(item.done ? Color.green : Color.secondary)
+                    .foregroundStyle(item.done ? Color.appGreen : Color.secondary)
             }
             .buttonStyle(.plain)
 
@@ -254,7 +254,7 @@ private struct MediumView: View {
             if remaining.isEmpty {
                 Label("全部おわり!", systemImage: "party.popper")
                     .font(.subheadline)
-                    .foregroundStyle(.green)
+                    .foregroundStyle(.appGreen)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 RowCapacityList(items: remaining, row: { shown, index in WidgetItemRow(item: shown[index]) })
@@ -273,7 +273,7 @@ private struct DayHeader: View {
         Text(DayKey.displayText(entry.dayKey))
             .font(large ? .title3.bold() : .headline)
         ProgressView(value: Double(entry.doneCount), total: Double(max(entry.items.count, 1)))
-            .tint(.green)
+            .tint(.appGreen)
         if let goal = entry.goal, !goal.isEmpty {
             Label(goal, systemImage: "flag")
                 .font(.subheadline)
@@ -339,7 +339,7 @@ private struct ExtraLargeView: View {
                         .lineLimit(3)
                 }
                 ProgressView(value: Double(entry.doneCount), total: Double(max(entry.items.count, 1)))
-                    .tint(.green)
+                    .tint(.appGreen)
             }
             .frame(maxWidth: 260, maxHeight: .infinity, alignment: .topLeading)
 

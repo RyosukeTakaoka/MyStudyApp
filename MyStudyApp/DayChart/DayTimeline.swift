@@ -28,9 +28,9 @@ struct SubjectTotal: Equatable, Identifiable {
 // 1日ぶんのタイマーの記録から、円グラフに描く形を作る計算。
 // (画面の部品から分けて、テストできるようにしている)
 struct DayTimeline: Equatable {
-    /// 実測(タイマー・Anki タブの記録)。円グラフの外側に描く
+    /// 実測(タイマー・Anki タブの記録)。円グラフの内側の輪に描く
     var segments: [TimelineSegment]
-    /// 予定(時間つきの予定)。円グラフの内側に、うすい色で描く
+    /// 予定(時間つきの予定)。円グラフの外側の細い輪に描く
     var planSegments: [TimelineSegment] = []
     /// 輪の数(同時に動いていたタイマーの数の最大)
     var laneCount: Int
@@ -40,7 +40,7 @@ struct DayTimeline: Equatable {
 
     static let empty = DayTimeline(segments: [], laneCount: 1, totalMinutes: 0, subjectTotals: [])
 
-    /// その日の予定(時間つき)を、内側の輪に描く形にする。時刻の無いやること・睡眠の行は入れない
+    /// その日の予定(時間つき)を、外側の輪に描く形にする。時刻の無いやること・睡眠の行は入れない
     static func planSegments(items: [PlanItem], dayKey: String) -> [TimelineSegment] {
         items
             .filter { $0.date == dayKey && $0.isBlock && !$0.isSleep }

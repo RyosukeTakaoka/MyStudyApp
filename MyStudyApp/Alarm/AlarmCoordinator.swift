@@ -259,7 +259,7 @@ enum AlarmKitBridge {
         let attributes = AlarmAttributes<MyStudyAlarmData>(
             presentation: AlarmPresentation(alert: alert),
             metadata: MyStudyAlarmData(kind: alarm.kind.rawValue),
-            tintColor: alarm.kind == .wake ? .orange : .blue
+            tintColor: alarm.kind == .wake ? .appYellow : .appBlue
         )
         return AlarmManager.AlarmConfiguration<MyStudyAlarmData>(
             countdownDuration: nil,

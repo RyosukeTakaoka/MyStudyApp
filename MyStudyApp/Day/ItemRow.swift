@@ -5,6 +5,8 @@ import SwiftUI
 //   ・長押し  → すぐにタイマーが始まる(メニューは出さない)
 struct ItemRow: View {
     let item: PlanItem
+    /// 右に出す文字(「42分 / 90分」「11:05から 90分」)
+    var side: String? = nil
     let onToggle: () -> Void
     /// 長押しされたとき(タイマー開始)
     var onLongPress: (() -> Void)? = nil
@@ -37,7 +39,7 @@ struct ItemRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
-                .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+                .background(Theme.raised, in: RoundedRectangle(cornerRadius: 10))
         }
         .buttonStyle(.plain)
         .foregroundStyle(Color.accentColor)
@@ -51,7 +53,7 @@ struct ItemRow: View {
             // チェックの丸
             Image(systemName: item.done ? "checkmark.circle.fill" : "circle")
                 .font(.title2)
-                .foregroundStyle(item.done ? Color.green : Color.secondary)
+                .foregroundStyle(item.done ? Color.appGreen : Color.secondary)
 
             VStack(alignment: .leading, spacing: 3) {
                 if let time = item.timeRangeText {
@@ -60,8 +62,9 @@ struct ItemRow: View {
                         .foregroundStyle(.secondary)
                 }
                 Text(item.title)
+                    .font(.system(size: 15, weight: .bold))
                     .strikethrough(item.done)
-                    .foregroundStyle(item.done ? Color.secondary : Color.primary)
+                    .foregroundStyle(item.done ? Theme.secondary : (isTimerRunning ? Color.appYellow : Theme.text))
                 if let note = item.note, !note.isEmpty {
                     Text(note)
                         .font(.footnote)
@@ -78,7 +81,8 @@ struct ItemRow: View {
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
-                if let minutes = item.actualMinutes, minutes > 0 {
+                // 実績は右の「42分 / 90分」に出す。長さの無い予定・手で直したときは、ここにも書く
+                if let minutes = item.actualMinutes, minutes > 0, side == nil || item.actualOverride != nil {
                     Label("実績 \(NowNext.durationText(minutes))" + (item.actualOverride != nil ? "(手直し)" : ""),
                           systemImage: item.actualOverride != nil ? "pencil" : "timer")
                         .font(.caption)
@@ -87,12 +91,23 @@ struct ItemRow: View {
             }
 
             Spacer(minLength: 8)
-            if isTimerRunning {
-                Image(systemName: "timer")
-                    .foregroundStyle(.green)
-                    .accessibilityLabel("タイマー中")
+            VStack(alignment: .trailing, spacing: 6) {
+                if let side {
+                    Text(side)
+                        .font(.system(size: 13).monospacedDigit())
+                        .foregroundStyle(isTimerRunning ? Theme.text : Theme.secondary)
+                        .fixedSize()
+                }
+                HStack(spacing: 5) {
+                    if isTimerRunning {
+                        Image(systemName: "timer")
+                            .font(.caption)
+                            .foregroundStyle(.appGreen)
+                            .accessibilityLabel("タイマー中")
+                    }
+                    SubjectTag(subject: item.displaySubject)
+                }
             }
-            SubjectTag(subject: item.displaySubject)
         }
         // 文字のない余白の部分も押せるようにする
         .contentShape(Rectangle())
@@ -103,7 +118,7 @@ struct ItemRow: View {
         }
         // VoiceOver(読み上げ)用の説明と操作
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(item.timeRangeText ?? "") \(item.title) \(item.displaySubject) \(ankiText.map { "Anki \($0)" } ?? "")")
+        .accessibilityLabel("\(item.timeRangeText ?? "") \(item.title) \(side ?? "") \(item.displaySubject) \(ankiText.map { "Anki \($0)" } ?? "")")
         .accessibilityValue(item.done ? "完了" : "未完了")
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { onToggle() }
@@ -149,7 +164,7 @@ struct GuideBox: View {
         .font(.subheadline)
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.accentColor.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+        .background(Theme.raised, in: RoundedRectangle(cornerRadius: 10))
         .padding(.leading, 40)
     }
 }

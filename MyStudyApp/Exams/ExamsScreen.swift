@@ -137,7 +137,7 @@ private struct UpcomingRow: View {
             if let days = daysUntil {
                 Text(days == 0 ? "今日" : "あと\(days)日")
                     .font(.caption.bold().monospacedDigit())
-                    .foregroundStyle(days <= 3 ? Color.orange : Color.secondary)
+                    .foregroundStyle(days <= 3 ? Color.appYellow : Color.secondary)
             }
         }
     }
@@ -168,12 +168,12 @@ private struct ExamRow: View {
             } else {
                 Label("点数まだ(開いて「直す」で入れる)", systemImage: "exclamationmark.circle")
                     .font(.caption)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(.appYellow)
             }
             if let missed = exam.missedPoints, !missed.isEmpty {
                 Text("論点漏れ: \(missed)")
                     .font(.caption)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(.appYellow)
                     .lineLimit(2)
             }
         }
@@ -226,9 +226,9 @@ struct ExamDetailScreen: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                textSection("良かった点", exam.goodPoints, color: .green)
-                textSection("論点漏れ・できなかった点", exam.missedPoints, color: .orange)
-                textSection("次にやること", exam.nextActions, color: .blue)
+                textSection("良かった点", exam.goodPoints, color: .appGreen)
+                textSection("論点漏れ・できなかった点", exam.missedPoints, color: .appYellow)
+                textSection("次にやること", exam.nextActions, color: .appBlue)
                 textSection("メモ", exam.note, color: .secondary)
                 Section {
                     Button("この答練を消す", role: .destructive) { confirmsDelete = true }
@@ -324,7 +324,7 @@ struct ExamEditorSheet: View {
                     TextField("メモ", text: $note, axis: .vertical).lineLimit(1...4)
                 }
                 if let errorMessage {
-                    Section { Text(errorMessage).foregroundStyle(.red) }
+                    Section { Text(errorMessage).foregroundStyle(.appRed) }
                 }
             }
             .navigationTitle(original == nil ? "答練を足す" : "答練を直す")

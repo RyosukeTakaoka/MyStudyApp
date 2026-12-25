@@ -5,11 +5,64 @@ import UIKit
 
 // MARK: - パスワードの画面
 
+/// アラームの画面に出す「今日」のこと
+struct AlarmToday: Equatable {
+    /// 今日の1件目("9:00 英語リーディング")
+    var firstPlan: String?
+    /// 今日が終わる時刻
+    var end: String?
+
+    @MainActor
+    static func make(store: DayStore, now: Date = Date()) -> AlarmToday {
+        let today = DayKey.today(now: now)
+        let pace = DayPace.compute(items: store.savedItems(on: today), dayKey: today, now: now,
+                                   target: DayGoalStore.shared.prefs.targetEnd(on: today))
+        let first = pace.entries.first { $0.state == .waiting }
+        return AlarmToday(firstPlan: first.map { "\(ClockText.text($0.plannedStart)) \($0.item.title)" },
+                          end: pace.projectedEnd.map(ClockText.text))
+    }
+}
+
 /// パスワードを入れないと閉じられない画面(アラームが鳴り始めてから出る)。
 /// 設定の画面から「先に止める」ときは、やめるボタンも出す
 struct AlarmLockView: View {
     let session: AlarmSession
+    var today = AlarmToday()
+    /// 右へスワイプすると出る仮眠の画面で使う(nil なら仮眠の画面は出さない)
+    var nap: NapAlarm?
     var allowsCancel = false
+    var onUnlocked: () -> Void
+
+    /// 0 = 仮眠、1 = パスワード
+    @State private var page = 1
+
+    var body: some View {
+        Group {
+            // 仮眠は朝のアラームのときだけ。仮眠を始めても、アラームはパスワードを入れるまで2分ごとに鳴る
+            if let nap, session.kind == .wake, !allowsCancel {
+                TabView(selection: $page) {
+                    NapPage(nap: nap, today: today, footer: "仮眠を始めても、アラームはパスワードを入れるまで止まりません。").tag(0)
+                    password(showsNapHint: true).tag(1)
+                }
+                .tabViewStyle(.page(indexDisplayMode: .always))
+            } else {
+                password(showsNapHint: false)
+            }
+        }
+        .background(Theme.deepBG.ignoresSafeArea())
+        .preferredColorScheme(.dark)
+    }
+
+    private func password(showsNapHint: Bool) -> some View {
+        AlarmPasswordPage(session: session, today: today, allowsCancel: allowsCancel, showsNapHint: showsNapHint, onUnlocked: onUnlocked)
+    }
+}
+
+private struct AlarmPasswordPage: View {
+    let session: AlarmSession
+    let today: AlarmToday
+    let allowsCancel: Bool
+    let showsNapHint: Bool
     var onUnlocked: () -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -20,60 +73,80 @@ struct AlarmLockView: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        VStack(spacing: 20) {
-            Spacer()
-            Image(systemName: session.kind == .wake ? "sun.horizon.fill" : "figure.walk.departure")
-                .font(.system(size: 64))
-                .foregroundStyle(session.kind == .wake ? .orange : .blue)
+        VStack(spacing: 18) {
+            Spacer(minLength: 0)
             Text(session.kind == .wake ? "起きる時間です" : "家を出る時間です")
-                .font(.largeTitle.bold())
-            Text("\(DayKey.shortText(session.day)) \(session.start.formatted(date: .omitted, time: .shortened))")
-                .font(.title3.monospacedDigit())
-                .foregroundStyle(.secondary)
-            Text(session.kind == .wake
-                 ? "パスワードを入れるまで、スヌーズを押しても2分後にまた鳴ります。"
-                 : (allowsCancel
-                    ? "先に止めると、この出発のアラームは鳴らず、スマホの制限もかかりません。"
-                    : "パスワードを入れると10分止まります。10分たってもまだ家にいれば、また鳴ります。家の外に出ると止まります。"))
-                .font(.subheadline)
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(Color.appYellow)
+            Text(ClockText.text(DayKey.minutesOfDay(session.start)))
+                .font(.system(size: 92, weight: .heavy))
+                .tracking(-3)
+                .monospacedDigit()
+                .foregroundStyle(Theme.text)
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+                .accessibilityLabel("\(DayKey.shortText(session.day)) \(session.start.formatted(date: .omitted, time: .shortened))")
+            Text(message)
+                .font(.system(size: 14))
+                .lineSpacing(5)
                 .multilineTextAlignment(.center)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
 
             SecureField("パスワード", text: $password)
                 .textContentType(.password)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .focused($focused)
-                .padding(12)
-                .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
+                .multilineTextAlignment(.center)
+                .font(.system(size: 17, weight: .bold))
+                .frame(height: 52)
+                .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
+                .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(isWrong ? Color.appRed : Theme.line) }
                 .onSubmit(check)
-            if isWrong {
-                Text("パスワードがちがいます")
-                    .font(.footnote)
-                    .foregroundStyle(.red)
-            }
-            Button(action: check) {
-                Label(session.kind == .leave && !allowsCancel ? "10分止める" : "止める", systemImage: "alarm.waves.left.and.right")
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-            .disabled(password.isEmpty || isChecking)
+            Text(isWrong ? "パスワードがちがいます" : note)
+                .font(.system(size: 12))
+                .multilineTextAlignment(.center)
+                .foregroundStyle(isWrong ? Color.appRed : Theme.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Button(isChecking ? "確かめています…" : "止める", action: check)
+                .buttonStyle(PrimaryButtonStyle(height: 54))
+                .disabled(password.isEmpty || isChecking)
 
             if allowsCancel {
-                Button("やめる") { dismiss() }
+                Button("やめる") { dismiss() }.foregroundStyle(Theme.secondary)
             } else if session.kind == .leave {
                 OutsideCheckButton()
                 Button("今日は出かけない…", systemImage: "house") { showsSkip = true }
             }
-            Spacer()
+            if showsNapHint {
+                Text("右へスワイプで仮眠").font(.system(size: 12)).foregroundStyle(Theme.dim).padding(.bottom, 34)
+            }
         }
         .sheet(isPresented: $showsSkip) {
             LeaveSkipView(sessionId: session.id, onSkipped: onUnlocked)
         }
         .padding(24)
         .frame(maxWidth: 480)
-        .onAppear { focused = true }
+        .frame(maxWidth: .infinity)
+        .onAppear { focused = !showsNapHint }
+    }
+
+    private var message: String {
+        guard session.kind == .wake else {
+            return allowsCancel
+                ? "先に止めると、この出発のアラームは鳴らず、スマホの制限もかかりません。"
+                : "パスワードを入れると10分止まります。10分たってもまだ家にいれば、また鳴ります。家の外に出ると止まります。"
+        }
+        var lines: [String] = []
+        if let first = today.firstPlan { lines.append("今日の1件目は \(first)。") }
+        if let end = today.end { lines.append("いま起きると、今日は\(end)に終わります。") }
+        return lines.isEmpty ? DayKey.displayText(session.day) : lines.joined(separator: "\n")
+    }
+
+    private var note: String {
+        session.kind == .wake ? "パスワードを入れるまで、2分ごとに鳴ります。" : ""
     }
 
     private func check() {
@@ -119,17 +192,17 @@ struct AlarmSettingsView: View {
                 if !AlarmCoordinator.isSupported {
                     Section {
                         Label("アラームは iOS 26 以上で使えます。iPhone をアップデートしてください。", systemImage: "exclamationmark.triangle")
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(.appYellow)
                     }
                 }
                 if let message {
                     Section {
-                        Text(message).font(.footnote).foregroundStyle(.red)
+                        Text(message).font(.footnote).foregroundStyle(.appRed)
                     }
                 }
                 if let problem = coordinator.problem {
                     Section {
-                        Text(problem).font(.footnote).foregroundStyle(.red)
+                        Text(problem).font(.footnote).foregroundStyle(.appRed)
                     }
                 }
                 passwordSection
@@ -198,7 +271,7 @@ struct AlarmSettingsView: View {
         Section {
             if AlarmPassword.isSet {
                 Label("パスワードは決めてあります", systemImage: "checkmark.seal.fill")
-                    .foregroundStyle(.green)
+                    .foregroundStyle(.appGreen)
                 Button("パスワードを変える") { passwordMode = .change }
             } else {
                 Button("パスワードを決める") { passwordMode = .create }
@@ -247,7 +320,7 @@ struct AlarmSettingsView: View {
                     ProgressView("場所を調べています…")
                 }
                 if let problem = home.problem {
-                    Text(problem).font(.footnote).foregroundStyle(.red)
+                    Text(problem).font(.footnote).foregroundStyle(.appRed)
                 }
                 permissionRows
             }
@@ -264,7 +337,7 @@ struct AlarmSettingsView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Label("位置情報を「常に」許可してください(アプリを閉じていても見張るため)", systemImage: "location.slash")
                     .font(.footnote)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(.appYellow)
                 HStack {
                     if home.authorization == .notDetermined || home.authorization == .authorizedWhenInUse {
                         Button("許可する") { Task { await home.requestPermission() } }
@@ -279,7 +352,7 @@ struct AlarmSettingsView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Label("「正確な位置情報」をオンにしてください(オフだと見張れません)", systemImage: "scope")
                     .font(.footnote)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(.appYellow)
                 Button("設定アプリを開く") { openSettings() }
                     .buttonStyle(.bordered)
             }
@@ -422,7 +495,7 @@ struct PasswordEditor: View {
                     Text("寝ぼけていると打ちにくい、少し長めのものがおすすめです。忘れたときは、アプリを消して入れ直すと消えます(予定はサーバーにあるので消えません)。")
                 }
                 if let problem {
-                    Text(problem).foregroundStyle(.red).font(.footnote)
+                    Text(problem).foregroundStyle(.appRed).font(.footnote)
                 }
             }
             .textInputAutocapitalization(.never)
@@ -475,7 +548,7 @@ struct PasswordCheck: View {
                         .autocorrectionDisabled()
                         .onSubmit(check)
                     if isWrong {
-                        Text("パスワードがちがいます").foregroundStyle(.red).font(.footnote)
+                        Text("パスワードがちがいます").foregroundStyle(.appRed).font(.footnote)
                     }
                 }
             }

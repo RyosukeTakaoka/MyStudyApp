@@ -16,7 +16,7 @@ enum NotificationScheduler {
         let calendar = DayKey.gregorian()
         for reminder in reminders {
             let content = UNMutableNotificationContent()
-            content.title = "\(reminder.title) の時間です"
+            content.title = reminder.title
             content.body = reminder.body
             content.sound = .default
             let parts = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: reminder.fireDate)

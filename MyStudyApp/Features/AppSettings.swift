@@ -6,6 +6,14 @@ enum AppSettings {
     static let autoTimerKey = "settings.autoTimer"
     /// 予定の開始時刻に通知するか
     static let remindersKey = "settings.reminders"
+    /// 予定が始まる5分前に通知するか
+    static let remindBeforeKey = "settings.remindBefore5"
+    /// 予定から10分ずれたら通知するか
+    static let remindLateKey = "settings.remindLate10"
+    /// タイマーをロック画面・ダイナミックアイランドに出すか(保存が無ければ、出す)
+    static let liveActivityKey = "settings.liveActivity"
+    /// はじめての設定(7つの画面)を終えたか
+    static let onboardedKey = "settings.onboarded"
     /// タイマー中は集中モード(スクリーンタイム)にするか
     static let focusDuringTimerKey = "settings.focusDuringTimer"
     /// 予定ブロックの時間は自動で集中モードにするか

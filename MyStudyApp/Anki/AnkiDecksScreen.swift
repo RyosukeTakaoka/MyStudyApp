@@ -66,7 +66,7 @@ struct AnkiDecksScreen: View {
                 Image(systemName: "icloud.slash")
                 Text("未送信 \(store.pending.count)")
             } else if store.problem != nil {
-                Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
+                Image(systemName: "exclamationmark.triangle").foregroundStyle(.appOrange)
             }
         }
         .font(.caption)
@@ -96,7 +96,7 @@ struct AnkiDecksScreen: View {
         let names = Set(store.snapshot.decks.map(\.name))
         return List {
             if let problem = store.problem {
-                Text(problem).font(.footnote).foregroundStyle(.orange)
+                Text(problem).font(.footnote).foregroundStyle(.appOrange)
             }
             // Anki を始める前に、今日出るカード(新規・学習中・復習)をまとめて覚える場所
             NavigationLink(value: AnkiTodayRoute()) {
@@ -108,7 +108,7 @@ struct AnkiDecksScreen: View {
                             .foregroundStyle(.secondary)
                     }
                 } icon: {
-                    Image(systemName: "text.book.closed.fill").foregroundStyle(.orange)
+                    Image(systemName: "text.book.closed.fill").foregroundStyle(.appOrange)
                 }
             }
             // 勉強中に「あとで調べる」を押したカード(説明が入るまで、下の枚数に入らない)
@@ -119,7 +119,7 @@ struct AnkiDecksScreen: View {
                     Text("あとで調べる(説明待ち \(waiting)枚・説明あり \(lookups.count - waiting)枚)")
                         .font(.subheadline)
                 } icon: {
-                    Image(systemName: "bookmark.fill").foregroundStyle(.blue)
+                    Image(systemName: "bookmark.fill").foregroundStyle(.appBlue)
                 }
             }
             // 子カードを覚えている親(自分の苦手)
@@ -129,7 +129,7 @@ struct AnkiDecksScreen: View {
                         Text("子カードを覚えている親: \(store.pausedParents.count) 枚")
                             .font(.subheadline)
                     } icon: {
-                        Image(systemName: "square.split.2x1").foregroundStyle(.orange)
+                        Image(systemName: "square.split.2x1").foregroundStyle(.appOrange)
                     }
                 }
             }
@@ -182,9 +182,9 @@ struct AnkiCountsView: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            number(counts.new, .blue, isCurrent: current == .new)
-            number(counts.learning, .red, isCurrent: current == .learning)
-            number(counts.review, .green, isCurrent: current == .review)
+            number(counts.new, .appBlue, isCurrent: current == .new)
+            number(counts.learning, .appRed, isCurrent: current == .learning)
+            number(counts.review, .appGreen, isCurrent: current == .review)
         }
         .font(.subheadline.monospacedDigit())
     }

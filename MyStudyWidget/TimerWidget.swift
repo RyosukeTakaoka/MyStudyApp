@@ -51,7 +51,7 @@ struct TimerWidget: Widget {
         StaticConfiguration(kind: TimerWidgetKind.kind, provider: TimerProvider()) { entry in
             TimerWidgetView(entry: entry)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .containerBackground(.fill.tertiary, for: .widget)
+                .darkWidget()
         }
         .configurationDisplayName("勉強タイマー")
         .description("動いているタイマーの経過時間を表示し、一時停止・完了・終了をその場で押せます。")
@@ -95,7 +95,7 @@ private struct ElapsedView: View {
     var body: some View {
         if timer.isPaused {
             Text(ElapsedFormat.text(timer.displaySeconds(now: now)))
-                .foregroundStyle(.orange)
+                .foregroundStyle(.appYellow)
         } else {
             // style: .timer = その時刻からの経過時間を、表示側が1秒ごとに数える
             Text(timer.displayStart, style: .timer)
@@ -111,11 +111,11 @@ private struct TimerButtons: View {
     var body: some View {
         HStack(spacing: 8) {
             Button(intent: ToggleTimerPauseIntent(itemId: timer.itemId)) {
-                circle(timer.isPaused ? "play.fill" : "pause.fill", color: timer.isPaused ? .green : .orange)
+                circle(timer.isPaused ? "play.fill" : "pause.fill", color: timer.isPaused ? .appGreen : .appYellow)
             }
             .accessibilityLabel(timer.isPaused ? "再開" : "一時停止")
             Button(intent: StopTimerIntent(itemId: timer.itemId, markDone: true)) {
-                circle("checkmark", color: .green)
+                circle("checkmark", color: .appGreen)
             }
             .accessibilityLabel("完了")
             Button(intent: StopTimerIntent(itemId: timer.itemId, markDone: false)) {
@@ -148,7 +148,7 @@ private struct SmallTimerView: View {
                       : (StudyKind.isSleep(subject: timer.subject, title: timer.title) ? "睡眠中" : "勉強中"),
                       systemImage: "timer")
                     .font(.caption2.bold())
-                    .foregroundStyle(timer.isPaused ? Color.orange : Color.accentColor)
+                    .foregroundStyle(timer.isPaused ? Color.appYellow : Color.accentColor)
                 Spacer(minLength: 0)
                 if more > 0 {
                     Text("+\(more)")
@@ -187,7 +187,7 @@ private struct TimerList: View {
                             if timer.isPaused {
                                 Text("一時停止中")
                                     .font(.caption2)
-                                    .foregroundStyle(.orange)
+                                    .foregroundStyle(.appYellow)
                             }
                         }
                     }
