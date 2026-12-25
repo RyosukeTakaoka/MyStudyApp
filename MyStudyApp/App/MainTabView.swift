@@ -123,6 +123,12 @@ struct MainTabView: View {
                 Task {
                     await AlarmCoordinator.shared.reschedule()
                     updateAlarmLock()
+                    // 出発ロックがかかったまま開いたら、もう外にいないか確かめる(家を出た知らせが遅れたときの保険)
+                    LeaveLockController.shared.refresh()
+                    if LeaveLockController.shared.activeWindow != nil {
+                        _ = await HomeMonitor.shared.checkIfOutside()
+                        updateAlarmLock()
+                    }
                 }
             }
         }

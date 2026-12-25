@@ -155,13 +155,13 @@ final class HomeMonitor {
                               identifier: Self.conditionId)
         }
         if let record = await monitor.record(for: Self.conditionId) {
-            await apply(record.lastEvent.state)
+            await apply(record.lastEvent.state, at: record.lastEvent.date)
         }
         if listenTask == nil {
             listenTask = Task { [weak self] in
                 do {
                     for try await event in await monitor.events where event.identifier == Self.conditionId {
-                        await self?.apply(event.state)
+                        await self?.apply(event.state, at: event.date)
                     }
                 } catch {
                     // 見張りが止まった(次にアプリを開いたときに、また始める)
@@ -181,7 +181,7 @@ final class HomeMonitor {
     }
 
     /// 円の中・外が変わったら、アラームを予約し直す(外に出たら、家を出るアラームはすぐ消える)
-    private func apply(_ state: CLMonitor.Event.State) async {
+    private func apply(_ state: CLMonitor.Event.State, at date: Date) async {
         let next: HomePresence
         switch state {
         case .satisfied: next = .inside
@@ -189,13 +189,46 @@ final class HomeMonitor {
         default: return   // わからないときは、前の状態のまま
         }
         guard next != presence else { return }
-        setPresence(next)
+        if next == .inside, let since = AlarmPrefs.outsideSince() {
+            // 「外にいる」とわかったあとに、それより前の「中にいる」の記録を読んだときは使わない
+            // (アプリを完全に終わらせていて、家を出た知らせが届かなかったとき)
+            guard date > since else { return }
+            // 5分以上出かけて帰ってきた: 今日の出発はもう済んだので、アラームも出発ロックも、もうかけない
+            if date.timeIntervalSince(since) >= Self.realTrip { AlarmCoordinator.shared.returnedHome(now: date) }
+        }
+        setPresence(next, at: date)
         await AlarmCoordinator.shared.reschedule()
     }
 
-    private func setPresence(_ value: HomePresence) {
+    /// これより長く外にいたら「出かけた」とみなす(短いときは、忘れ物で戻ったか、場所のずれ)
+    private static let realTrip: TimeInterval = 5 * 60
+
+    private func setPresence(_ value: HomePresence, at date: Date = Date()) {
         presence = value
         AlarmPrefs.setPresence(value)
+        AlarmPrefs.setOutsideSince(value == .outside ? date : nil)
+    }
+
+    enum OutsideCheck { case outside, inside, unknown }
+
+    /// 今の場所を1回だけ調べて、家の円の外にいるか確かめる。外なら、アラームも出発ロックも外れる。
+    /// (家を出た知らせは、数分遅れたり、アプリを完全に終わらせていると届かなかったりするため)
+    func checkIfOutside() async -> OutsideCheck {
+        guard let home else { return .unknown }
+        if presence == .outside { return .outside }
+        guard !isLocating else { return .unknown }
+        isLocating = true
+        defer { isLocating = false }
+        let helper = await prepare()
+        guard let spot = await helper.currentLocation(), spot.accuracy >= 0, spot.accuracy <= 200 else { return .unknown }
+        let distance = CLLocation(latitude: spot.latitude, longitude: spot.longitude)
+            .distance(from: CLLocation(latitude: home.latitude, longitude: home.longitude))
+        // 場所には誤差があるので、誤差の分を足しても円の外のときだけ「外」とする
+        guard distance > home.radius + spot.accuracy else { return .inside }
+        AlarmLog.add("場所を確かめた: 家の外")
+        setPresence(.outside)
+        await AlarmCoordinator.shared.reschedule()
+        return .outside
     }
 }
 

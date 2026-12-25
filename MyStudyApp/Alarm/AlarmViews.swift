@@ -16,6 +16,7 @@ struct AlarmLockView: View {
     @State private var password = ""
     @State private var isWrong = false
     @State private var isChecking = false
+    @State private var showsSkip = false
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -31,7 +32,9 @@ struct AlarmLockView: View {
                 .foregroundStyle(.secondary)
             Text(session.kind == .wake
                  ? "パスワードを入れるまで、スヌーズを押しても2分後にまた鳴ります。"
-                 : "家にいるあいだは、パスワードを入れるまで、スヌーズを押しても5分後にまた鳴ります。家の外に出ると止まります。")
+                 : (allowsCancel
+                    ? "先に止めると、この出発のアラームは鳴らず、スマホの制限もかかりません。"
+                    : "パスワードを入れると10分止まります。10分たってもまだ家にいれば、また鳴ります。家の外に出ると止まります。"))
                 .font(.subheadline)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
@@ -50,7 +53,7 @@ struct AlarmLockView: View {
                     .foregroundStyle(.red)
             }
             Button(action: check) {
-                Label("止める", systemImage: "alarm.waves.left.and.right")
+                Label(session.kind == .leave && !allowsCancel ? "10分止める" : "止める", systemImage: "alarm.waves.left.and.right")
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
@@ -59,8 +62,14 @@ struct AlarmLockView: View {
 
             if allowsCancel {
                 Button("やめる") { dismiss() }
+            } else if session.kind == .leave {
+                OutsideCheckButton()
+                Button("今日は出かけない…", systemImage: "house") { showsSkip = true }
             }
             Spacer()
+        }
+        .sheet(isPresented: $showsSkip) {
+            LeaveSkipView(sessionId: session.id, onSkipped: onUnlocked)
         }
         .padding(24)
         .frame(maxWidth: 480)
@@ -71,7 +80,7 @@ struct AlarmLockView: View {
         guard !password.isEmpty, !isChecking else { return }
         isChecking = true
         Task {
-            let ok = await AlarmCoordinator.shared.dismiss(sessionId: session.id, password: password)
+            let ok = await AlarmCoordinator.shared.dismiss(session: session, password: password)
             isChecking = false
             if ok {
                 onUnlocked()
@@ -126,6 +135,7 @@ struct AlarmSettingsView: View {
                 passwordSection
                 wakeSection
                 leaveSection
+                if leaveEnabled && !DeviceKind.isMac { LeaveLockSettingsSection() }
                 upcomingSection
                 logSection
             }
@@ -244,7 +254,7 @@ struct AlarmSettingsView: View {
         } header: {
             Text("② 遅れても TAC に行く")
         } footer: {
-            Text("「家→TAC」の予定がある日と学校の日に使います(学校の日は「家→学校」の予定の時刻。無ければ「家を出る」「家を出る用意」)。自宅のまわり(半径 100m)を iPhone が見張ります。予定の時刻を過ぎても円の中にいたら鳴らし、「スヌーズ」を押してもまだ家にいれば5分後にまた鳴ります。円の外では鳴らしません。自宅の場所は、この端末の中にだけ保存します。")
+            Text("「家→TAC」の予定がある日と学校の日に使います(学校の日は「家→学校」の予定の時刻。無ければ「家を出る」「家を出る用意」)。自宅のまわり(半径 100m)を iPhone が見張ります。予定の時刻を過ぎても円の中にいたら鳴らし、「スヌーズ」を押すと5分後、パスワードを入れると10分後に、まだ家にいればまた鳴ります。「シャワー」で始まる予定を「完了」にすると、その10分後に鳴ります。円の外では鳴らしません。自宅の場所は、この端末の中にだけ保存します。")
         }
     }
 

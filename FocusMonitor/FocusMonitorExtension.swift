@@ -19,6 +19,12 @@ class FocusMonitorExtension: DeviceActivityMonitor {
             DailyLimitStore.dropStaleReached(today: today)
             DailyLimitShield.apply(now: now)
             PermanentBlock.apply(now: now)         // 前の日に止めたニコニコのサイトを外す
+            LeaveLockShield.sync(now: now)         // 出発ロックが前の日から残っていたら外す(保険)
+            return
+        }
+        // 家を出る時刻になった: 家にいれば、家を出るまで MyStudy 以外を止める
+        if LeaveLock.isLeaveActivity(activity.rawValue) {
+            LeaveLockShield.windowStarted(name: activity.rawValue)
             return
         }
         // 常時ブロックの合図(2027/1/5 0:00 にニコニコ動画を足す)。集中モードとは関係ない
@@ -41,6 +47,11 @@ class FocusMonitorExtension: DeviceActivityMonitor {
         if activity.rawValue == DailyLimitMonitor.activityName { return }
         if activity.rawValue.hasPrefix("permanent.") {
             PermanentBlock.apply()   // 外すことはしない(かけ直すだけ)
+            return
+        }
+        // 出発ロックの終わり(始まりから4時間)。まだ家にいても、ここで必ず外す
+        if LeaveLock.isLeaveActivity(activity.rawValue) {
+            LeaveLockShield.windowEnded(name: activity.rawValue)
             return
         }
         var flags = FocusFlagsStore.load(AppGroup.defaults)

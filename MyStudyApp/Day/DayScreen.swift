@@ -24,6 +24,8 @@ struct DayScreen: View {
     /// 集中モード(スクリーンタイム)
     @State private var screenTime = ScreenTimeController()
     @State private var showsFocusSettings = false
+    /// 出発ロックの「今日は出かけない」の画面
+    @State private var leaveSkip: LeaveLockWindow?
     @AppStorage(AppSettings.focusDuringTimerKey) private var focusDuringTimer = true
     @AppStorage(AppSettings.focusAutoBlocksKey) private var focusAutoBlocks = true
     /// iPhone のカレンダー連携
@@ -172,7 +174,12 @@ struct DayScreen: View {
             // 予定をチェックしたら、その予定の自動の集中モードを外す
             .onChange(of: store.doneCount) { _, _ in
                 rescheduleFocus()
+                // シャワーの予定を「完了」にしたら、10分後に家を出るアラームを鳴らす
+                Task { await AlarmCoordinator.shared.reschedule() }
                 exportToCalendar()   // チェックを付けたら、カレンダーの題名にも ✓ を付ける
+            }
+            .sheet(item: $leaveSkip) { window in
+                LeaveSkipView(sessionId: window.id)
             }
             .sheet(isPresented: $showsNap) {
                 NapAlarmView(nap: nap)
@@ -209,7 +216,11 @@ struct DayScreen: View {
                 withAnimation { pausePrompt = nil }
             }
             .sheet(isPresented: $showsFocusSettings, onDismiss: rescheduleFocus) {
-                FocusSettingsView(screenTime: screenTime)
+                if DeviceKind.isMac {
+                    FocusMacView()   // Mac では Apple のスクリーンタイムの部品が使えないので、説明だけの画面
+                } else {
+                    FocusSettingsView(screenTime: screenTime)
+                }
             }
             // 予定を足す画面
             .sheet(isPresented: $showsAddItem) {
@@ -924,6 +935,7 @@ struct DayScreen: View {
     /// 集中モード中のお知らせ
     @ViewBuilder
     private var focusSection: some View {
+        LeaveLockSection { leaveSkip = $0 }
         if let until = screenTime.activeUntil {
             Section {
                 HStack {
