@@ -160,7 +160,7 @@ Claude(別のチャット)が立てた予定・週の計画・資料をアプリ
 | 14 | `20261213000000_exam_study_no_programming.sql` | 累計の勉強時間から、学校の授業とプログラミングも外す(2026-12-13 に本番へ適用済み) |
 | 15 | `20261222000000_item_anki_targets.sql` | Anki の予定の種類と枚数(`items.anki_targets`。2026-12-22 に本番へ適用済み) |
 | 16 | `20261222010000_anki_card_mistakes.sql` | Anki のカードごとの「よくある間違い」(`anki_card_mistakes`。2026-12-22 に本番へ適用済み) |
-| 17 | `20261225000000_study_prefs_connector.sql` | 終わる時刻などの設定(`study_prefs`)と、AI をつなぐ専用 URL の鍵(`connector_tokens`)・コネクタが使う関数(2026-12-25 に本番へ適用済み) |
+| 17 | `20261225000000_study_prefs_connector.sql` | 終わる時刻などの設定(`study_prefs`)と、AI をつなぐ専用 URL の鍵(`connector_tokens`)・コネクタが使う関数(2026-12-26 に本番へ適用済み) |
 
 どのテーブルも RLS(行レベルセキュリティ)で、ログインした本人の行しか読み書きできません。
 
