@@ -84,6 +84,7 @@ final class ScreenTimeController {
         FocusShield.sync()
         refreshDailyLimits()
         applyPermanentBlock()
+        LeaveLockController.shared.refresh()   // 出発ロックも、時刻に合わせてかけ外しする(保険)
     }
 
     /// 自分で「完了・一時停止・記録して終了」を押したとき: 自動の集中モードを終える(押したほうを優先)。
@@ -403,6 +404,8 @@ final class ScreenTimeController {
         // 決まりそのものは消さない(常時ブロックと同じ考え)
         DailyLimitShield.clear()
         DailyLimitStore.forgetRegistration()
+        // 出発ロック: 予定が無くなるので外す
+        LeaveLockController.shared.update(windows: [], isHome: false)
     }
 
     // MARK: - 中で使う道具
@@ -416,7 +419,7 @@ final class ScreenTimeController {
         a.year == b.year && a.month == b.month && a.day == b.day && a.hour == b.hour && a.minute == b.minute
     }
 
-    nonisolated private static func schedule(start: Date, end: Date) -> DeviceActivitySchedule {
+    nonisolated static func schedule(start: Date, end: Date) -> DeviceActivitySchedule {
         let calendar = DayKey.gregorian()
         let parts: Set<Calendar.Component> = [.year, .month, .day, .hour, .minute, .second]
         return DeviceActivitySchedule(

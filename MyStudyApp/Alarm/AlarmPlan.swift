@@ -30,8 +30,12 @@ struct AlarmSession: Equatable, Sendable, Identifiable {
     var resumeAt: Date? = nil
     /// 鳴らさない時間帯(学校の授業のあいだ)。スヌーズのあとの時刻にも使う
     var quietRanges: [Range<Date>] = []
+    /// 家を出る: 予定の出発時刻(0時からの分)。同じ日でも出発時刻を組み直したら、別の回として鳴らすため
+    var leaveMinutes: Int? = nil
+    /// 家を出る: この時刻までは、パスワードの画面を出さない(パスワードで10分止めたとき)
+    var quietUntil: Date? = nil
 
-    var id: String { Self.makeId(kind: kind, day: day) }
+    var id: String { Self.makeId(kind: kind, day: day, leaveMinutes: leaveMinutes) }
     var start: Date { fireDates.first ?? .distantPast }
     var end: Date { fireDates.last ?? .distantPast }
 
@@ -55,7 +59,11 @@ struct AlarmSession: Equatable, Sendable, Identifiable {
     /// 授業のあいだの時刻か
     func isQuiet(_ date: Date) -> Bool { quietRanges.contains { $0.contains(date) } }
 
-    static func makeId(kind: AlarmKind, day: String) -> String { "\(kind.rawValue)|\(day)" }
+    /// 朝は "wake|2026-12-26"、家を出るは出発時刻も入れて "leave|0825|2026-12-26"(日付はいつも最後)
+    static func makeId(kind: AlarmKind, day: String, leaveMinutes: Int? = nil) -> String {
+        guard let leaveMinutes else { return "\(kind.rawValue)|\(day)" }
+        return "\(kind.rawValue)|" + String(format: "%02d%02d", leaveMinutes / 60, leaveMinutes % 60) + "|\(day)"
+    }
 }
 
 /// iPhone に予約するアラーム1回分
@@ -81,10 +89,17 @@ struct AlarmPlanSettings: Equatable, Sendable {
     /// TAC のアラームを使い始めた時刻(自宅を登録し直したときも、この時刻を新しくする)
     var leaveSince: Date? = nil
     var presence: HomePresence = .unknown
-    /// パスワードで止めた回("wake|2026-12-10" の形)
+    /// もう鳴らさない回("wake|2026-12-10"・"leave|0825|2026-12-10" の形)。
+    /// 朝はパスワードで止めた回、家を出るは「今日は出かけない」にした回・もう出かけた回
     var dismissed: Set<String> = []
     /// 「スヌーズ」を押した回と、次に鳴らす時刻。キーは dismissed と同じ形
     var snoozedUntil: [String: Date] = [:]
+    /// 家を出る: パスワードで10分止めた回と、パスワードの画面をまた出してよい時刻
+    var quietUntil: [String: Date] = [:]
+    /// 出発ロック(家を出るまでスマホを使えなくする)
+    var lockEnabled = false
+    /// 出発ロックを使い始めた時刻(オンにした瞬間にかからないように、これより前の出発時刻では、かけない)
+    var lockSince: Date? = nil
 }
 
 enum AlarmPlanner {
@@ -94,6 +109,8 @@ enum AlarmPlanner {
     /// 家を出る: 5分おきに 13 回(60分)
     static let leaveInterval: TimeInterval = 5 * 60
     static let leaveCount = 13
+    /// 家を出る: パスワードで止めても、家にいれば、これだけたつとまた鳴らす
+    static let leavePause: TimeInterval = 10 * 60
     /// 最後に鳴ってから、この時間まではパスワードの画面を出す
     static let grace: TimeInterval = 10 * 60
     /// 行き先の目印
@@ -236,11 +253,12 @@ enum AlarmPlanner {
             let leave = alarmLeaveTime(day: day, items: items, calendar: calendar)
             guard leave != nil || isSchoolDay(day: day, items: items) else { continue }
             let quiet = quietRanges(day: day, items: items, calendar: calendar)
-            func make(_ kind: AlarmKind, start: Date, interval: TimeInterval, count: Int) {
+            func make(_ kind: AlarmKind, start: Date, interval: TimeInterval, count: Int, leaveMinutes: Int? = nil) {
                 let fires = fireDates(start: start, interval: interval, count: count)
                     .filter { fire in !quiet.contains { $0.contains(fire) } }
                 guard !fires.isEmpty else { return }
-                result.append(AlarmSession(kind: kind, day: day, fireDates: fires, quietRanges: quiet))
+                result.append(AlarmSession(kind: kind, day: day, fireDates: fires, quietRanges: quiet,
+                                           leaveMinutes: leaveMinutes))
             }
             if settings.wakeEnabled,
                let start = wakeTime(day: day, items: items, sleeps: sleeps,
@@ -251,7 +269,9 @@ enum AlarmPlanner {
             // 家を出るアラームは、家の円の中にいるとわかっているときだけ(外・わからないときは鳴らさない)
             if settings.leaveEnabled, settings.presence == .inside, let leave,
                leave > (settings.leaveSince ?? .distantFuture) {
-                make(.leave, start: leave, interval: leaveInterval, count: leaveCount)
+                // いつも予定の出発時刻ちょうどから。シャワーなど、ほかの予定が終わったかどうかでは動かさない(12/25 本人の希望)
+                make(.leave, start: leave, interval: leaveInterval, count: leaveCount,
+                     leaveMinutes: DayKey.minutesOfDay(leave, calendar: calendar))
             }
         }
         return result
@@ -264,8 +284,39 @@ enum AlarmPlanner {
                 if let resume = settings.snoozedUntil[session.id], resume >= session.start {
                     session.resumeAt = resume
                 }
+                session.quietUntil = settings.quietUntil[session.id]
                 return session
             }
+    }
+
+    // MARK: - 出発ロック(家を出るまでスマホを使えなくする)
+
+    /// もう始まっていて、まだ終わっていない出発の回の名前(出発時刻から 4 時間まで)。
+    /// 出かけて帰ってきたとき・「今日は出かけない」のときに、その回を終わりにするのに使う
+    static func startedLeaveIds(days: [String], items: [PlanItem], now: Date,
+                                calendar: Calendar = DayKey.gregorian()) -> [String] {
+        leaveWindows(days: days, items: items, calendar: calendar)
+            .filter { $0.start <= now && now < $0.end }
+            .map(\.id)
+    }
+
+    /// 出発ロックの時間帯(今日・明日)。家にいるかどうかは、かけるときに見る(LeaveLockState)
+    static func lockWindows(days: [String], items: [PlanItem], settings: AlarmPlanSettings, now: Date,
+                            calendar: Calendar = DayKey.gregorian()) -> [LeaveLockWindow] {
+        // 家の円を見張っていないと外せないので、家を出るアラームがオンのときだけ
+        guard settings.leaveEnabled, settings.lockEnabled else { return [] }
+        let since = max(settings.leaveSince ?? .distantFuture, settings.lockSince ?? .distantFuture)
+        return leaveWindows(days: days, items: items, calendar: calendar)
+            .filter { $0.start > since && $0.end > now && !settings.dismissed.contains($0.id) }
+    }
+
+    private static func leaveWindows(days: [String], items: [PlanItem], calendar: Calendar) -> [LeaveLockWindow] {
+        days.compactMap { day in
+            guard let leave = alarmLeaveTime(day: day, items: items, calendar: calendar) else { return nil }
+            let id = AlarmSession.makeId(kind: .leave, day: day,
+                                         leaveMinutes: DayKey.minutesOfDay(leave, calendar: calendar))
+            return LeaveLockWindow(id: id, start: leave, end: leave.addingTimeInterval(LeaveLock.maxDuration))
+        }
     }
 
     /// 予約するとき、これより近い時刻のものは「もう間に合わない」とみなして、その次を予約する
@@ -302,10 +353,10 @@ enum AlarmPlanner {
         }
     }
 
-    /// 今パスワードの画面を出すべき回(鳴り始めてから、最後の回の少しあとまで)
+    /// 今パスワードの画面を出すべき回(鳴り始めてから、最後の回の少しあとまで。quietUntil までは出さない)
     static func activeSession(_ sessions: [AlarmSession], now: Date) -> AlarmSession? {
         sessions
-            .filter { $0.start <= now && now <= $0.end.addingTimeInterval(grace) }
+            .filter { $0.start <= now && now <= $0.end.addingTimeInterval(grace) && ($0.quietUntil ?? .distantPast) <= now }
             .min { $0.start < $1.start }
     }
 
