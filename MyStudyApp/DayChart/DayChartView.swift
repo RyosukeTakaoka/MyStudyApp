@@ -12,6 +12,10 @@ struct DayChartSection: View {
     let isLoading: Bool
     /// その日の予定(内側の輪に描く)
     var plans: [PlanItem] = []
+    /// 「線 いま」を押したとき、別の日を見ていたら今日に移る
+    var onGoToToday: () -> Void = {}
+    /// 「線 いま」を押した回数(増えると、円が「いま」に戻る)
+    @State private var nowRequest = 0
 
     var body: some View {
         Section("この日の勉強") {
@@ -26,8 +30,11 @@ struct DayChartSection: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             } else {
-                ScrubbableRing(dayKey: dayKey, timeline: shown)   // 指でなぞると、その時刻に何をしていたかが出る
-                DayRingLegend()
+                ScrubbableRing(dayKey: dayKey, timeline: shown, nowRequest: nowRequest)   // 指でなぞると、その時刻に何をしていたかが出る
+                DayRingLegend {
+                    onGoToToday()
+                    nowRequest += 1
+                }
                 if timeline.segments.isEmpty {
                     Text("この日のタイマーの記録はありません")
                         .font(.footnote)
@@ -367,13 +374,24 @@ struct DayRingChart: View {
     }
 }
 
-/// 円グラフの見かた
+/// 円グラフの見かた。「線 いま」は押せる(いまの時刻に戻る。別の日を見ていたら今日に移る)
 struct DayRingLegend: View {
+    let onNow: () -> Void
+
     var body: some View {
         HStack(spacing: 18) {
             Text("外 実際").foregroundStyle(Theme.lightBlue)
             Text("内 予定").foregroundStyle(Theme.secondary)
-            Text("線 いま").foregroundStyle(Color.appNow)
+            Button(action: onNow) {
+                Text("線 いま").fontWeight(.semibold).foregroundStyle(Color.appNow)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(Theme.raised, in: Capsule())
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("いまの時刻へ")
         }
         .font(.system(size: 12))
         .frame(maxWidth: .infinity)

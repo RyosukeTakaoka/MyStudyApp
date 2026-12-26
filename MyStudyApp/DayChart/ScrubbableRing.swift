@@ -7,6 +7,9 @@ import UIKit
 struct ScrubbableRing: View {
     let dayKey: String
     let timeline: DayTimeline
+    /// 円の下の「線 いま」を押した回数。増えたら「いま」に戻す
+    var nowRequest = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// なぞっている時刻(0時からの分数)。指を離しても残す。nil = なぞっていない
     @State private var fingerMinute: Double?
@@ -36,6 +39,8 @@ struct ScrubbableRing: View {
         // 区間が変わったら、軽くブルッとする
         .sensoryFeedback(.selection, trigger: hit?.key) { _, new in new != nil }
         .onChange(of: dayKey) { fingerMinute = nil }
+        .onChange(of: nowRequest) { withAnimation(.easeOut(duration: 0.2)) { fingerMinute = nil } }
+        .sensoryFeedback(.impact, trigger: nowRequest)
     }
 
     // MARK: - 円
@@ -110,6 +115,10 @@ struct ScrubbableRing: View {
                     .foregroundStyle(minute == nil ? Theme.dim : Theme.text)
                 if fingerMinute == nil, isToday {
                     Text("いま").font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.appNow)
+                        // 「線 いま」を押したら、ここが少しはずむ(もう「いま」だったときも、押せたことがわかるように)
+                        .phaseAnimator([1, 1.4], trigger: nowRequest) { text, scale in
+                            text.scaleEffect(reduceMotion ? 1 : scale, anchor: .leading)
+                        } animation: { _ in .easeOut(duration: 0.18) }
                 }
                 Spacer(minLength: 0)
                 if fingerMinute != nil {

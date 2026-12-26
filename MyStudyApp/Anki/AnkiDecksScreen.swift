@@ -3,9 +3,8 @@ import SwiftUI
 // 「Anki」タブ: デッキの一覧(Anki のメイン画面と同じく、新規・学習中・復習の数を出す)。
 struct AnkiDecksScreen: View {
     let store: AnkiStore
-    /// 開いている(子デッキを見せている)デッキの名前
-    @State private var expanded: Set<String> = []
-    @State private var didSetDefaultExpansion = false
+    /// 自分で開いた・閉じたデッキ(端末が覚えているので、アプリを開き直しても同じ)
+    @State private var folding = AnkiDeckFolding.load()
     @AppStorage("anki.suggestHardWhenSlow") private var suggestHardWhenSlow = false
 
     var body: some View {
@@ -86,7 +85,7 @@ struct AnkiDecksScreen: View {
         sortedDecks.filter { deck in
             var parent = deck.parentName
             while let p = parent {
-                if !expanded.contains(p) { return false }
+                if !folding.isOpen(p) { return false }
                 parent = AnkiDeck(id: deck.id, name: p, presetId: nil, newLimit: nil, reviewLimit: nil).parentName
             }
             return true
@@ -140,13 +139,15 @@ struct AnkiDecksScreen: View {
                 HStack(spacing: 8) {
                     if hasChildren {
                         Button {
-                            if expanded.contains(deck.name) { expanded.remove(deck.name) } else { expanded.insert(deck.name) }
+                            folding.toggle(deck.name)
+                            folding.save()
                         } label: {
-                            Image(systemName: expanded.contains(deck.name) ? "chevron.down" : "chevron.right")
+                            Image(systemName: folding.isOpen(deck.name) ? "chevron.down" : "chevron.right")
                                 .font(.caption.weight(.semibold))
                                 .frame(width: 20)
                         }
                         .buttonStyle(.borderless)
+                        .accessibilityLabel("\(deck.shortName)を\(folding.isOpen(deck.name) ? "閉じる" : "開く")")
                     } else {
                         Color.clear.frame(width: 20)
                     }
@@ -166,13 +167,6 @@ struct AnkiDecksScreen: View {
             }
         }
         .listStyle(.plain)
-        .onAppear {
-            // はじめは、いちばん上のデッキだけ開いておく
-            if !didSetDefaultExpansion {
-                didSetDefaultExpansion = true
-                expanded = Set(store.snapshot.decks.filter { $0.depth == 0 }.map(\.name))
-            }
-        }
     }
 }
 
