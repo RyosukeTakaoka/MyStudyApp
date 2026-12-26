@@ -9,6 +9,20 @@ struct DebugScreen: View {
     @State private var timeline = DayTimeline.empty
     @State private var isLoading = true
     private static let guest = GuestSession()
+    /// 見本のデッキ(通信はしない。開く・閉じるを確かめるため)
+    private static let sampleAnki: AnkiStore = {
+        var cache = AnkiCache()
+        for name in ["会計", "会計::01_企業会計の2つの機能", "会計::02_一般原則", "経済", "経済::ミクロ", "経済::ミクロ::01_需要と供給"] {
+            let deck = AnkiDeck(id: UUID(), name: name, presetId: nil, newLimit: nil, reviewLimit: nil)
+            let note = AnkiNote(id: UUID(), noteType: "Basic", fields: ["Front": name, "Back": "答え"], tags: [])
+            cache.snapshot.decks.append(deck)
+            cache.snapshot.notes.append(note)
+            cache.snapshot.cards.append(AnkiCard(id: UUID(), noteId: note.id, deckId: deck.id, state: AnkiCardState(stage: .new)))
+        }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("anki-sample.json")
+        try? JSONEncoder().encode(cache).write(to: url)
+        return AnkiStore(fileURL: url)
+    }()
     private var store: DayStore { Self.guest.dayStore }
     private var timer: StudyTimer { Self.guest.timer }
     private var nap: NapAlarm { Self.guest.nap }
@@ -44,6 +58,7 @@ struct DebugScreen: View {
             }
             .themedList()
             .modifier(DayTimelineLoader(dayKey: store.today, sampleSessions: store.sampleSessions, timeline: $timeline, isLoading: $isLoading))
+        case "ankidecks": AnkiDecksScreen(store: Self.sampleAnki)
         case "settings": AppSettingsView()
         case "connector": NavigationStack { ConnectorSettingsView() }
         case "focus": FocusSettingsView(screenTime: ScreenTimeController(), items: store.items)

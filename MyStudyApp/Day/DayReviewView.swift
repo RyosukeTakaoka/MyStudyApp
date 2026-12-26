@@ -87,7 +87,8 @@ struct DayReviewSections: View {
         // 先の日には、まだグラフも記録も無い
         if store.selectedDate <= store.today {
             DayStatsSection(dayKey: store.selectedDate, timeline: timeline, plans: store.blocks)
-            DayChartSection(dayKey: store.selectedDate, timeline: timeline, isLoading: isLoading, plans: store.blocks)
+            DayChartSection(dayKey: store.selectedDate, timeline: timeline, isLoading: isLoading, plans: store.blocks,
+                            onGoToToday: store.goToToday)
         }
         progressSection
         goalSection
