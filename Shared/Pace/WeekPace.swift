@@ -6,6 +6,8 @@ struct WeekPace: Codable, Equatable, Sendable {
         var dayKey: String
         var planned: Int
         var actual: Int
+        /// 実際のうち、予定の長さをこえた分(前の版で保存したデータには無い)
+        var over: Int? = nil
         var id: String { dayKey }
     }
 
@@ -29,6 +31,14 @@ struct WeekPace: Codable, Equatable, Sendable {
         return actual + Int((Double(rest) * rate).rounded())
     }
 
+    /// のびた時間の、ひとこと。「金曜だけ +25分のびた」「いちばんのびたのは水曜 +40分」。15分より短ければ出さない
+    var overText: String? {
+        let names = ["月", "火", "水", "木", "金", "土", "日"]
+        let long = days.enumerated().compactMap { index, day in (day.over ?? 0) >= 15 ? (names[index % 7], day.over!) : nil }
+        guard let top = long.max(by: { $0.1 < $1.1 }) else { return nil }
+        return long.count == 1 ? "\(top.0)曜だけ +\(NowNext.durationText(top.1))のびた" : "いちばんのびたのは\(top.0)曜 +\(NowNext.durationText(top.1))"
+    }
+
     /// 勉強の予定だけを数える(食事・移動などの生活の予定は入れない)
     static func build(items: [PlanItem], weekStart: String, now: Date) -> WeekPace {
         let keys = (0..<7).map { DayKey.adding($0, to: weekStart) }
@@ -36,7 +46,8 @@ struct WeekPace: Codable, Equatable, Sendable {
         let days = keys.map { key in
             let own = study.filter { $0.date == key }
             return Day(dayKey: key, planned: own.reduce(0) { $0 + PaceMath.planned($1) },
-                       actual: own.reduce(0) { $0 + max(0, $1.actualMinutes ?? 0) })
+                       actual: own.reduce(0) { $0 + max(0, $1.actualMinutes ?? 0) },
+                       over: own.reduce(0) { $0 + PaceMath.over($1) })
         }
         return WeekPace(weekStart: weekStart, days: days, plannedSoFar: PaceMath.plannedSoFar(study, now: now))
     }
@@ -46,6 +57,18 @@ enum PaceMath {
     static func planned(_ item: PlanItem) -> Int {
         guard item.isBlock, let start = item.startMinutes, let end = item.endMinutes, end > start else { return 0 }
         return end - start
+    }
+
+    /// 予定の長さをこえて勉強した分(長さの無い予定は 0)
+    static func over(_ item: PlanItem) -> Int {
+        let length = planned(item)
+        return length > 0 ? max(0, (item.actualMinutes ?? 0) - length) : 0
+    }
+
+    /// 予定のうち、できた分。のびた分は入れない。記録の無い「できた」は、予定どおりとみなす
+    static func achieved(_ item: PlanItem) -> Int {
+        let length = planned(item)
+        return min(length, item.actualMinutes.flatMap { $0 > 0 ? $0 : nil } ?? (item.done ? length : 0))
     }
 
     /// 今までに終わっているはずの予定の合計(途中の予定は、今の時刻までの分)

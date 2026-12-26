@@ -83,7 +83,7 @@ struct DailyLimitEditorView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("やめる") { dismiss() }
+                    Button("キャンセル") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存") {
@@ -95,11 +95,12 @@ struct DailyLimitEditorView: View {
                     .disabled(!canSave)
                 }
             }
-            .confirmationDialog("この決まりを明日から消しますか?", isPresented: $confirmsRemove, titleVisibility: .visible) {
+            .alert("この決まりを明日から消しますか?", isPresented: $confirmsRemove) {
                 Button("明日から消す", role: .destructive) {
                     onRemove()
                     dismiss()
                 }
+                Button("キャンセル", role: .cancel) {}
             } message: {
                 Text("今日は今までどおり数えます。")
             }

@@ -115,7 +115,7 @@ private struct AlarmPasswordPage: View {
                 .disabled(password.isEmpty || isChecking)
 
             if allowsCancel {
-                Button("やめる") { dismiss() }.foregroundStyle(Theme.secondary)
+                Button("キャンセル") { dismiss() }.foregroundStyle(Theme.secondary)
             } else if session.kind == .leave {
                 OutsideCheckButton()
                 Button("今日は出かけない…", systemImage: "house") { showsSkip = true }
@@ -506,7 +506,7 @@ struct PasswordEditor: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("やめる") { dismiss() }
+                    Button("キャンセル") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存", action: save)
@@ -559,7 +559,7 @@ struct PasswordCheck: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("やめる") { dismiss() }
+                    Button("キャンセル") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("オフにする", action: check)

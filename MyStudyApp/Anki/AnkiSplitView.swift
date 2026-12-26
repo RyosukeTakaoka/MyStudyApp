@@ -54,7 +54,7 @@ struct AnkiSplitView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("やめる") { dismiss() }
+                    Button("キャンセル") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("\(parts.count) 枚作る") { create() }
@@ -68,7 +68,7 @@ struct AnkiSplitView: View {
                     dismiss()
                     onDone()
                 }
-                Button("やめる", role: .cancel) {}
+                Button("キャンセル", role: .cancel) {}
             } message: {
                 Text("一時停止をといて、今日から出します(前の記録はそのまま)。子を覚えるまで、このカードはお休みします。")
             }

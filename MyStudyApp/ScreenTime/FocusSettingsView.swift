@@ -398,11 +398,12 @@ struct FocusNowView: View {
         .frame(maxWidth: 480)
         .frame(maxWidth: .infinity)
         .presentationBackground(Theme.deepBG)
-        .confirmationDialog("集中モードを終えますか?", isPresented: $confirms, titleVisibility: .visible) {
+        .alert("集中モードを終えますか?", isPresented: $confirms) {
             Button("終える", role: .destructive) {
                 onEndEarly()
                 dismiss()
             }
+            Button("キャンセル", role: .cancel) {}
         } message: {
             Text("止めているアプリが、すぐに開けるようになります。")
         }

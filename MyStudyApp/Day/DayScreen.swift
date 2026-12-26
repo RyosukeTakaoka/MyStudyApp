@@ -12,6 +12,10 @@ struct DayScreen: View {
     @FocusState private var isReflectionFocused: Bool
     /// 月のカレンダーを開く(カレンダーのタブへ移る)
     private let onOpenMonth: () -> Void
+    /// 今週のふりかえりを開く(ふりかえりのタブへ移る)
+    private let onOpenWeek: () -> Void
+    /// 開いたときの動き(false のあいだは、動きが始まる前の形)
+    @State private var shown = !OpenMotion.shared.willPlay(.day)
     /// 見本の画面か(サインインしないで見る)。サーバー・通知・アラームには何もしない
     private let isGuest: Bool
     /// 「動いているタイマー」の画面・1日のまとめ・終わる時刻・設定
@@ -64,10 +68,12 @@ struct DayScreen: View {
     /// 表示している日の記録(円グラフと、いちばん下の一覧で使う。DayChartSection が読みこむ)
     @State private var dayTimeline = DayTimeline.empty
     /// store: 予定のデータ。Anki タブからも記録を足す(円グラフ・完了のチェック)ので、外(MainTabView)で作って渡す
-    init(auth: AuthStore, hub: TimerHub, planStore: PlanBoardStore, ankiStore: AnkiStore, onOpenMonth: @escaping () -> Void) {
+    init(auth: AuthStore, hub: TimerHub, planStore: PlanBoardStore, ankiStore: AnkiStore,
+         onOpenMonth: @escaping () -> Void, onOpenWeek: @escaping () -> Void) {
         self.hub = hub
         self.isGuest = hub.isGuest
         self.onOpenMonth = onOpenMonth
+        self.onOpenWeek = onOpenWeek
         self.auth = auth
         self.planStore = planStore
         self.ankiStore = ankiStore
@@ -83,10 +89,11 @@ struct DayScreen: View {
             .toolbarBackground(Theme.bg, for: .navigationBar)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbarContent }
-            .confirmationDialog("ログアウトしますか?", isPresented: $showsSignOutConfirm, titleVisibility: .visible) {
+            .alert("ログアウトしますか?", isPresented: $showsSignOutConfirm) {
                 Button("ログアウト", role: .destructive) {
                     Task { await auth.signOut() }
                 }
+                Button("キャンセル", role: .cancel) {}
             } message: {
                 if store.pendingCount > 0 {
                     Text("まだサーバーに送れていない変更が \(store.pendingCount) 件あります。ログアウトすると、その変更は消えます。")
@@ -148,7 +155,7 @@ struct DayScreen: View {
                              onStop: { hub.stopTimer($0, markDone: $1) },
                              onStart: { hub.startTimer(for: $0, isAuto: false) })
             }
-            .sheet(isPresented: $showsSummary) { DaySummaryView(store: store, timer: timer) }
+            .sheet(isPresented: $showsSummary) { DaySummaryView(store: store, timer: timer, onOpenWeek: onOpenWeek) }
             .sheet(isPresented: $showsDayEnd) { DayEndEditor(dayKey: store.selectedDate) }
             .sheet(isPresented: $showsFocusNow) {
                 FocusNowView(screenTime: screenTime,
@@ -171,6 +178,8 @@ struct DayScreen: View {
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { loadCalendarEvents() }
             }
+            .playsOpenMotion(.day, shown: $shown)
+            .overlay(alignment: .bottom) { PauseReasonOverlay(hub: hub) }
             // 長押しでタイマーを始めたら、いちばん上のタイマーまで移動する
             .onChange(of: scrollToTimerRequest) { _, _ in
                 Task { @MainActor in
@@ -239,8 +248,8 @@ struct DayScreen: View {
                     focusSection
                     timerSection
                     nowNextSection
-                    chartSection
                     itemSections
+                    chartSection
                     progressSection
                     goalSection
                     calendarEventsSection
@@ -259,7 +268,7 @@ struct DayScreen: View {
     private var heroSection: some View {
         Section {
             if store.isToday {
-                DayHero(store: store, timer: timer, onOpenSummary: { showsSummary = true }, onOpenGoal: { showsDayEnd = true })
+                DayHero(store: store, timer: timer, shown: shown, onOpenSummary: { showsSummary = true }, onOpenGoal: { showsDayEnd = true })
             } else if store.selectedDate < store.today {
                 Button("この日のまとめを見る") { showsSummary = true }
                     .buttonStyle(OutlineButtonStyle(height: 44))
@@ -288,7 +297,7 @@ struct DayScreen: View {
                     items: store.items + sleepItems,
                     calendarEvents: store.selectedDate == store.today ? calendarEvents : [],
                     runningItemIds: Set(timer.timers.map(\.itemId)),
-                    onStartTimer: { hub.startAndOpen($0) }
+                    onStartTimer: { hub.startAndOpen($0, from: $1) }
                 )
             }
         }
@@ -449,7 +458,8 @@ struct DayScreen: View {
             Section {
                 TimerCard(running: running, item: store.anyItem(id: running.itemId),
                           onTogglePause: { hub.togglePause(running.itemId) },
-                          onStop: { hub.stopTimer(running.itemId, markDone: $0) })
+                          onStop: { hub.stopTimer(running.itemId, markDone: $0) },
+                          onOpen: { hub.open(running.itemId) })
                     .padding(.vertical, 6)
                     .id(Self.timerRowID(running.itemId))
             }
@@ -625,32 +635,44 @@ struct DayScreen: View {
             }
         } else {
             let blocks = blocksWithSleep
+            let pace = store.isToday ? store.pace(timer: timer, now: Date()) : nil
             if !blocks.isEmpty {
                 Section("予定") {
-                    ForEach(blocks) { item in
-                        itemRow(item)
+                    ForEach(Array(blocks.enumerated()), id: \.element.id) { index, item in
+                        itemRow(item, entry: pace?.entries.first { $0.id == item.id })
+                            .dropIn(shown, index: index)
                     }
                 }
             }
             if !store.tasks.isEmpty {
                 Section("やること") {
                     ForEach(store.tasks) { item in
-                        itemRow(item)
+                        itemRow(item, entry: nil)
                     }
                 }
             }
         }
     }
 
-    private func itemRow(_ item: PlanItem) -> some View {
-        ItemRow(
+    private func itemRow(_ item: PlanItem, entry: DayPace.Entry?) -> some View {
+        let running = timer.timer(for: item.id)
+        let planned = PaceMath.planned(item)
+        let worked = running.map { Int($0.displaySeconds(now: Date()) / 60) } ?? 0
+        let minute = DayKey.minutesOfDay(Date())
+        // いまの予定: タイマーが動いているもの。無ければ、いまの時刻の予定
+        let isCurrent = running != nil || (timer.timers.isEmpty && entry.map { $0.state == .waiting && $0.plannedStart <= minute } ?? false)
+        return ItemRow(
             item: item,
-            side: sideText(item),
+            side: sideText(item, entry: entry),
             onToggle: { toggle(item) },
             onLongPress: { startTimerByLongPress(item) },
-            isTimerRunning: timer.timer(for: item.id) != nil,
+            isTimerRunning: running != nil,
+            isCurrent: isCurrent,
+            progress: planned > 0 ? Double(worked) / Double(planned) : nil,
+            overMinutes: running != nil && planned > 0 ? max(0, worked - planned) : (isCurrent ? max(0, entry?.shift ?? 0) : 0),
             ankiText: ankiText(item)
         )
+        .listRowBackground(isCurrent ? Theme.currentFill : Theme.card)
         // 左へスワイプすると出るボタン
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             // 睡眠の行は、ここでは直せない(Claude が sleep_plans で決める)
@@ -673,7 +695,7 @@ struct DayScreen: View {
     }
 
     /// 行の右に出す文字。勉強したら「42分 / 90分」、まだなら「11:05から 90分」(おくれていれば、このままなら始まる時刻)
-    private func sideText(_ item: PlanItem) -> String? {
+    private func sideText(_ item: PlanItem, entry: DayPace.Entry?) -> String? {
         let planned = PaceMath.planned(item)
         guard planned > 0 else { return nil }
         if let running = timer.timer(for: item.id) {
@@ -681,7 +703,7 @@ struct DayScreen: View {
         }
         if let actual = item.actualMinutes, actual > 0 { return "\(actual)分 / \(planned)分" }
         guard store.isToday, !item.done,
-              let entry = store.pace(timer: timer, now: Date()).entries.first(where: { $0.id == item.id }),
+              let entry,
               entry.state == .waiting, entry.shift > 0 else { return "\(planned)分" }
         return "\(ClockText.text(entry.start))から \(planned)分"
     }

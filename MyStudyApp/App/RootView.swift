@@ -5,17 +5,30 @@ struct RootView: View {
     @State private var auth = AuthStore()
     /// サインインしないで、見本を見ているか
     @State private var guest: GuestSession?
+    /// アプリを新しく開いたときの、ロゴの動き(「視差効果を減らす」がオンなら出さない)
+    @State private var showsLogo = !OpenMotion.shared.logoDone
 
     var body: some View {
         #if DEBUG
         if let screen = DebugScreen.requested {
             screen
         } else {
-            main
+            withLogo
         }
         #else
-        main
+        withLogo
         #endif
+    }
+
+    private var withLogo: some View {
+        main.overlay {
+            if showsLogo {
+                LogoReveal {
+                    showsLogo = false
+                    OpenMotion.shared.finishLogo()
+                }
+            }
+        }
     }
 
     @ViewBuilder

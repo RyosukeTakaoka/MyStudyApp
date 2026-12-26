@@ -28,13 +28,16 @@ struct PlanBoardScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            Text("ふりかえり").headline(size: 34)
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
             Picker("出すもの", selection: $mode) {
                 ForEach(Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }
             .pickerStyle(.segmented)
             .frame(maxWidth: 420)
-            .padding(.horizontal, 20)
-            .padding(.vertical, 10)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
 
             switch mode {
             case .week: WeekPaceView(dayStore: dayStore)
@@ -97,7 +100,7 @@ struct PlanBoardScreen: View {
                         }
                     }
                 }
-                .padding(.horizontal, 20)
+                .padding(.horizontal, 16)
                 .padding(.vertical, 8)
                 // 読みやすい幅にする(iPad は横にならべるぶん広め)
                 .frame(maxWidth: isWide ? 1400 : 820)

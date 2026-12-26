@@ -36,8 +36,12 @@ struct AnkiAwayLiveActivity: Widget {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
             } compactLeading: {
-                Image(systemName: AwayStyle.icon(context.state))
-                    .foregroundStyle(AwayStyle.color(context.state))
+                // タイマーとまちがえないように、ことばでも書く
+                HStack(spacing: 3) {
+                    Image(systemName: AwayStyle.icon(context.state)).font(.system(size: 12))
+                    if context.state.awayStart != nil { Text("離脱").font(.system(size: 13, weight: .semibold)) }
+                }
+                .foregroundStyle(AwayStyle.color(context.state))
             } compactTrailing: {
                 AwayElapsedText(state: context.state)
                     .monospacedDigit()

@@ -1,11 +1,19 @@
 import SwiftUI
 
-/// 週の画面: 予定(点線)と実際(青)の棒グラフと、「今週は予定の87%を実際にできています」
+/// 週の画面: 「今週は予定の87%を実際にできています」と、予定(点線)・実際(青)の棒グラフ。グラフを左右にスワイプすると、週が変わる
 struct WeekPaceView: View {
     let dayStore: DayStore
     @State private var weekStart: String
     @State private var pace: WeekPace?
     @State private var showsPlanActual = false
+    /// 棒と数字の動き(false のあいだは、動きが始まる前の形)
+    @State private var shown = !OpenMotion.shared.willPlay(.plans)
+    /// スワイプで出ていく前の週(左右どちらへ出るか)
+    @State private var leaving: (pace: WeekPace, side: CGFloat)?
+    @State private var leaves = false
+    /// スワイプで変えたばかりか(読み終わったら、棒を伸ばす)
+    @State private var growsAfterLoad = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(dayStore: DayStore) {
         self.dayStore = dayStore
@@ -16,63 +24,131 @@ struct WeekPaceView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack {
-                    Text("\(DayKey.monthDayText(weekStart))〜\(DayKey.monthDayText(DayKey.adding(6, to: weekStart)))")
-                    Spacer()
-                    arrow("chevron.left", "前の週", -7)
-                    arrow("chevron.right", "次の週", 7)
+            VStack(alignment: .leading, spacing: 24) {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("\(DayKey.monthDayText(weekStart))〜\(DayKey.monthDayText(DayKey.adding(6, to: weekStart)))")
+                            .monospacedDigit()
+                            .id(weekStart)
+                            .transition(.opacity)
+                        Spacer()
+                        arrow("chevron.left", "前の週", -7)
+                        arrow("chevron.right", "次の週", 7)
+                    }
+                    .font(.system(size: 15))
+                    .foregroundStyle(Theme.secondary)
+                    if let pace {
+                        title(pace)
+                        if let text = pace.overText {
+                            Pill(text: text)
+                                .scaleEffect(shown ? 1 : 0.4)
+                                .opacity(shown ? 1 : 0)
+                                .animation(shown && !reduceMotion ? .pop().delay(0.9) : nil, value: shown)
+                        }
+                    }
                 }
-                .font(.system(size: 13))
-                .foregroundStyle(Theme.secondary)
                 if let pace {
-                    title(pace)
-                    if isThisWeek, pace.plannedSoFar > 0 {
-                        Text("このペースなら、今週は\(hoursText(pace.projected))で終わります。").note()
-                    }
-                    PaceBars(pace: pace, today: dayStore.today).frame(height: 240)
-                    HStack(spacing: 16) {
-                        Text("点線 予定").foregroundStyle(Theme.secondary)
-                        Text("青 実際").foregroundStyle(Theme.lightBlue)
-                        if isThisWeek { Text("黄 今日").foregroundStyle(Color.appNow) }
-                    }
-                    .font(.system(size: 12))
-                    VStack(spacing: 10) {
+                    chart(pace)
+                    VStack(spacing: 12) {
                         ValueRow(title: isThisWeek ? "今週の予定" : "この週の予定", value: NowNext.durationText(pace.planned), valueColor: Theme.text)
                         ValueRow(title: isThisWeek ? "ここまでの実際" : "実際", value: NowNext.durationText(pace.actual), valueColor: Theme.text)
+                        if isThisWeek, pace.plannedSoFar > 0 {
+                            ValueRow(title: "このペースなら、今週は", value: hoursText(pace.projected), valueColor: Theme.text)
+                        }
                     }
                     .card()
                     Button("日ごと・科目ごとに見る") { showsPlanActual = true }
-                        .buttonStyle(OutlineButtonStyle(height: 48))
+                        .buttonStyle(OutlineButtonStyle())
                         .disabled(dayStore.sampleSessions != nil)
                 } else {
                     ProgressView().frame(maxWidth: .infinity).padding(.top, 60)
                 }
             }
-            .padding(.horizontal, 20)
+            .padding(.horizontal, 16)
             .padding(.vertical, 8)
             .frame(maxWidth: 720)
             .frame(maxWidth: .infinity)
         }
         .task(id: "\(weekStart)|\(dayStore.lastSyncSucceededAt?.timeIntervalSince1970 ?? 0)") { await load() }
+        .playsOpenMotion(.plans, shown: $shown)
         .refreshable { await load() }
         .sheet(isPresented: $showsPlanActual) { PlanActualView(weekStart: weekStart) }
     }
 
     private func arrow(_ icon: String, _ label: String, _ days: Int) -> some View {
-        Button { weekStart = DayKey.adding(days, to: weekStart) } label: {
-            Image(systemName: icon).frame(width: 40, height: 32)
+        Button { move(days) } label: {
+            Image(systemName: icon).font(.system(size: 15, weight: .semibold)).frame(width: 44, height: 44)
+                .background(Theme.card, in: Circle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
     }
 
+    private func chart(_ pace: WeekPace) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ZStack {
+                PaceBars(pace: pace, today: dayStore.today, barWidth: 16, isShown: shown)
+                    .opacity(leaving == nil || shown ? 1 : 0)
+                if let leaving {
+                    PaceBars(pace: leaving.pace, today: dayStore.today, barWidth: 16)
+                        .offset(x: leaves ? leaving.side * 120 : 0)
+                        .opacity(leaves ? 0 : 1)
+                        .accessibilityHidden(true)
+                }
+            }
+            .frame(height: 224)
+            HStack(spacing: 14) {
+                legend("予定") { Color.clear.dashedBorder(radius: 3, width: 1.5) }
+                legend("実際") { RoundedRectangle(cornerRadius: 3).fill(Color.appBlue) }
+                legend("のびた分") { RoundedRectangle(cornerRadius: 3).fill(Color.appNow) }
+                Spacer(minLength: 0)
+                Text("左右にスワイプで週").lineLimit(1).minimumScaleFactor(0.7)
+            }
+            .font(.system(size: 12))
+            .foregroundStyle(Theme.soft)
+        }
+        .card(padding: EdgeInsets(top: 16, leading: 16, bottom: 16, trailing: 16))
+        .contentShape(Rectangle())
+        .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { value in
+            // 横に大きく動かしたときだけ(上下のスクロールとまちがえないように)
+            guard abs(value.translation.width) > 50, abs(value.translation.width) > abs(value.translation.height) * 1.5 else { return }
+            move(value.translation.width < 0 ? 7 : -7)
+        })
+    }
+
+    private func legend(_ text: String, @ViewBuilder mark: () -> some View) -> some View {
+        HStack(spacing: 4) {
+            mark().frame(width: 12, height: 12)
+            Text(text).lineLimit(1).fixedSize()
+        }
+    }
+
+    /// 週を変える。いまの棒は横へ出ていき、新しい棒が下から伸びる
+    private func move(_ days: Int) {
+        if !reduceMotion, let pace {
+            leaving = (pace, days > 0 ? -1 : 1)
+            leaves = false
+            shown = false
+            growsAfterLoad = true
+            withAnimation(.easeOut(duration: 0.35)) { leaves = true }
+        }
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.3)) { weekStart = DayKey.adding(days, to: weekStart) }
+    }
+
     @ViewBuilder
     private func title(_ pace: WeekPace) -> some View {
         if let percent = pace.percent {
-            (Text(isThisWeek ? "今週は予定の\n" : "この週は予定の\n")
-                + Text("\(percent)%").foregroundStyle(percent >= 80 ? Color.appDone : (percent >= 50 ? Color.appNow : Color.appRed))
-                + Text(isThisWeek ? "を実際にできています" : "を実際にできました")).headline()
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 0) {
+                    Text(isThisWeek ? "今週は予定の " : "この週は予定の ")
+                    RollingText(text: "\(percent)%", size: 22, isShown: shown).foregroundStyle(Color.appDone)
+                    Text(" を")
+                }
+                Text(isThisWeek ? "実際にできています" : "実際にできました")
+            }
+            .font(.system(size: 22, weight: .bold))
+            .foregroundStyle(Theme.text)
+            .accessibilityElement(children: .combine)
         } else if pace.planned > 0 {
             Text("予定は\(hoursText(pace.planned))です").headline()
         } else {
@@ -87,6 +163,13 @@ struct WeekPaceView: View {
         let items = await dayStore.items(from: start, to: DayKey.adding(6, to: start))
         guard start == weekStart else { return }
         pace = WeekPace.build(items: items, weekStart: start, now: Date())
+        guard growsAfterLoad else { return }
+        // 前の週が出ていってから、新しい棒を伸ばす
+        try? await Task.sleep(for: .milliseconds(260))
+        guard start == weekStart else { return }
+        growsAfterLoad = false
+        leaving = nil
+        shown = true
     }
 }
 
@@ -127,7 +210,7 @@ struct MonthPaceView: View {
                     TermPlanView(term: term).padding(.top, 10)
                 }
             }
-            .padding(.horizontal, 20)
+            .padding(.horizontal, 16)
             .padding(.vertical, 8)
             .frame(maxWidth: 820)
             .frame(maxWidth: .infinity)

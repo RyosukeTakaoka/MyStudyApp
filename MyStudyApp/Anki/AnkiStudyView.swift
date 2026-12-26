@@ -145,7 +145,7 @@ struct AnkiStudyView: View {
                                     color: .appOrange))
                 }
             }
-            Button("今はしない", role: .cancel) {}
+            Button("キャンセル", role: .cancel) {}
         } message: { s in
             Text("「\(String(AnkiHTML.plain(store.note(for: s.parent)?.front ?? "").prefix(30)))」で「もう一度」が"
                  + "\(store.preset(forCard: s.parent).childAgainThreshold) 回続きました。小さいカードに分けて覚えると、"

@@ -63,7 +63,7 @@ struct GuestTabView: View {
             .background(Theme.card)
 
             TabView(selection: $tab) {
-                DayScreen(auth: auth, hub: session.hub, planStore: planStore, ankiStore: session.ankiStore, isVisible: tab == .day) {
+                DayScreen(auth: auth, hub: session.hub, planStore: planStore, ankiStore: session.ankiStore) {
                     showsMonth = true
                     tab = .calendar
                 } onOpenWeek: {
@@ -77,9 +77,12 @@ struct GuestTabView: View {
             }
             .tint(Color.appDone)
             .modifier(DayWatch(hub: session.hub))
+            .onChange(of: tab) { _, newTab in OpenMotion.shared.currentTab = newTab }
         }
         .background(Theme.bg.ignoresSafeArea())
         .task { await planStore.sync() }
+        // 見本を開いたときも、開いたタブを1回だけ動かす
+        .onAppear { OpenMotion.shared.opened(on: tab) }
         .onDisappear { DayGoalStore.shared.endGuest() }
     }
 }

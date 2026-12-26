@@ -250,12 +250,13 @@ struct ExamDetailScreen: View {
             .sheet(isPresented: $showsEdit) {
                 ExamEditorSheet(store: store, original: exam)
             }
-            .confirmationDialog("この答練を消しますか?", isPresented: $confirmsDelete, titleVisibility: .visible) {
+            .alert("この答練を消しますか?", isPresented: $confirmsDelete) {
                 Button("消す", role: .destructive) {
                     Task {
                         if await store.delete(exam) { dismiss() }
                     }
                 }
+                Button("キャンセル", role: .cancel) {}
             }
         } else {
             ContentUnavailableView("この答練は消されました", systemImage: "doc.text")

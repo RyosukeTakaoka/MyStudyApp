@@ -4,197 +4,238 @@ import SwiftUI
 import WidgetKit
 
 // ライブアクティビティ: タイマー中の予定を、ロック画面とダイナミックアイランドに表示します。
-// 経過時間と進み具合のバーは、表示側が自動で進めるので、アプリが閉じていても動きます。
+// 左に進み具合の輪、右にのこりの時間。どちらも表示側が自動で進めるので、アプリが閉じていても動きます。
+// 予定の長さをすぎると(isStale)、オレンジの「+3:12」に変わります。
 struct StudyLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: StudyActivityAttributes.self) { context in
             // ロック画面・通知センターに出る表示
-            LiveActivityLockView(state: context.state)
+            LiveActivityLockView(face: Face(context), itemId: context.attributes.itemId)
                 .padding(16)
-                .activityBackgroundTint(Color(hex: 0x14151A).opacity(0.82))
+                .activityBackgroundTint(Theme.card.opacity(0.92))
                 .activitySystemActionForegroundColor(Theme.text)
         } dynamicIsland: { context in
-            DynamicIsland {
+            let face = Face(context)
+            return DynamicIsland {
                 // 長押しで広げたときの表示
                 DynamicIslandExpandedRegion(.leading) {
-                    Text(context.state.title)
-                        .font(.system(size: 15, weight: .bold))
-                        .lineLimit(1)
-                        .padding(.leading, 6)
+                    ProgressRing(face: face, size: 40, line: 5).padding(.leading, 6).padding(.top, 4)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    DelayText(state: context.state)
+                    BigTime(face: face, isShort: false)
+                        .font(.system(size: 28, weight: .bold).monospacedDigit())
+                        .frame(width: 124, height: 44, alignment: .trailing)
                         .padding(.trailing, 6)
                 }
-                DynamicIslandExpandedRegion(.bottom) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack(alignment: .lastTextBaseline) {
-                            ElapsedText(state: context.state)
-                                .font(.system(size: 38, weight: .bold))
-                                .monospacedDigit()
-                                .lineLimit(1)
-                            Spacer()
-                            FinishText(state: context.state, prefix: "終わり")
-                                .font(.system(size: 14, weight: .bold))
-                        }
-                        PlannedProgress(state: context.state)
-                        if let id = UUID(uuidString: context.attributes.itemId) {
-                            HStack(spacing: 8) {
-                                Button(intent: ToggleTimerPauseIntent(itemId: id)) {
-                                    IslandButton(text: context.state.pausedElapsed == nil ? "一時停止" : "再開")
-                                }
-                                Button(intent: StopTimerIntent(itemId: id, markDone: true)) {
-                                    IslandButton(text: "終わった")
-                                }
-                            }
-                            .buttonStyle(.plain)
-                        }
+                DynamicIslandExpandedRegion(.center) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(face.state.title).font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
+                        Text(face.detail).font(.system(size: 13).monospacedDigit()).foregroundStyle(face.isOver ? Color.appNow : Theme.soft).lineLimit(1)
                     }
-                    .padding(.horizontal, 6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 4)
+                }
+                DynamicIslandExpandedRegion(.bottom) {
+                    if let id = UUID(uuidString: context.attributes.itemId) {
+                        TimerButtons(state: face.state, id: id).padding(.top, 8).padding(.horizontal, 6)
+                    }
                 }
             } compactLeading: {
-                Image(systemName: context.state.pausedElapsed == nil ? "timer" : "pause.fill")
-                    .foregroundStyle(tint(context.state))
+                ProgressRing(face: face, size: 20, line: 3)
+                    .padding(.leading, 2)
             } compactTrailing: {
-                // このままなら終わる時刻(長さの決まっていない予定・一時停止中は、勉強した時間)
-                if context.state.pausedElapsed == nil, let finish = context.state.finishAt {
-                    Text(ClockText.text(DayKey.minutesOfDay(finish))).monospacedDigit().foregroundStyle(tint(context.state))
-                } else {
-                    ElapsedText(state: context.state).monospacedDigit().frame(maxWidth: 56)
-                }
+                BigTime(face: face, isShort: true)
+                    .font(.system(size: 15, weight: .semibold).monospacedDigit())
             } minimal: {
-                Image(systemName: context.state.pausedElapsed == nil ? "timer" : "pause.fill")
-                    .foregroundStyle(tint(context.state))
+                ProgressRing(face: face, size: 20, line: 3)
             }
+            .keylineTint(face.isOver ? .appNow : .appLink)
         }
-    }
-
-    private func tint(_ state: StudyActivityAttributes.ContentState) -> Color {
-        state.pausedElapsed == nil ? .appDone : .appNow
     }
 }
 
-private struct IslandButton: View {
-    let text: String
+/// 表示に使う値(どの部品も、これを見て色と文字を決める)
+private struct Face {
+    let state: StudyActivityAttributes.ContentState
+    /// 予定の長さをすぎて、のびているか
+    let isOver: Bool
+
+    init(_ context: ActivityViewContext<StudyActivityAttributes>) {
+        state = context.state
+        let finish = context.state.finishAt
+        isOver = context.state.pausedElapsed == nil && finish != nil && (context.isStale || finish! <= Date())
+    }
+
+    var isPaused: Bool { state.pausedElapsed != nil }
+    /// 進み具合を出せる予定か(長さが決まっているか)
+    var range: ClosedRange<Date>? {
+        guard let end = state.finishAt, end > state.startedAt else { return nil }
+        return state.startedAt...end
+    }
+    var color: Color { isPaused ? Theme.secondary : (isOver ? .appNow : .appDone) }
+
+    /// 一時停止中の、のこりの秒数
+    var pausedRest: Double? {
+        guard let paused = state.pausedElapsed, let planned = state.plannedMinutes, planned > 0 else { return nil }
+        return Double(planned * 60) - paused
+    }
+
+    /// 題名の下の1行
+    var detail: String {
+        if isPaused { return "一時停止中" }
+        if isOver { return "予定の\(NowNext.durationText(state.plannedMinutes ?? 0))をこえました" }
+        if let finish = state.finishAt { return "\(ClockText.text(DayKey.minutesOfDay(finish))) まで" }
+        return StudyKind.isSleep(subject: state.subject, title: state.title) ? "睡眠中" : "勉強した時間"
+    }
+}
+
+/// 進み具合の輪。長さの決まっていない予定は時計、一時停止中は「‖」
+private struct ProgressRing: View {
+    let face: Face
+    let size: CGFloat
+    let line: CGFloat
 
     var body: some View {
+        Group {
+            if face.isPaused {
+                Image(systemName: "pause.fill").font(.system(size: size * 0.7)).foregroundStyle(Theme.secondary)
+            } else if face.isOver {
+                Circle().stroke(Color.appNow, lineWidth: line).padding(line / 2)
+            } else if let range = face.range {
+                ProgressView(timerInterval: range, countsDown: true) { EmptyView() } currentValueLabel: { EmptyView() }
+                    .progressViewStyle(.circular)
+                    .tint(.appLink)
+            } else {
+                Image(systemName: "stopwatch.fill").font(.system(size: size * 0.75)).foregroundStyle(Color.appDone)
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+/// のこりの時間(すぎたら「+3:12」)。長さの決まっていない予定は、勉強した時間
+private struct BigTime: View {
+    let face: Face
+    /// ダイナミックアイランドの小さい表示か(幅をせまく決める)
+    let isShort: Bool
+
+    var body: some View {
+        content
+            .foregroundStyle(isShort || face.isOver || face.isPaused ? face.color : Theme.text)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .multilineTextAlignment(.trailing)
+            .frame(width: isShort ? width : nil, alignment: .trailing)
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if let paused = face.state.pausedElapsed {
+            Text(face.pausedRest.map { ($0 < 0 ? "+" : "") + NowNext.clockText(abs($0)) } ?? NowNext.clockText(paused))
+        } else if let finish = face.state.finishAt {
+            // .timer は、その時刻まではのこりを、すぎたらのびた時間を数えてくれる
+            if face.isOver { Text("+\(Text(finish, style: .timer))") } else { Text(finish, style: .timer) }
+        } else {
+            Text(face.state.startedAt, style: .timer)
+        }
+    }
+
+    /// 自動で進む時間の文字は、幅を決めないと広がってしまう
+    private var width: CGFloat {
+        let seconds: Double
+        if let paused = face.state.pausedElapsed {
+            seconds = abs(face.pausedRest ?? paused)
+        } else {
+            seconds = abs((face.state.finishAt ?? face.state.startedAt).timeIntervalSinceNow)
+        }
+        return (seconds >= 3600 ? 60 : 44) + (face.isOver ? 9 : 0)
+    }
+}
+
+/// 「一時停止・おわる」。おわるを押すと「完了・記録だけ・キャンセル」に変わる
+private struct TimerButtons: View {
+    let state: StudyActivityAttributes.ContentState
+    let id: UUID
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if state.asksStop == true {
+                Button(intent: StopTimerIntent(itemId: id, markDone: true)) { label("完了", isMain: true) }
+                Button(intent: StopTimerIntent(itemId: id, markDone: false)) { label("記録だけ") }
+                Button(intent: AskStopTimerIntent(itemId: id, asks: false)) { label("キャンセル") }
+            } else {
+                Button(intent: ToggleTimerPauseIntent(itemId: id)) { label(state.pausedElapsed == nil ? "一時停止" : "再開") }
+                Button(intent: AskStopTimerIntent(itemId: id, asks: true)) { label("おわる", isMain: true) }
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func label(_ text: String, isMain: Bool = false) -> some View {
         Text(text)
-            .font(.system(size: 14, weight: .bold))
-            .foregroundStyle(Theme.text)
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(.white)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
             .frame(maxWidth: .infinity)
-            .frame(height: 38)
-            .background(Color(hex: 0x262626), in: RoundedRectangle(cornerRadius: 12))
+            .frame(height: 40)
+            .background(isMain ? Color.appBlue : Theme.raised, in: Capsule())
     }
 }
 
 private struct LiveActivityLockView: View {
-    let state: StudyActivityAttributes.ContentState
+    let face: Face
+    let itemId: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(state.title)
-                    .font(.system(size: 15, weight: .bold))
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                LogoMark(isSmall: true).frame(width: 28, height: 28)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(face.state.title).font(.system(size: 17, weight: .semibold)).lineLimit(1)
+                    Text(face.detail).font(.system(size: 13).monospacedDigit()).foregroundStyle(face.isOver ? Color.appNow : Theme.soft)
+                }
+                Spacer(minLength: 8)
+                BigTime(face: face, isShort: false)
+                    .font(.system(size: 22, weight: .bold).monospacedDigit())
+                    .frame(width: 104, alignment: .trailing)
+            }
+            VStack(spacing: 6) {
+                bar
+                HStack {
+                    Text(ClockText.text(DayKey.minutesOfDay(face.state.startedAt)))
+                    Spacer()
+                    if let end = face.state.dayEndAt {
+                        Text("\(ClockText.text(DayKey.minutesOfDay(end))) に終わる").fontWeight(.semibold).foregroundStyle(Color.appNow)
+                        Spacer()
+                    }
+                    if let finish = face.state.finishAt { Text(ClockText.text(DayKey.minutesOfDay(finish))) }
+                }
+                .font(.system(size: 12).monospacedDigit())
+                .foregroundStyle(Theme.soft)
+            }
+            if let title = face.state.nextTitle, let start = face.state.nextStart {
+                Text("つぎは \(ClockText.text(DayKey.minutesOfDay(start))) \(title)")
+                    .font(.system(size: 13, weight: face.isOver ? .semibold : .regular))
+                    .foregroundStyle(face.isOver ? Theme.text : Theme.secondary)
                     .lineLimit(1)
-                Spacer()
-                if state.pausedElapsed != nil {
-                    Text("一時停止中").font(.system(size: 12, weight: .bold)).foregroundStyle(Color.appNow)
-                } else if StudyKind.isSleep(subject: state.subject, title: state.title) {
-                    Text("睡眠中").font(.system(size: 12)).foregroundStyle(Theme.secondary)
-                } else {
-                    Text(state.subject).font(.system(size: 12)).foregroundStyle(Theme.secondary)
-                }
             }
-            ElapsedText(state: state)
-                .font(.system(size: 38, weight: .bold))
-                .monospacedDigit()
-                .lineLimit(1)
-            PlannedProgress(state: state)
-            HStack {
-                FinishText(state: state, prefix: "このままなら")
-                Spacer()
-                if let end = state.dayEndAt {
-                    Text("今日の終わり \(ClockText.text(DayKey.minutesOfDay(end)))")
-                }
-            }
-            .font(.system(size: 12).monospacedDigit())
-            .foregroundStyle(Theme.secondary)
-            NextLine(state: state)
         }
         .foregroundStyle(Theme.text)
     }
-}
 
-/// 経過時間。動いているときは自動で数え、一時停止中は止まった時間を出す
-private struct ElapsedText: View {
-    let state: StudyActivityAttributes.ContentState
-
-    var body: some View {
-        if let paused = state.pausedElapsed {
-            Text(NowNext.clockText(paused))
-        } else {
-            Text(state.startedAt, style: .timer)
-        }
-    }
-}
-
-/// 「このままなら 10:35」
-private struct FinishText: View {
-    let state: StudyActivityAttributes.ContentState
-    let prefix: String
-
-    var body: some View {
-        if state.pausedElapsed == nil, let finish = state.finishAt ?? state.plannedEnd {
-            Text("\(prefix) \(ClockText.text(DayKey.minutesOfDay(finish)))").monospacedDigit()
-        }
-    }
-}
-
-/// 「5分おくれ」
-private struct DelayText: View {
-    let state: StudyActivityAttributes.ContentState
-
-    var body: some View {
-        if let late = state.lateMinutes {
-            Text(late > 0 ? "\(NowNext.durationText(late))おくれ" : "予定どおり")
-                .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(Theme.lateColor(late))
-        } else {
-            Text(state.subject).font(.system(size: 13)).foregroundStyle(Theme.secondary).lineLimit(1)
-        }
-    }
-}
-
-/// 予定の長さまでの進み具合のバー
-private struct PlannedProgress: View {
-    let state: StudyActivityAttributes.ContentState
-
-    var body: some View {
-        if let paused = state.pausedElapsed {
-            if let planned = state.plannedMinutes, planned > 0 {
-                ThinBar(value: paused / Double(planned * 60), color: Theme.dim, track: Color(hex: 0x2C2D33))
+    @ViewBuilder
+    private var bar: some View {
+        if let paused = face.state.pausedElapsed {
+            if let planned = face.state.plannedMinutes, planned > 0 {
+                ThinBar(value: paused / Double(planned * 60), color: Theme.secondary)
             }
-        } else if let end = state.finishAt ?? state.plannedEnd, end > state.startedAt {
-            ProgressView(timerInterval: state.startedAt...end, countsDown: false) {
-                EmptyView()
-            } currentValueLabel: {
-                EmptyView()
-            }
-            .tint(.appBlue)
-        }
-    }
-}
-
-/// 「次 17:30 経済 ミクロ 演習」
-private struct NextLine: View {
-    let state: StudyActivityAttributes.ContentState
-
-    var body: some View {
-        if let title = state.nextTitle, let start = state.nextStart {
-            Text("次 \(ClockText.text(DayKey.minutesOfDay(start))) \(title)")
-                .font(.system(size: 12))
-                .foregroundStyle(Theme.secondary)
-                .lineLimit(1)
+        } else if face.isOver {
+            ThinBar(value: 1, color: .appNow)
+        } else if let range = face.range {
+            ProgressView(timerInterval: range, countsDown: false) { EmptyView() } currentValueLabel: { EmptyView() }
+                .tint(.appBlue)
         }
     }
 }

@@ -8,7 +8,7 @@ struct NowNextCard: View {
     /// タイマーが動いている予定(その予定には開始ボタンを出さない)
     var runningItemIds: Set<UUID> = []
     /// 「タイマー開始」が押されたとき
-    var onStartTimer: ((PlanItem) -> Void)? = nil
+    var onStartTimer: ((PlanItem, CGRect?) -> Void)? = nil
 
     var body: some View {
         // TimelineView は、決まったタイミングで中身を描き直してくれる部品。
@@ -23,12 +23,12 @@ struct NowNextCard: View {
                 // --- 今 ---
                 VStack(alignment: .leading, spacing: 4) {
                     Text("今")
-                        .font(.caption.bold())
+                        .font(.system(size: 13))
                         .foregroundStyle(.secondary)
                     if let current = state.current {
                         HStack(alignment: .firstTextBaseline) {
                             Text(current.title)
-                                .font(.system(size: 18, weight: .bold))
+                                .font(.system(size: 22, weight: .bold))
                             if current.done {
                                 Image(systemName: "checkmark.circle.fill")
                                     .foregroundStyle(.appDone)
@@ -38,24 +38,19 @@ struct NowNextCard: View {
                             .font(.subheadline.monospacedDigit())
                             .foregroundStyle(.secondary)
                         if !runningItemIds.contains(current.id), !current.done, let onStartTimer {
-                            Button {
-                                onStartTimer(current)
-                            } label: {
-                                Label("タイマー開始", systemImage: "play.fill")
-                            }
-                            .buttonStyle(PrimaryButtonStyle(height: 44))
-                            .padding(.top, 4)
+                            StartButton { onStartTimer(current, $0) }
+                                .padding(.top, 8)
                         }
                     } else if let event = currentEvent(at: context.date) {
                         // 予定が無い時間は、カレンダーの予定(例: 授業の「化学」)を出す
                         Label(event.title, systemImage: "calendar")
-                            .font(.system(size: 18, weight: .bold))
+                            .font(.system(size: 22, weight: .bold))
                         Text(eventDetail(event, now: context.date))
                             .font(.subheadline.monospacedDigit())
                             .foregroundStyle(.secondary)
                     } else {
                         Text("予定なし")
-                            .font(.system(size: 18, weight: .bold))
+                            .font(.system(size: 22, weight: .bold))
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -65,7 +60,7 @@ struct NowNextCard: View {
                 // --- 次 ---
                 VStack(alignment: .leading, spacing: 4) {
                     Label("次", systemImage: "arrow.right")
-                        .font(.caption.bold())
+                        .font(.system(size: 13))
                         .foregroundStyle(.secondary)
                     if let next = state.next {
                         Text(next.title)

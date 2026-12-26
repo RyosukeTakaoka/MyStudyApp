@@ -24,16 +24,11 @@ struct PauseReasonBar: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                 Spacer()
-                Button {
-                    onSkip()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.caption.weight(.semibold))
-                        .padding(4)
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-                .accessibilityLabel("選ばずに閉じる")
+                Button("選ばない", action: onSkip)
+                    .font(.footnote.weight(.semibold))
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Color.appDone)
+                    .frame(minHeight: 32)
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {

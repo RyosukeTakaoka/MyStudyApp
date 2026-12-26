@@ -107,7 +107,7 @@ struct LeaveSkipView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("やめる") { dismiss() }
+                    Button("キャンセル") { dismiss() }
                 }
             }
         }

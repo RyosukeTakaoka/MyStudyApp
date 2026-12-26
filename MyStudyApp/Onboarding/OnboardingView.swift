@@ -32,6 +32,7 @@ struct OnboardingView: View {
     /// 「あとでつなぐ」を選んだか
     @State private var skipsAI = false
     @State private var copied = false
+    @State private var asksSkip = false
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
     private var connector: ConnectorStore { .shared }
@@ -44,21 +45,35 @@ struct OnboardingView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 6) {
-                ForEach(Step.allCases, id: \.self) { item in
-                    Capsule().fill(item.rawValue <= step.rawValue ? Color.appNow : Theme.line).frame(height: 4)
-                }
-            }
-            .padding(.top, 14)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(step.rawValue + 1)つ目の画面、全部で\(Step.allCases.count)つ")
-            HStack {
+            HStack(spacing: 12) {
                 if step != .intro {
-                    Button("もどる", action: back).font(.system(size: 13)).foregroundStyle(Theme.secondary)
+                    Button(action: back) {
+                        Image(systemName: "chevron.left").font(.system(size: 17, weight: .semibold)).frame(width: 28, height: 44)
+                    }
+                    .foregroundStyle(Theme.soft)
+                    .accessibilityLabel("もどる")
                 }
+                HStack(spacing: 6) {
+                    ForEach(Step.allCases, id: \.self) { item in
+                        Circle().fill(item == step ? Color.appBlue : Theme.line).frame(width: 8, height: 8)
+                    }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(step.rawValue + 1)つ目の画面、全部で\(Step.allCases.count)つ")
                 Spacer()
+                Button("とばす") {
+                    if step == .intro { step = .goal } else { asksSkip = true }
+                }
+                .font(.system(size: 15)).foregroundStyle(Color.appDone).frame(minHeight: 44)
             }
-            .frame(height: 44)
+            .padding(.top, 8)
+            .padding(.bottom, 12)
+            .alert("はじめての設定をとばしますか?", isPresented: $asksSkip) {
+                Button("とばして始める", action: finish)
+                Button("キャンセル", role: .cancel) {}
+            } message: {
+                Text("AI とのつなぎ方や通知は、あとから「…」メニューの設定で決められます。")
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) { content }
                     .padding(.bottom, 20)
@@ -67,7 +82,7 @@ struct OnboardingView: View {
             .scrollBounceBehavior(.basedOnSize)
             VStack(spacing: 6) { buttons }.padding(.bottom, 12)
         }
-        .padding(.horizontal, 24)
+        .padding(.horizontal, 16)
         .frame(maxWidth: 560)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.bg.ignoresSafeArea())
@@ -98,10 +113,11 @@ struct OnboardingView: View {
     private var content: some View {
         switch step {
         case .intro:
-            Text("予定はAIが立てて、\nこのアプリで動かします。").headline(size: 28)
-            intro("ふだん使っているAI", "予定を立てる", "Claude や ChatGPT に「今日の予定を立てて」と頼むと、このアプリに届きます。", .appBlue)
-            intro("MyStudy", "実際を記録する", "タイマーで実際の時間を残し、ずれたら指でなぞって立て直します。", .appNow)
-            intro("ふだん使っているAI", "記録を読んで次を考える", "予定と実際のずれを読んで、明日の計画を直してくれます。", .appBlue)
+            Text("しくみ").headline(size: 34)
+            Text("予定はふだん使っているAIが立てて、このアプリは実際にかかった時間を残します。")
+                .font(.system(size: 17)).lineSpacing(4).foregroundStyle(Theme.soft)
+                .fixedSize(horizontal: false, vertical: true)
+            HowItWorksCard()
             Text("アプリの中にAIは入っていません。あなたのAIをそのまま使います。").note()
 
         case .goal:
@@ -176,15 +192,6 @@ struct OnboardingView: View {
         return "「MyStudy に、今日の残りの予定を立てて入れて。\(end)に終えたい。やることは、英語の長文・ゼミの資料・ジム・アプリ開発。」"
     }
 
-    private func intro(_ who: String, _ title: String, _ note: String, _ color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(who).font(.system(size: 12, weight: .bold)).foregroundStyle(color == .appBlue ? Theme.lightBlue : color)
-            Text(title).font(.system(size: 17, weight: .bold)).foregroundStyle(Theme.text)
-            Text(note).note()
-        }
-        .card()
-    }
-
     private func choice(_ title: String, _ note: String, isOn: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 5) {
@@ -207,7 +214,7 @@ struct OnboardingView: View {
     private var buttons: some View {
         switch step {
         case .intro:
-            Button("つぎへ") { step = .goal }.buttonStyle(PrimaryButtonStyle(height: 54))
+            Button("つぎへ") { step = .goal }.buttonStyle(PrimaryButtonStyle())
         case .goal:
             Button("つぎへ") {
                 // さわらなかった項目も、画面に出ている値で決める
@@ -218,15 +225,15 @@ struct OnboardingView: View {
                 }
                 step = .ai
             }
-            .buttonStyle(PrimaryButtonStyle(height: 54))
+            .buttonStyle(PrimaryButtonStyle())
         case .ai:
             Button(skipsAI ? "あとでつなぐ" : "\(aiName) でつなぐ") { step = skipsAI ? .features : .connect }
-                .buttonStyle(PrimaryButtonStyle(height: 54))
+                .buttonStyle(PrimaryButtonStyle())
         case .connect:
             Button(kind.openTitle) {
                 if let url = kind.settingsURL { openURL(url) } else { step = .ask }
             }
-            .buttonStyle(PrimaryButtonStyle(height: 54))
+            .buttonStyle(PrimaryButtonStyle())
             .disabled(connector.url == nil)
             Text("つないだら、ここに戻ってきてください").font(.system(size: 12)).foregroundStyle(Theme.secondary)
             quiet(connector.url == nil ? "あとでつなぐ" : "つなぎ終わった") { step = connector.url == nil ? .features : .ask }
@@ -236,24 +243,26 @@ struct OnboardingView: View {
                 copied = true
                 if let url = kind.chatURL { openURL(url) }
             }
-            .buttonStyle(PrimaryButtonStyle(height: 54))
+            .buttonStyle(PrimaryButtonStyle())
             quiet("あとで頼む") { step = .features }
         case .arrived:
-            Button("これで始める") { step = .features }.buttonStyle(PrimaryButtonStyle(height: 54))
+            Button("これで始める") { step = .features }.buttonStyle(PrimaryButtonStyle())
             if let url = kind.chatURL {
-                Button("\(aiName) で直す") { openURL(url) }.buttonStyle(OutlineButtonStyle(height: 50))
+                Button("\(aiName) で直す") { openURL(url) }.buttonStyle(OutlineButtonStyle())
             }
         case .features:
-            Button("はじめる") {
-                UserDefaults.standard.set(true, forKey: AppSettings.onboardedKey)
-                onFinish()
-            }
-            .buttonStyle(PrimaryButtonStyle(height: 54))
+            Button("はじめる", action: finish)
+            .buttonStyle(PrimaryButtonStyle())
         }
     }
 
     private func quiet(_ title: String, action: @escaping () -> Void) -> some View {
         Button(title, action: action).font(.system(size: 13)).foregroundStyle(Theme.secondary).frame(minHeight: 36)
+    }
+
+    private func finish() {
+        UserDefaults.standard.set(true, forKey: AppSettings.onboardedKey)
+        onFinish()
     }
 
     private func back() {

@@ -126,8 +126,9 @@ struct ConnectorSettingsView: View {
         .navigationTitle("AIをつなぐ")
         .navigationBarTitleDisplayMode(.inline)
         .task { await connector.refresh() }
-        .confirmationDialog("つながりを切りますか?", isPresented: $confirmsRevoke, titleVisibility: .visible) {
+        .alert("つながりを切りますか?", isPresented: $confirmsRevoke) {
             Button("切る", role: .destructive) { Task { await connector.revoke() } }
+            Button("キャンセル", role: .cancel) {}
         } message: {
             Text("いまのURLは使えなくなります。予定と記録は消えません。")
         }

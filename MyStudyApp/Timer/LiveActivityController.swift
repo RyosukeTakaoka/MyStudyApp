@@ -29,7 +29,7 @@ enum LiveActivityController {
         do {
             _ = try Activity.request(
                 attributes: attributes,
-                content: ActivityContent(state: state, staleDate: nil, relevanceScore: relevance(timer)),
+                content: ActivityContent(state: state, staleDate: staleDate(state), relevanceScore: relevance(timer)),
                 pushType: nil   // サーバーからの更新は使わない
             )
         } catch {
@@ -42,6 +42,7 @@ enum LiveActivityController {
         for activity in Activity<StudyActivityAttributes>.activities where activity.attributes.itemId == timer.itemId.uuidString {
             var state = activity.content.state
             state.startedAt = timer.displayStart
+            state.asksStop = nil
             state.pausedElapsed = timer.isPaused ? timer.priorSeconds + timer.accumulatedSeconds : nil
             // 再開したら、止まっていた分だけ終わりの時刻をうしろにずらす
             if !timer.isPaused, let planned = state.plannedMinutes, let old = state.finishAt {
@@ -52,9 +53,16 @@ enum LiveActivityController {
                 state.lateMinutes = state.lateMinutes.map { $0 + Int((delay / 60).rounded()) }
             }
             Task {
-                await activity.update(ActivityContent(state: state, staleDate: nil, relevanceScore: relevance(timer)))
+                await activity.update(ActivityContent(state: state, staleDate: staleDate(state), relevanceScore: relevance(timer)))
             }
         }
+    }
+
+    /// 予定の長さが終わる時刻。この時刻がすぎると、iPhone が表示を描き直してくれるので、
+    /// アプリが閉じていても「のびています」のオレンジに変えられる
+    private static func staleDate(_ state: StudyActivityAttributes.ContentState) -> Date? {
+        guard state.pausedElapsed == nil, let finish = state.finishAt, finish > Date() else { return nil }
+        return finish
     }
 
     /// 表示の大事さ。タイマーが2つ以上あるとき、iPhone はこの数が大きいものをダイナミックアイランドに出す。

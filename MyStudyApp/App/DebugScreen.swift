@@ -17,13 +17,21 @@ struct DebugScreen: View {
     }
 
     var body: some View {
+        page.onAppear { OpenMotion.shared.finishLogo() }
+    }
+
+    @ViewBuilder
+    private var page: some View {
         switch name {
         case "login": LoginView(auth: auth) {}
         case "calendar": GuestTabView(auth: auth, session: Self.guest) {}
         case "month": GuestTabView(auth: auth, session: Self.guest, showsMonth: true) {}
         case "day": GuestTabView(auth: auth, session: Self.guest, tab: .day) {}
         case "plans": GuestTabView(auth: auth, session: Self.guest, tab: .plans) {}
-        case "summary": DaySummaryView(store: store, timer: timer)
+        case "logo": LogoReveal {}
+        case "focustimer": TimerFocusView(hub: Self.guest.hub, launch: TimerLaunch(itemId: timer.timers.first?.itemId ?? UUID(),
+                                                                                  from: CGRect(x: 16, y: 520, width: 361, height: 50)))
+        case "summary": DaySummaryView(store: store, timer: timer) {}
         case "timers": TimersScreen(store: store, timer: timer, onTogglePause: { _ in }, onStop: { _, _ in }, onStart: { _ in })
         case "tomorrow": DayEndEditor(dayKey: DayKey.adding(1, to: DayKey.today()))
         case "ring":

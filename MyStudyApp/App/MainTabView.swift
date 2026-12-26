@@ -47,7 +47,7 @@ struct MainTabView: View {
 
     var body: some View {
         TabView(selection: $tab) {
-            DayScreen(auth: auth, hub: hub, planStore: planStore, ankiStore: ankiStore, isVisible: tab == .day,
+            DayScreen(auth: auth, hub: hub, planStore: planStore, ankiStore: ankiStore,
                       onOpenMonth: openMonth, onOpenWeek: { tab = .plans })
                 .appTab(.day)
             CalendarTab(hub: hub, planStore: planStore, ankiStore: ankiStore, isActive: tab == .calendar, showsMonth: $showsMonth)
@@ -67,6 +67,7 @@ struct MainTabView: View {
         }
         // Anki タブを開いている時間を数える(タブを切りかえた・開いたデッキが変わった・アプリを閉じた で区切る)
         .onChange(of: tab) { _, newTab in
+            OpenMotion.shared.currentTab = newTab
             updateAnkiRecording(tab: newTab)
             updateAnkiPlans()
         }
