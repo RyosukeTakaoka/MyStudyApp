@@ -8,6 +8,8 @@ struct MyStudyAppApp: App {
     init() {
         // 自動タイマーはオフ・予定の時間は自動で集中モード、に1回だけ切りかえる(ユーザーの希望)
         AppSettings.applyFocusAutoDefaultsOnce()
+        // 前の版の起動画面(白)が残っていたら消す
+        LaunchImageCache.clearOncePerBuild()
 
         // 家の円の見張りを始め、アラームを予約し直す
         // (アプリが閉じていて、円の出入りで裏で起こされたときも、ここから始まる)
