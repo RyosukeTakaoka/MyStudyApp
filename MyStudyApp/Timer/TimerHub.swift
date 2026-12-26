@@ -60,16 +60,19 @@ final class TimerHub {
         if timer.timer(for: item.id) == nil {
             UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
             startTimer(for: item, isAuto: false)
+            // 始めたところだけを見せて、自分で閉じる
+            open(item.id, from: frame, closesItself: true)
+        } else {
+            open(item.id, from: frame)
         }
-        open(item.id, from: frame)
     }
 
-    /// 動いているタイマーの画面を開く
-    func open(_ itemId: UUID, from frame: CGRect? = nil) {
+    /// 動いているタイマーの画面を開く。closesItself: 少し見せたら、自分で閉じる
+    func open(_ itemId: UUID, from frame: CGRect? = nil, closesItself: Bool = false) {
         // 下からせり上がる標準の動きは使わない(画面のほうで、ふわっと出す)
         var transaction = Transaction()
         transaction.disablesAnimations = true
-        withTransaction(transaction) { openTimer = TimerLaunch(itemId: itemId, from: frame) }
+        withTransaction(transaction) { openTimer = TimerLaunch(itemId: itemId, from: frame, closesItself: closesItself) }
     }
 
     /// ウィジェットに渡すデータが変わったら、共有フォルダに書き出す
@@ -374,5 +377,7 @@ struct TimerLaunch: Identifiable, Equatable {
     let itemId: UUID
     /// 画面の中での、押したボタンの場所(nil なら、しずくの動きは出さない)
     var from: CGRect?
+    /// 始めたときに出した画面か(少し見せたら、自分で閉じる。画面をさわったら、開いたままにする)
+    var closesItself = false
     var id: UUID { itemId }
 }

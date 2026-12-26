@@ -2,7 +2,8 @@ import SwiftUI
 import UIKit
 
 /// 大きなタイマーの画面。「はじめる」を押すと、ボタンが青いしずくになって
-/// ダイナミックアイランドへ飛び、経過した時間が広がる(約1秒)
+/// ダイナミックアイランドへ飛び、経過した時間が広がる(約1秒)。
+/// 始めたときに出したものは、少し見せたら自分で閉じる。そのあいだに画面をさわったら、開いたままにする
 struct TimerFocusView: View {
     let hub: TimerHub
     let launch: TimerLaunch
@@ -14,6 +15,8 @@ struct TimerFocusView: View {
     @State private var shown = false
     @State private var ringShown = false
     @State private var background = false
+    /// 画面をさわったか(さわったら、自分では閉じない)
+    @State private var isTouched = false
 
     private var running: RunningTimer? { hub.timer.timer(for: launch.itemId) }
 
@@ -39,7 +42,13 @@ struct TimerFocusView: View {
         .statusBarHidden(UIDevice.current.userInterfaceIdiom == .phone)
         .presentationBackground(.clear)
         .overlay(alignment: .bottom) { PauseReasonOverlay(hub: hub) }
-        .task { await play() }
+        .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in
+            if !isTouched { isTouched = true }
+        })
+        .task {
+            await play()
+            await closeByItself()
+        }
         // ほかの端末やウィジェットで終わったら、閉じる
         .onChange(of: running == nil) { _, ended in
             if ended { close() }
@@ -226,6 +235,15 @@ struct TimerFocusView: View {
         try? await Task.sleep(for: .milliseconds(180))
         ringShown = true
         dropStart = nil
+    }
+
+    /// 始めたときに出した画面は、輪が伸びるのを見せてから閉じる
+    private func closeByItself() async {
+        // 読み上げ(VoiceOver)を使っているときは、読む前に消えないように、開いたままにする
+        guard launch.closesItself, !UIAccessibility.isVoiceOverRunning else { return }
+        try? await Task.sleep(for: .seconds(2))
+        guard !Task.isCancelled, !isTouched, hub.openTimer == launch else { return }
+        close()
     }
 
     private func close() {
