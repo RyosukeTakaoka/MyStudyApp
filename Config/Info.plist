@@ -29,6 +29,12 @@
 	<array>
 		<string>audio</string>
 	</array>
+	<!-- 起動画面(アプリの準備ができるまで iPhone が出す画面)の色。アイコン・ロゴの動きと同じ黒 -->
+	<key>UILaunchScreen</key>
+	<dict>
+		<key>UIColorName</key>
+		<string>LaunchBackground</string>
+	</dict>
 	<!-- 「特別な暗号は使っていません」という申告。TestFlight に上げるたびに質問されるのを省く -->
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
