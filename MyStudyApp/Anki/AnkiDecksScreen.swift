@@ -15,6 +15,7 @@ struct AnkiDecksScreen: View {
                     deckList
                 } else if store.isSyncing {
                     ProgressView("読みこみ中…")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     ContentUnavailableView {
                         Label("Anki のデータがまだありません", systemImage: "rectangle.on.rectangle.angled")
