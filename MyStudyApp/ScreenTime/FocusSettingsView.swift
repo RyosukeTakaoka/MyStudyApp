@@ -30,7 +30,7 @@ struct FocusSettingsView: View {
                         FocusStrip(items: items, isOn: autoBlocks)
                         VStack(alignment: .leading, spacing: 12) {
                             VStack(alignment: .leading, spacing: 5) {
-                                ValueRow(title: "予定ブロックの時間", value: autoBlocks ? "オン" : "オフ", valueColor: autoBlocks ? .appGreen : Theme.secondary)
+                                ValueRow(title: "予定ブロックの時間", value: autoBlocks ? "オン" : "オフ", valueColor: autoBlocks ? .appDone : Theme.secondary)
                                 Text("15分未満の予定は対象外です。チェックを付けると、その予定の集中モードは終わります。").note()
                             }
                             ValueRow(title: "使ってよいアプリ", value: "\(screenTime.allowedAppCount)個")
@@ -45,7 +45,7 @@ struct FocusSettingsView: View {
                 Section("1. スクリーンタイムの許可") {
                     if screenTime.isAuthorized {
                         Label("許可されています", systemImage: "checkmark.circle.fill")
-                            .foregroundStyle(.appGreen)
+                            .foregroundStyle(.appDone)
                     } else {
                         Button("スクリーンタイムの使用を許可する") {
                             Task { await screenTime.requestAuthorization() }
@@ -212,7 +212,7 @@ struct FocusSettingsView: View {
             if let pending = screenTime.pendingDailyLimit(id: rule.id) {
                 Text(Self.pendingText(pending, current: rule))
                     .font(.caption)
-                    .foregroundStyle(.appYellow)
+                    .foregroundStyle(.appNow)
             }
             if DailyLimitStore.isEmptySelection(selection) {
                 Text("アプリやサイトがまだ選ばれていないので、数えていません")
@@ -346,7 +346,7 @@ struct FocusStrip: View {
                     TimelineView(.everyMinute) { context in
                         let now = Double(DayKey.minutesOfDay(context.date) - first)
                         if now >= 0, now <= length {
-                            Rectangle().fill(Color.appRed).frame(width: 2)
+                            Rectangle().fill(Color.appNow).frame(width: 2)
                                 .offset(x: geometry.size.width * now / length)
                         }
                     }
@@ -380,12 +380,12 @@ struct FocusNowView: View {
     var body: some View {
         VStack(spacing: 18) {
             Spacer()
-            Text("集中モード中").font(.system(size: 13, weight: .bold)).foregroundStyle(Color.appYellow)
+            Text("集中モード中").font(.system(size: 13, weight: .bold)).foregroundStyle(Color.appNow)
             Text(item.map { "いまは\($0.displaySubject)の時間です" } ?? "いまは集中する時間です")
-                .font(.system(size: 26, weight: .black)).multilineTextAlignment(.center).foregroundStyle(Theme.text)
+                .font(.system(size: 26, weight: .bold)).multilineTextAlignment(.center).foregroundStyle(Theme.text)
             if let until = screenTime.activeUntil {
                 Text("\(ClockText.text(DayKey.minutesOfDay(until))) まで")
-                    .font(.system(size: 44, weight: .heavy)).monospacedDigit().foregroundStyle(Theme.text)
+                    .font(.system(size: 44, weight: .bold)).monospacedDigit().foregroundStyle(Theme.text)
             }
             Text("使ってよいアプリのほかは、予定が終わると自動で開けるようになります。")
                 .font(.system(size: 13)).lineSpacing(5).multilineTextAlignment(.center).foregroundStyle(Theme.secondary)

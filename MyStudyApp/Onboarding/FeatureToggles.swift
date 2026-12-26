@@ -49,7 +49,7 @@ struct FeatureToggles: View {
             }
             // 許可の確認と書き出しは、「今日」の画面がする
             row("カレンダー", "予定をiPhoneのカレンダーにも入れます。", isOn: $calendar)
-            if let message { Text(message).font(.system(size: 12)).foregroundStyle(Color.appYellow) }
+            if let message { Text(message).font(.system(size: 12)).foregroundStyle(Color.appNow) }
         }
         .disabled(isGuest)
     }
@@ -61,7 +61,7 @@ struct FeatureToggles: View {
                 Text(note).note()
             }
         }
-        .tint(.appGreen)
+        .tint(.appBlue)
         .card()
     }
 }

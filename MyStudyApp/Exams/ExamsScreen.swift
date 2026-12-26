@@ -1,9 +1,11 @@
 import Charts
 import SwiftUI
 
-// 「答練」タブ: 上の切りかえで「これから」と「終わった」(点数の推移のグラフ・成績と振り返り)を分けて出す。
+// 「答練・資料」タブの、答練のほう: 上の切りかえで「これから」と「終わった」(点数の推移のグラフ・成績と振り返り)を分けて出す。
 struct ExamsScreen: View {
     let store: ExamStore
+    /// 上の「答練 | 資料」の切りかえ
+    @Binding var page: ShelfPage
     @State private var editing: ExamResult?
     @State private var showsAdd = false
     /// 「これから」と「終わった」のどちらを出すか
@@ -91,10 +93,12 @@ struct ExamsScreen: View {
             }
             .themedList()
             .navigationTitle("答練")
+            .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: UUID.self) { id in
                 ExamDetailScreen(store: store, examId: id)
             }
             .toolbar {
+                ShelfPicker(page: $page)
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         showsAdd = true
@@ -138,7 +142,7 @@ private struct UpcomingRow: View {
             if let days = daysUntil {
                 Text(days == 0 ? "今日" : "あと\(days)日")
                     .font(.caption.bold().monospacedDigit())
-                    .foregroundStyle(days <= 3 ? Color.appYellow : Color.secondary)
+                    .foregroundStyle(days <= 3 ? Color.appNow : Color.secondary)
             }
         }
     }
@@ -169,12 +173,12 @@ private struct ExamRow: View {
             } else {
                 Label("点数まだ(開いて「直す」で入れる)", systemImage: "exclamationmark.circle")
                     .font(.caption)
-                    .foregroundStyle(.appYellow)
+                    .foregroundStyle(.appNow)
             }
             if let missed = exam.missedPoints, !missed.isEmpty {
                 Text("論点漏れ: \(missed)")
                     .font(.caption)
-                    .foregroundStyle(.appYellow)
+                    .foregroundStyle(.appNow)
                     .lineLimit(2)
             }
         }
@@ -227,9 +231,9 @@ struct ExamDetailScreen: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                textSection("良かった点", exam.goodPoints, color: .appGreen)
-                textSection("論点漏れ・できなかった点", exam.missedPoints, color: .appYellow)
-                textSection("次にやること", exam.nextActions, color: .appBlue)
+                textSection("良かった点", exam.goodPoints, color: .appDone)
+                textSection("論点漏れ・できなかった点", exam.missedPoints, color: .appNow)
+                textSection("次にやること", exam.nextActions, color: .appLink)
                 textSection("メモ", exam.note, color: .secondary)
                 Section {
                     Button("この答練を消す", role: .destructive) { confirmsDelete = true }

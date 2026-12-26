@@ -34,7 +34,7 @@ struct WeekPaceView: View {
                     HStack(spacing: 16) {
                         Text("点線 予定").foregroundStyle(Theme.secondary)
                         Text("青 実際").foregroundStyle(Theme.lightBlue)
-                        if isThisWeek { Text("黄 今日").foregroundStyle(Color.appYellow) }
+                        if isThisWeek { Text("黄 今日").foregroundStyle(Color.appNow) }
                     }
                     .font(.system(size: 12))
                     VStack(spacing: 10) {
@@ -71,7 +71,7 @@ struct WeekPaceView: View {
     private func title(_ pace: WeekPace) -> some View {
         if let percent = pace.percent {
             (Text(isThisWeek ? "今週は予定の\n" : "この週は予定の\n")
-                + Text("\(percent)%").foregroundStyle(percent >= 80 ? Color.appGreen : (percent >= 50 ? Color.appYellow : Color.appRed))
+                + Text("\(percent)%").foregroundStyle(percent >= 80 ? Color.appDone : (percent >= 50 ? Color.appNow : Color.appRed))
                 + Text(isThisWeek ? "を実際にできています" : "を実際にできました")).headline()
         } else if pace.planned > 0 {
             Text("予定は\(hoursText(pace.planned))です").headline()
@@ -162,7 +162,7 @@ struct MonthPaceView: View {
         if planned == 0 {
             Text("この月の予定は\nまだありません").headline()
         } else if isThisMonth, let finish = pace.finish {
-            (Text("このペースなら\n") + Text(DayKey.monthDayText(finish)).foregroundStyle(pace.lateDays > 0 ? Color.appYellow : Color.appGreen)
+            (Text("このペースなら\n") + Text(DayKey.monthDayText(finish)).foregroundStyle(pace.lateDays > 0 ? Color.appNow : Color.appDone)
                 + Text("に終わります")).headline()
             Text(pace.lateDays > 0
                  ? "予定していたのは\(DayKey.monthDayText(pace.last))です。\(pace.lateDays)日おくれています。"
@@ -209,7 +209,7 @@ struct MonthPaceView: View {
                 Text("間に合わせるには").font(.system(size: 13)).foregroundStyle(Theme.secondary)
                 HStack(alignment: .firstTextBaseline) {
                     Text("1日あたり").font(.system(size: 14, weight: .bold))
-                    Text("+\(pace.extraPerDay)分").font(.system(size: 26, weight: .heavy)).foregroundStyle(Color.appYellow)
+                    Text("+\(pace.extraPerDay)分").font(.system(size: 26, weight: .bold)).foregroundStyle(Color.appNow)
                     Text("ふやす").font(.system(size: 14, weight: .bold))
                 }
                 if let cut = pace.cut {

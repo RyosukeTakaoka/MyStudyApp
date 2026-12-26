@@ -28,14 +28,14 @@ struct DayHero: View {
                     Button(action: onOpenGoal) {
                         VStack(alignment: .leading, spacing: 8) {
                             Text(ClockText.text(end))
-                                .font(.system(size: 60, weight: .heavy))
+                                .font(.system(size: 60, weight: .bold))
                                 .tracking(-2)
                                 .monospacedDigit()
                                 .foregroundStyle(Theme.text)
                                 .minimumScaleFactor(0.6)
                                 .lineLimit(1)
                             if let late = pace.lateMinutes {
-                                Pill(text: ClockText.lateText(late), color: late <= 0 ? .appGreen : (late <= 15 ? .appYellow : .appRed))
+                                Pill(text: ClockText.lateText(late), color: late <= 0 ? .appDone : (late <= 15 ? .appNow : .appRed))
                             }
                         }
                         .contentShape(Rectangle())

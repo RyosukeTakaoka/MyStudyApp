@@ -53,7 +53,7 @@ struct AnkiAwayLiveActivity: Widget {
 
 private enum AwayStyle {
     static func color(_ state: AnkiAwayActivityAttributes.ContentState) -> Color {
-        state.awayStart == nil ? .appGreen : .appYellow
+        state.awayStart == nil ? .appDone : .appNow
     }
 
     static func icon(_ state: AnkiAwayActivityAttributes.ContentState) -> String {

@@ -1,8 +1,10 @@
 import SwiftUI
 import UIKit
 
-// 「資料」タブ: Claude が書いた読み物(ルール・方針・答練の振り返りなど)の一覧。
+// 「答練・資料」タブの、資料のほう: Claude が書いた読み物(ルール・方針・答練の振り返りなど)の一覧。
 struct NotesScreen: View {
+    /// 上の「答練 | 資料」の切りかえ
+    @Binding var page: ShelfPage
     @State private var store = NotesStore()
     @State private var searchText = ""
     @Environment(\.scenePhase) private var scenePhase
@@ -77,6 +79,8 @@ struct NotesScreen: View {
         list
             .themedList()
             .navigationTitle("資料")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ShelfPicker(page: $page) }
             // 題名と本文から探せる
             .searchable(text: $searchText, prompt: "資料を検索")
             .refreshable { await store.sync() }
@@ -108,14 +112,14 @@ private struct NoteRow: View {
             if note.pinned {
                 Image(systemName: "pin.fill")
                     .font(.caption)
-                    .foregroundStyle(.appYellow)
+                    .foregroundStyle(.appNow)
             }
             Text(note.title)
             Spacer()
             if progress.total > 0 {
                 Text("\(progress.done)/\(progress.total)")
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(progress.done == progress.total ? Color.appGreen : Color.secondary)
+                    .foregroundStyle(progress.done == progress.total ? Color.appDone : Color.secondary)
             }
         }
     }

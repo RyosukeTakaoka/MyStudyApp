@@ -30,7 +30,7 @@ struct StudyLiveActivity: Widget {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack(alignment: .lastTextBaseline) {
                             ElapsedText(state: context.state)
-                                .font(.system(size: 38, weight: .heavy))
+                                .font(.system(size: 38, weight: .bold))
                                 .monospacedDigit()
                                 .lineLimit(1)
                             Spacer()
@@ -70,7 +70,7 @@ struct StudyLiveActivity: Widget {
     }
 
     private func tint(_ state: StudyActivityAttributes.ContentState) -> Color {
-        state.pausedElapsed == nil ? .appGreen : .appYellow
+        state.pausedElapsed == nil ? .appDone : .appNow
     }
 }
 
@@ -98,7 +98,7 @@ private struct LiveActivityLockView: View {
                     .lineLimit(1)
                 Spacer()
                 if state.pausedElapsed != nil {
-                    Text("一時停止中").font(.system(size: 12, weight: .bold)).foregroundStyle(Color.appYellow)
+                    Text("一時停止中").font(.system(size: 12, weight: .bold)).foregroundStyle(Color.appNow)
                 } else if StudyKind.isSleep(subject: state.subject, title: state.title) {
                     Text("睡眠中").font(.system(size: 12)).foregroundStyle(Theme.secondary)
                 } else {
@@ -106,7 +106,7 @@ private struct LiveActivityLockView: View {
                 }
             }
             ElapsedText(state: state)
-                .font(.system(size: 38, weight: .heavy))
+                .font(.system(size: 38, weight: .bold))
                 .monospacedDigit()
                 .lineLimit(1)
             PlannedProgress(state: state)

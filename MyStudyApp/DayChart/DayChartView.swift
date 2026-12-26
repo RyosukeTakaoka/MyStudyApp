@@ -114,7 +114,7 @@ struct DayChartSection: View {
                 Spacer()
                 Text(seconds < 60 ? "1分未満" : NowNext.durationText(Int(seconds / 60)))
                     .font(.subheadline.monospacedDigit())
-                    .foregroundStyle(Color.appYellow)
+                    .foregroundStyle(Color.appNow)
             }
         }
     }
@@ -136,7 +136,7 @@ struct DayChartSection: View {
                         .font(.subheadline.monospacedDigit())
                 }
                 ProgressView(value: Double(stats.activeMinutes), total: Double(max(stats.plannedMinutes, 1)))
-                    .tint(.appGreen)
+                    .tint(.appBlue)
                 HStack {
                     Label("離れていた分(3分以上の空白)", systemImage: "figure.walk")
                         .font(.subheadline)
@@ -458,7 +458,7 @@ struct DayRingChart: View {
                             path.move(to: layout.point(radius: planInner * 0.8, minute: minute))
                             path.addLine(to: layout.point(radius: outer + 5 * ts, minute: minute))
                         }
-                        .stroke(Color.appRed, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                        .stroke(Color.appNow, style: StrokeStyle(lineWidth: 2, lineCap: .round))
                     }
                 }
 
@@ -548,7 +548,7 @@ struct DayRingLegend: View {
         HStack(spacing: 18) {
             Text("外 実際").foregroundStyle(Theme.lightBlue)
             Text("内 予定").foregroundStyle(Theme.secondary)
-            Text("線 いま").foregroundStyle(Color.appRed)
+            Text("線 いま").foregroundStyle(Color.appNow)
         }
         .font(.system(size: 12))
         .frame(maxWidth: .infinity)

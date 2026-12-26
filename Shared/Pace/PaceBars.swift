@@ -18,13 +18,13 @@ struct PaceBars: View {
                                 .strokeBorder(Theme.dim, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
                                 .frame(width: 14, height: day.planned > 0 ? max(6, area * Double(day.planned) / top) : 0)
                             RoundedRectangle(cornerRadius: 5)
-                                .fill(day.dayKey == today ? Color.appYellow : Color.appBlue)
+                                .fill(day.dayKey == today ? Color.appNow : Color.appBlue)
                                 .frame(width: 14, height: day.actual > 0 ? max(4, area * Double(day.actual) / top) : 0)
                         }
                         .frame(height: area, alignment: .bottom)
                         Text(Self.weekdays[index])
                             .font(.system(size: 11, weight: day.dayKey == today ? .bold : .regular))
-                            .foregroundStyle(day.dayKey == today ? Color.appYellow : Theme.secondary)
+                            .foregroundStyle(day.dayKey == today ? Color.appNow : Theme.secondary)
                             .frame(height: 16)
                     }
                     .frame(maxWidth: .infinity)

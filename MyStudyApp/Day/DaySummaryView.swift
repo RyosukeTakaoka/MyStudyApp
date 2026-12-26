@@ -77,7 +77,7 @@ struct DaySummaryView: View {
     private func endCard(_ title: String, _ minutes: Int?, color: Color) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title).font(.system(size: 12)).foregroundStyle(Theme.secondary)
-            Text(minutes.map(ClockText.text) ?? "—").font(.system(size: 30, weight: .heavy)).monospacedDigit().foregroundStyle(color)
+            Text(minutes.map(ClockText.text) ?? "—").font(.system(size: 30, weight: .bold)).monospacedDigit().foregroundStyle(color)
         }
         .card()
     }
@@ -88,8 +88,8 @@ struct DaySummaryView: View {
     }
 
     private func color(_ line: DayResult.Line) -> Color {
-        guard let difference = line.difference else { return line.done ? .appGreen : Theme.secondary }
-        return difference > 0 ? .appYellow : .appGreen
+        guard let difference = line.difference else { return line.done ? .appDone : Theme.secondary }
+        return difference > 0 ? .appNow : .appDone
     }
 }
 
@@ -104,9 +104,9 @@ struct TimeStepper: View {
             button("minus", "\(step)分早くする") { onChange(max(12 * 60, minutes - step)) }
             Spacer()
             Text(ClockText.text(minutes))
-                .font(.system(size: 52, weight: .heavy))
+                .font(.system(size: 52, weight: .bold))
                 .monospacedDigit()
-                .foregroundStyle(Color.appYellow)
+                .foregroundStyle(Color.appNow)
                 .contentTransition(.numericText())
             Spacer()
             button("plus", "\(step)分おそくする") { onChange(min(24 * 60, minutes + step)) }

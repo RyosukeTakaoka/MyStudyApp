@@ -53,7 +53,7 @@ struct ItemRow: View {
             // チェックの丸
             Image(systemName: item.done ? "checkmark.circle.fill" : "circle")
                 .font(.title2)
-                .foregroundStyle(item.done ? Color.appGreen : Color.secondary)
+                .foregroundStyle(item.done ? Color.appDone : Color.secondary)
 
             VStack(alignment: .leading, spacing: 3) {
                 if let time = item.timeRangeText {
@@ -64,7 +64,7 @@ struct ItemRow: View {
                 Text(item.title)
                     .font(.system(size: 15, weight: .bold))
                     .strikethrough(item.done)
-                    .foregroundStyle(item.done ? Theme.secondary : (isTimerRunning ? Color.appYellow : Theme.text))
+                    .foregroundStyle(item.done ? Theme.secondary : (isTimerRunning ? Color.appNow : Theme.text))
                 if let note = item.note, !note.isEmpty {
                     Text(note)
                         .font(.footnote)
@@ -102,7 +102,7 @@ struct ItemRow: View {
                     if isTimerRunning {
                         Image(systemName: "timer")
                             .font(.caption)
-                            .foregroundStyle(.appGreen)
+                            .foregroundStyle(.appDone)
                             .accessibilityLabel("タイマー中")
                     }
                     SubjectTag(subject: item.displaySubject)

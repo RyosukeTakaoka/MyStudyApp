@@ -46,7 +46,7 @@ struct OnboardingView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
                 ForEach(Step.allCases, id: \.self) { item in
-                    Capsule().fill(item.rawValue <= step.rawValue ? Color.appYellow : Theme.line).frame(height: 4)
+                    Capsule().fill(item.rawValue <= step.rawValue ? Color.appNow : Theme.line).frame(height: 4)
                 }
             }
             .padding(.top, 14)
@@ -100,7 +100,7 @@ struct OnboardingView: View {
         case .intro:
             Text("予定はAIが立てて、\nこのアプリで動かします。").headline(size: 28)
             intro("ふだん使っているAI", "予定を立てる", "Claude や ChatGPT に「今日の予定を立てて」と頼むと、このアプリに届きます。", .appBlue)
-            intro("MyStudy", "実際を記録する", "タイマーで実際の時間を残し、ずれたら指でなぞって立て直します。", .appYellow)
+            intro("MyStudy", "実際を記録する", "タイマーで実際の時間を残し、ずれたら指でなぞって立て直します。", .appNow)
             intro("ふだん使っているAI", "記録を読んで次を考える", "予定と実際のずれを読んで、明日の計画を直してくれます。", .appBlue)
             Text("アプリの中にAIは入っていません。あなたのAIをそのまま使います。").note()
 
@@ -127,7 +127,7 @@ struct OnboardingView: View {
 
         case .ask:
             if connector.isConnected {
-                Text("\(aiName) とつながりました").font(.system(size: 13, weight: .bold)).foregroundStyle(Color.appGreen)
+                Text("\(aiName) とつながりました").font(.system(size: 13, weight: .bold)).foregroundStyle(Color.appDone)
             }
             Text("\(aiName) に、\n最初の予定を頼みましょう").headline(size: 28)
             VStack(alignment: .leading, spacing: 12) {
@@ -141,15 +141,15 @@ struct OnboardingView: View {
                     UIPasteboard.general.string = prompt
                     copied = true
                 }
-                .buttonStyle(OutlineButtonStyle(height: 44, color: .appYellow))
+                .buttonStyle(OutlineButtonStyle(height: 44, color: .appDone))
             }
             .card()
             Text("やることは自分の言葉に変えて大丈夫です。予定が届くと、つぎの画面に進みます。").note()
 
         case .arrived:
-            Text("\(aiName) から予定が届きました").font(.system(size: 13, weight: .bold)).foregroundStyle(Color.appGreen)
+            Text("\(aiName) から予定が届きました").font(.system(size: 13, weight: .bold)).foregroundStyle(Color.appDone)
             if let end = todayPlan.map(\.plannedEnd).max() {
-                (Text("今日は ") + Text(ClockText.text(end)).foregroundStyle(Color.appYellow) + Text(" に\n終わる予定です")).headline(size: 28)
+                (Text("今日は ") + Text(ClockText.text(end)).foregroundStyle(Color.appNow) + Text(" に\n終わる予定です")).headline(size: 28)
             }
             VStack(spacing: 8) {
                 ForEach(todayPlan) { entry in
@@ -179,7 +179,7 @@ struct OnboardingView: View {
     private func intro(_ who: String, _ title: String, _ note: String, _ color: Color) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(who).font(.system(size: 12, weight: .bold)).foregroundStyle(color == .appBlue ? Theme.lightBlue : color)
-            Text(title).font(.system(size: 17, weight: .heavy)).foregroundStyle(Theme.text)
+            Text(title).font(.system(size: 17, weight: .bold)).foregroundStyle(Theme.text)
             Text(note).note()
         }
         .card()
@@ -188,13 +188,13 @@ struct OnboardingView: View {
     private func choice(_ title: String, _ note: String, isOn: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 5) {
-                Text(title).font(.system(size: 16, weight: .heavy)).foregroundStyle(Theme.text)
+                Text(title).font(.system(size: 16, weight: .bold)).foregroundStyle(Theme.text)
                 Text(note).font(.system(size: 13)).foregroundStyle(Theme.secondary)
             }
             .card()
             .overlay {
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(isOn ? Color.appYellow : Color.clear, lineWidth: 2)
+                    .strokeBorder(isOn ? Color.appLink : Color.clear, lineWidth: 2)
             }
         }
         .buttonStyle(.plain)

@@ -12,7 +12,7 @@ struct LoginView: View {
             Spacer()
             PlanMark()
             Text("MyStudy")
-                .font(.system(size: 44, weight: .black))
+                .font(.system(size: 44, weight: .bold))
                 .tracking(-1)
                 .foregroundStyle(Theme.text)
             Text("予定と実際を、1日ずつ。")
@@ -51,7 +51,7 @@ private struct PlanMark: View {
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             column([(54, nil), (34, nil), (72, nil)])
-            column([(62, .appBlue), (30, .appGreen), (76, .appYellow)]).padding(.top, 8)
+            column([(62, .appBlue), (30, .appDone), (76, .appNow)]).padding(.top, 8)
         }
         .padding(.bottom, 10)
         .accessibilityHidden(true)

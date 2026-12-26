@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-// ログイン後の画面。下のタブで「今日」と「週・月」を切りかえます。
+// ログイン後の画面。下のタブ(Apple の標準のタブバー)で画面を切りかえます。
 struct MainTabView: View {
     let auth: AuthStore
     let userId: UUID
@@ -9,9 +9,8 @@ struct MainTabView: View {
     @State private var tab: AppTab = .day
     /// カレンダーで、月のほうを出しているか
     @State private var showsMonth = false
-    /// 勉強時間のタイマーと仮眠アラーム(「今日」とカレンダーの両方で使う)
-    @State private var timer = StudyTimer()
-    @State private var nap = NapAlarm()
+    /// タイマーとそのまわりの係(どのタブを見ていても動く)
+    @State private var hub: TimerHub
     /// 予定とタイマーの記録。「今日」タブのほか、Anki タブからも記録を足す(円グラフ・完了のチェック)
     @State private var dayStore: DayStore
     /// Anki タブを開いている時間を数える係
@@ -41,24 +40,24 @@ struct MainTabView: View {
     init(auth: AuthStore, userId: UUID) {
         self.auth = auth
         self.userId = userId
-        _dayStore = State(initialValue: DayStore(userId: userId, local: SwiftDataStore.shared))
+        let store = DayStore(userId: userId, local: SwiftDataStore.shared)
+        _dayStore = State(initialValue: store)
+        _hub = State(initialValue: TimerHub(store: store, timer: StudyTimer(), nap: NapAlarm(), userId: userId))
     }
 
     var body: some View {
-        AppTabFrame(tabs: AppTab.allCases, selection: $tab) {
-            HomePages(tab: tab) {
-                CalendarTab(store: dayStore, timer: timer, planStore: planStore, ankiStore: ankiStore,
-                            isActive: tab == .calendar, showsMonth: $showsMonth)
-            } day: {
-                DayScreen(auth: auth, userId: userId, store: dayStore, planStore: planStore, ankiStore: ankiStore,
-                          timer: timer, nap: nap, onOpenMonth: openMonth)
-            }
-        } others: {
-            PlanBoardScreen(store: planStore, dayStore: dayStore).tag(AppTab.plans)
-            ExamsScreen(store: examStore).tag(AppTab.exams)
-            AnkiDecksScreen(store: ankiStore).tag(AppTab.anki)
-            NotesScreen().tag(AppTab.notes)
+        TabView(selection: $tab) {
+            DayScreen(auth: auth, hub: hub, planStore: planStore, ankiStore: ankiStore, isVisible: tab == .day,
+                      onOpenMonth: openMonth, onOpenWeek: { tab = .plans })
+                .appTab(.day)
+            CalendarTab(hub: hub, planStore: planStore, ankiStore: ankiStore, isActive: tab == .calendar, showsMonth: $showsMonth)
+                .appTab(.calendar)
+            PlanBoardScreen(store: planStore, dayStore: dayStore).appTab(.plans)
+            AnkiDecksScreen(store: ankiStore).appTab(.anki)
+            ShelfScreen(examStore: examStore).appTab(.shelf)
         }
+        .tint(Color.appDone)
+        .modifier(DayWatch(hub: hub))
         .task { await planStore.sync() }
         // アプリを開いたとき: 前に離れたまま終わっていた分を記録に入れ、離脱タイマーの表示を用意する
         .task {
@@ -151,7 +150,7 @@ struct MainTabView: View {
             OnboardingView(store: dayStore) { showsOnboarding = false }
         }
         .fullScreenCover(item: $alarmLock) { session in
-            AlarmLockView(session: session, today: AlarmToday.make(store: dayStore), nap: nap) {
+            AlarmLockView(session: session, today: AlarmToday.make(store: dayStore), nap: hub.nap) {
                 alarmLock = nil
             }
         }

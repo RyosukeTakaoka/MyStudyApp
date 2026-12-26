@@ -60,8 +60,8 @@ struct CalendarMonthView: View {
                 }
                 if !showsDone {
                     HStack(spacing: 14) {
-                        Text("予定どおり").foregroundStyle(Color.appGreen)
-                        Text("少しおそい").foregroundStyle(Color.appYellow)
+                        Text("予定どおり").foregroundStyle(Color.appDone)
+                        Text("少しおそい").foregroundStyle(Color.appNow)
                         Text("かなりおそい").foregroundStyle(Color.appRed)
                     }
                     .font(.system(size: 12))
@@ -137,7 +137,7 @@ struct CalendarMonthView: View {
 
     private func doneLabel(_ stat: DayStat?) -> (text: String, color: Color) {
         guard let stat, stat.total > 0 else { return (" ", Theme.dim) }
-        return ("\(stat.done)/\(stat.total)", stat.ratio >= 0.8 ? .appGreen : (stat.ratio > 0 ? .appYellow : Theme.secondary))
+        return ("\(stat.done)/\(stat.total)", stat.ratio >= 0.8 ? .appDone : (stat.ratio > 0 ? .appNow : Theme.secondary))
     }
 
     /// その月の集計(完了した数・勉強時間・科目ごと)

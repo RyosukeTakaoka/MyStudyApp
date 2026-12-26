@@ -16,10 +16,10 @@ struct TimerCard: View {
                 HStack(alignment: .firstTextBaseline) {
                     Text(running.title).font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.text).lineLimit(2)
                     Spacer(minLength: 8)
-                    Text(status).font(.system(size: 12)).foregroundStyle(running.isPaused ? Theme.secondary : Color.appGreen)
+                    Text(status).font(.system(size: 12)).foregroundStyle(running.isPaused ? Theme.secondary : Color.appDone)
                 }
                 LiveTimeText(timer: running)
-                    .font(.system(size: 44, weight: .heavy))
+                    .font(.system(size: 44, weight: .bold))
                     .tracking(-1)
                     .foregroundStyle(running.isPaused ? Theme.secondary : Theme.text)
                     .lineLimit(1)
@@ -30,7 +30,7 @@ struct TimerCard: View {
                         Text("予定 \(planned)分").foregroundStyle(Theme.secondary)
                         Spacer()
                         Text(restText(planned: planned, worked: worked, now: context.date))
-                            .foregroundStyle(running.isPaused ? Theme.secondary : Color.appYellow)
+                            .foregroundStyle(running.isPaused ? Theme.secondary : Color.appNow)
                     }
                     .font(.system(size: 12).monospacedDigit())
                 }
@@ -42,7 +42,7 @@ struct TimerCard: View {
                     Button(running.isPaused ? "再開" : "一時停止", action: onTogglePause)
                         .buttonStyle(PrimaryButtonStyle(height: 44))
                     Button("完了") { onStop(true) }
-                        .buttonStyle(OutlineButtonStyle(height: 44, color: .appGreen))
+                        .buttonStyle(OutlineButtonStyle(height: 44, color: .appDone))
                     Button("記録して終了") { onStop(false) }
                         .buttonStyle(OutlineButtonStyle(height: 44))
                 }

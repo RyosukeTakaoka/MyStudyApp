@@ -48,18 +48,18 @@ struct NapPage: View {
 
     private var chooser: some View {
         VStack(spacing: 18) {
-            Text("\(minutes)分ねます").font(.system(size: 34, weight: .black)).foregroundStyle(Theme.text)
+            Text("\(minutes)分ねます").font(.system(size: 34, weight: .bold)).foregroundStyle(Theme.text)
             HStack(spacing: 8) {
                 ForEach([10, 15, 20, 25, 30], id: \.self) { value in
                     Button("\(value)") { minutes = value }
-                        .buttonStyle(OutlineButtonStyle(height: 44, color: minutes == value ? .appYellow : Theme.text))
+                        .buttonStyle(OutlineButtonStyle(height: 44, color: minutes == value ? .appDone : Theme.text))
                 }
             }
             Stepper("\(minutes) 分", value: $minutes, in: 5...90, step: 5)
                 .font(.system(size: 14, weight: .bold))
             if !nap.headphonesConnected {
                 Label("イヤホン・ヘッドホンがつながっていません", systemImage: "headphones")
-                    .font(.system(size: 12)).foregroundStyle(Color.appYellow)
+                    .font(.system(size: 12)).foregroundStyle(Color.appNow)
             }
             Text("画面を消しても鳴ります(待っているあいだ、無音を流してアプリを起こしておきます)。スピーカーからは鳴らさず、バイブもしません。途中でイヤホンが外れたら、鳴らさずに止めます。").note()
         }
@@ -69,7 +69,7 @@ struct NapPage: View {
     private func sleeping(_ until: Date) -> some View {
         VStack(spacing: 20) {
             let total = max(60, until.timeIntervalSince(nap.napStartedAt ?? until.addingTimeInterval(TimeInterval(-minutes * 60))))
-            Text("\(Int((total / 60).rounded()))分ねます").font(.system(size: 26, weight: .black)).foregroundStyle(Theme.text)
+            Text("\(Int((total / 60).rounded()))分ねます").font(.system(size: 26, weight: .bold)).foregroundStyle(Theme.text)
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 let rest = max(0, until.timeIntervalSince(context.date))
                 ZStack {
@@ -77,14 +77,14 @@ struct NapPage: View {
                     Circle().trim(from: 0, to: rest / total)
                         .stroke(Color.appBlue, style: StrokeStyle(lineWidth: 12, lineCap: .round))
                         .rotationEffect(.degrees(-90))
-                    Text(NowNext.clockText(rest)).font(.system(size: 52, weight: .heavy)).monospacedDigit().foregroundStyle(Theme.text)
+                    Text(NowNext.clockText(rest)).font(.system(size: 52, weight: .bold)).monospacedDigit().foregroundStyle(Theme.text)
                 }
                 .frame(width: 240, height: 240)
             }
             Text("\(ClockText.text(DayKey.minutesOfDay(until))) に鳴ります").font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.text)
             VStack(spacing: 10) {
                 if let first = today.firstPlan { ValueRow(title: "起きたあと", value: first) }
-                if let end = today.end { ValueRow(title: "今日が終わる時刻", value: end, valueColor: .appGreen) }
+                if let end = today.end { ValueRow(title: "今日が終わる時刻", value: end, valueColor: .appDone) }
             }
             .card()
         }
@@ -93,8 +93,8 @@ struct NapPage: View {
 
     private var ringing: some View {
         VStack(spacing: 14) {
-            Image(systemName: "alarm.fill").font(.system(size: 52)).foregroundStyle(Color.appYellow)
-            Text("起きる時間です").font(.system(size: 30, weight: .black)).foregroundStyle(Theme.text)
+            Image(systemName: "alarm.fill").font(.system(size: 52)).foregroundStyle(Color.appNow)
+            Text("起きる時間です").font(.system(size: 30, weight: .bold)).foregroundStyle(Theme.text)
         }
         .frame(maxWidth: .infinity)
     }
@@ -142,7 +142,7 @@ struct NapStatusRows: View {
             Section {
                 Label("起きる時間です", systemImage: "alarm.fill")
                     .font(.title3.bold())
-                    .foregroundStyle(.appYellow)
+                    .foregroundStyle(.appNow)
                 HStack {
                     Button {
                         nap.stop()

@@ -131,5 +131,5 @@ private struct DayRow: View {
 
 /// 達成の割合の色(80%以上 緑、50%以上 オレンジ、それ未満 赤)
 private func color(_ percent: Int) -> Color {
-    percent >= 80 ? .appGreen : percent >= 50 ? .appYellow : .appRed
+    percent >= 80 ? .appDone : percent >= 50 ? .appNow : .appRed
 }
