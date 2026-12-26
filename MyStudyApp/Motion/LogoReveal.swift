@@ -12,9 +12,9 @@ struct LogoReveal: View {
 
     var body: some View {
         LogoRevealLayers(onFinish: finish)
+            // 押したことは、上に重ねた透明な板で受けとる
+            .overlay { Color.clear.contentShape(Rectangle()).onTapGesture(perform: finish) }
             .ignoresSafeArea()
-            .contentShape(Rectangle())
-            .onTapGesture(perform: finish)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("MyStudyApp")
             .task {
