@@ -19,6 +19,8 @@ struct ItemRow: View {
     var overMinutes = 0
     /// Anki の予定の枚数(「論点 12/30枚」)。終わると自動でチェックがつく
     var ankiText: String? = nil
+    /// 終わった予定の一言(「15分おくれて開始・30分短かった」)。記録が無いときは nil
+    var closingNote: String? = nil
     /// 「手順と注意」を開いているか
     @State private var showsGuide = false
 
@@ -115,6 +117,11 @@ struct ItemRow: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+                if let closingNote {
+                    Label(closingNote, systemImage: "clock").labelStyle(TightLabelStyle())
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -131,7 +138,7 @@ struct ItemRow: View {
         }
         // VoiceOver(読み上げ)用の説明と操作
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(item.timeRangeText ?? "") \(item.title) \(side ?? "") \(item.displaySubject) \(ankiText.map { "Anki \($0)" } ?? "")")
+        .accessibilityLabel("\(item.timeRangeText ?? "") \(item.title) \(side ?? "") \(item.displaySubject) \(ankiText.map { "Anki \($0)" } ?? "") \(closingNote ?? "")")
         .accessibilityValue(item.done ? "完了" : "未完了")
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { onToggle() }

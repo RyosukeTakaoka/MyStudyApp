@@ -7,8 +7,6 @@ struct DayReviewView: View {
     @State private var timeline = DayTimeline.empty
     @State private var isLoading = true
     @State private var calendarEvents: [CalendarEventInfo] = []
-    /// 大きな円グラフの画面(リストの外から開く。リストの中から開くと、1回目で閉じてしまうことがあるため)
-    @State private var chartDetail: DayChartDetail?
     @FocusState private var isReflectionFocused: Bool
     @AppStorage(AppSettings.calendarSyncKey) private var calendarSyncEnabled = false
     @Environment(\.scenePhase) private var scenePhase
@@ -21,7 +19,7 @@ struct DayReviewView: View {
             header
             List {
                 DayReviewSections(store: store, timeline: timeline, isLoading: isLoading, calendarEvents: calendarEvents,
-                                  isReflectionFocused: $isReflectionFocused, onOpenDetail: { chartDetail = $0 })
+                                  isReflectionFocused: $isReflectionFocused)
                     .listRowBackground(Theme.card)
             }
             .listSectionSpacing(14)
@@ -44,9 +42,6 @@ struct DayReviewView: View {
                 Spacer()
                 Button("完了") { isReflectionFocused = false }
             }
-        }
-        .sheet(item: $chartDetail) { detail in
-            DayChartDetailView(dayKey: detail.dayKey, timeline: detail.timeline)
         }
     }
 
@@ -87,13 +82,12 @@ struct DayReviewSections: View {
     let isLoading: Bool
     let calendarEvents: [CalendarEventInfo]
     let isReflectionFocused: FocusState<Bool>.Binding
-    let onOpenDetail: (DayChartDetail) -> Void
 
     var body: some View {
         // 先の日には、まだグラフも記録も無い
         if store.selectedDate <= store.today {
             DayStatsSection(dayKey: store.selectedDate, timeline: timeline, plans: store.blocks)
-            DayChartSection(dayKey: store.selectedDate, timeline: timeline, isLoading: isLoading, plans: store.blocks, onOpenDetail: onOpenDetail)
+            DayChartSection(dayKey: store.selectedDate, timeline: timeline, isLoading: isLoading, plans: store.blocks)
         }
         progressSection
         goalSection

@@ -64,11 +64,9 @@ struct DayScreen: View {
     @State private var showsAlarm = false
     /// 離れたら知らせる通知の設定
     @State private var showsIdleNudge = false
-    /// 大きな円グラフの画面(リストの外から開く。リストの中から開くと、1回目で閉じてしまうことがあるため)
-    @State private var chartDetail: DayChartDetail?
     /// 表示している日の夜の睡眠(ほかの予定と同じように一覧に出す)
     @State private var daySleeps: [SleepPlan] = []
-    /// 表示している日の記録(iPad の右の列と、ウィジェットに渡すのに使う)
+    /// 表示している日の記録(終わった予定の一言・iPad の右の列・ウィジェットに渡すのに使う)
     @State private var dayTimeline = DayTimeline.empty
     @State private var isTimelineLoading = true
     /// store: 予定のデータ。Anki タブからも記録を足す(円グラフ・完了のチェック)ので、外(MainTabView)で作って渡す
@@ -134,9 +132,6 @@ struct DayScreen: View {
             }
             .sheet(isPresented: $showsAlarm) {
                 AlarmSettingsView()
-            }
-            .sheet(item: $chartDetail) { detail in
-                DayChartDetailView(dayKey: detail.dayKey, timeline: detail.timeline)
             }
             .sheet(isPresented: $showsIdleNudge) {
                 IdleNudgeSettingsView()
@@ -230,7 +225,7 @@ struct DayScreen: View {
                     Rectangle().fill(Theme.line).frame(width: 1)
                     List {
                         DayReviewSections(store: store, timeline: dayTimeline, isLoading: isTimelineLoading, calendarEvents: calendarEvents,
-                                          isReflectionFocused: $isReflectionFocused, onOpenDetail: { chartDetail = $0 })
+                                          isReflectionFocused: $isReflectionFocused)
                             .listRowBackground(Theme.card)
                     }
                     .themedList()
@@ -579,10 +574,11 @@ struct DayScreen: View {
         } else {
             let blocks = blocksWithSleep
             let pace = store.isToday ? store.pace(timer: timer, now: Date()) : nil
+            let notes = closingNotes
             if !blocks.isEmpty {
                 Section("予定") {
                     ForEach(Array(blocks.enumerated()), id: \.element.id) { index, item in
-                        itemRow(item, entry: pace?.entries.first { $0.id == item.id })
+                        itemRow(item, entry: pace?.entries.first { $0.id == item.id }, closing: notes[item.id])
                             .dropIn(shown, index: index)
                     }
                 }
@@ -597,7 +593,14 @@ struct DayScreen: View {
         }
     }
 
-    private func itemRow(_ item: PlanItem, entry: DayPace.Entry?) -> some View {
+    /// 終わった予定の行に出す一言(「15分おくれて開始・30分短かった」)
+    private var closingNotes: [UUID: String] {
+        DayReview.closingNotes(plans: DayTimeline.planSegments(items: store.blocks, dayKey: store.selectedDate),
+                               actuals: dayTimeline.segments,
+                               skipLength: Set(store.blocks.filter { $0.actualOverride != nil }.map(\.id)))
+    }
+
+    private func itemRow(_ item: PlanItem, entry: DayPace.Entry?, closing: String? = nil) -> some View {
         let running = timer.timer(for: item.id)
         let planned = PaceMath.planned(item)
         let worked = running.map { Int($0.displaySeconds(now: Date()) / 60) } ?? 0
@@ -613,7 +616,8 @@ struct DayScreen: View {
             isCurrent: isCurrent,
             progress: planned > 0 ? Double(worked) / Double(planned) : nil,
             overMinutes: running != nil && planned > 0 ? max(0, worked - planned) : (isCurrent ? max(0, entry?.shift ?? 0) : 0),
-            ankiText: ankiText(item)
+            ankiText: ankiText(item),
+            closingNote: item.done && running == nil ? closing : nil
         )
         .listRowBackground(isCurrent ? Theme.currentFill : Theme.card)
         // 左へスワイプすると出るボタン

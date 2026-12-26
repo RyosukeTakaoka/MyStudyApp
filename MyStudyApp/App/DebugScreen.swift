@@ -44,8 +44,6 @@ struct DebugScreen: View {
             }
             .themedList()
             .modifier(DayTimelineLoader(dayKey: store.today, sampleSessions: store.sampleSessions, timeline: $timeline, isLoading: $isLoading))
-        case "ringdetail": DayChartDetailView(dayKey: store.today,
-                                                 timeline: DayTimeline.build(sessions: store.sampleSessions ?? [], dayKey: store.today))
         case "settings": AppSettingsView()
         case "connector": NavigationStack { ConnectorSettingsView() }
         case "focus": FocusSettingsView(screenTime: ScreenTimeController(), items: store.items)
