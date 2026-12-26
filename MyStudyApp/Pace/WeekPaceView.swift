@@ -257,18 +257,15 @@ private struct WeekDayDetail: View {
                 .font(.system(size: 13).monospacedDigit()).foregroundStyle(Theme.secondary)
                 .frame(width: 40, alignment: .leading)
             VStack(alignment: .leading, spacing: 3) {
-                Text(line.item.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(detail(line)).foregroundStyle(Theme.secondary)
-                    if line.over > 0 {
-                        Text("+\(NowNext.durationText(line.over))").fontWeight(.semibold).foregroundStyle(Color.appNow)
-                            .fixedSize()
-                    }
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text(line.item.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
+                    Spacer(minLength: 0)
+                    SubjectTag(subject: line.item.displaySubject)
                 }
-                .font(.system(size: 13).monospacedDigit())
+                (Text(detail(line)).foregroundStyle(Theme.secondary)
+                    + Text(line.over > 0 ? "  +\(NowNext.durationText(line.over))" : "").fontWeight(.semibold).foregroundStyle(Color.appNow))
+                    .font(.system(size: 13).monospacedDigit())
             }
-            Spacer(minLength: 0)
-            SubjectTag(subject: line.item.displaySubject)
         }
         .accessibilityElement(children: .combine)
     }
