@@ -22,7 +22,7 @@ enum LiveActivityController {
             nextTitle: nextTitle,
             nextStart: nextStart,
             plannedMinutes: plannedMinutes,
-            finishAt: plannedMinutes.map { timer.finishDate(plannedMinutes: $0, now: Date()) },
+            finishAt: plannedMinutes.map { finish(timer, plannedMinutes: $0) },
             dayEndAt: dayEnd,
             lateMinutes: lateMinutes
         )
@@ -46,7 +46,7 @@ enum LiveActivityController {
             state.pausedElapsed = timer.isPaused ? timer.priorSeconds + timer.accumulatedSeconds : nil
             // 再開したら、止まっていた分だけ終わりの時刻をうしろにずらす
             if !timer.isPaused, let planned = state.plannedMinutes, let old = state.finishAt {
-                let finish = timer.finishDate(plannedMinutes: planned, now: Date())
+                let finish = finish(timer, plannedMinutes: planned)
                 let delay = max(0, finish.timeIntervalSince(old))
                 state.finishAt = finish
                 state.dayEndAt = state.dayEndAt?.addingTimeInterval(delay)
@@ -56,6 +56,12 @@ enum LiveActivityController {
                 await activity.update(ActivityContent(state: state, staleDate: staleDate(state), relevanceScore: relevance(timer)))
             }
         }
+    }
+
+    /// 予定の長さまで勉強すると終わる時刻。もうのびているときは、すぎた時刻のまま返す(「+3:12」と正しく出すため)
+    private static func finish(_ timer: RunningTimer, plannedMinutes: Int) -> Date {
+        let now = Date()
+        return now.addingTimeInterval(TimeInterval(plannedMinutes * 60) - timer.displaySeconds(now: now))
     }
 
     /// 予定の長さが終わる時刻。この時刻がすぎると、iPhone が表示を描き直してくれるので、

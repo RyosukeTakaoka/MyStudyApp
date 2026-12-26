@@ -27,18 +27,19 @@ struct StudyLiveActivity: Widget {
                         .frame(width: 124, height: 44, alignment: .trailing)
                         .padding(.trailing, 6)
                 }
-                DynamicIslandExpandedRegion(.center) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(face.state.title).font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
-                        Text(face.detail).font(.system(size: 13).monospacedDigit()).foregroundStyle(face.isOver ? Color.appNow : Theme.soft).lineLimit(1)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.top, 4)
-                }
                 DynamicIslandExpandedRegion(.bottom) {
-                    if let id = UUID(uuidString: context.attributes.itemId) {
-                        TimerButtons(state: face.state, id: id).padding(.top, 8).padding(.horizontal, 6)
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(face.state.title).font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
+                            Spacer(minLength: 8)
+                            Text(face.detail).font(.system(size: 13).monospacedDigit())
+                                .foregroundStyle(face.isOver ? Color.appNow : Theme.soft).lineLimit(1).fixedSize()
+                        }
+                        if let id = UUID(uuidString: context.attributes.itemId) {
+                            TimerButtons(state: face.state, id: id)
+                        }
                     }
+                    .padding(.horizontal, 6)
                 }
             } compactLeading: {
                 ProgressRing(face: face, size: 20, line: 3)

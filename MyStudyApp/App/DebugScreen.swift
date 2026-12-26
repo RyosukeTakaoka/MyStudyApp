@@ -89,6 +89,11 @@ private struct DebugLiveActivity: View {
                 LiveActivityController.start(timer, nextTitle: "会計 計算", nextStart: Date().addingTimeInterval(7200), plannedMinutes: planned,
                                              dayEnd: Date().addingTimeInterval(8 * 3600), lateMinutes: 5)
             }
+            if kind == "away" {
+                AnkiAwayActivityController.prepare()
+                try? await Task.sleep(for: .seconds(1))
+                AnkiAwayActivityController.left(place: "Anki")
+            }
             message = kind
         }
     }
