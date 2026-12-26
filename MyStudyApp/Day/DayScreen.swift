@@ -1,7 +1,8 @@
 import SwiftUI
 import UIKit
 
-// メインの画面: 「今→次」・目標・進み具合・予定・やること・ふりかえり・この日の記録 を表示します。
+// メインの画面: 終わる時刻・タイマー・「今→次」・予定・やること を表示します。
+// グラフ・目標・ふりかえり・この日の記録は、「ふりかえり」タブの「日」(DayReviewView)に分けてあります(iPad では右の列にも出します)。
 struct DayScreen: View {
     let auth: AuthStore
     @State private var store: DayStore
@@ -12,8 +13,10 @@ struct DayScreen: View {
     @FocusState private var isReflectionFocused: Bool
     /// 月のカレンダーを開く(カレンダーのタブへ移る)
     private let onOpenMonth: () -> Void
-    /// 今週のふりかえりを開く(ふりかえりのタブへ移る)
-    private let onOpenWeek: () -> Void
+    /// 「ふりかえり」のタブへ移る
+    private let onOpenReview: () -> Void
+    /// 「ふりかえり」のタブで、日・週・箱・月のどれを出すか
+    @AppStorage(PlanBoardScreen.modeKey) private var reviewMode: PlanBoardScreen.Mode = .day
     /// 開いたときの動き(false のあいだは、動きが始まる前の形)
     @State private var shown = !OpenMotion.shared.willPlay(.day)
     /// 見本の画面か(サインインしないで見る)。サーバー・通知・アラームには何もしない
@@ -65,16 +68,16 @@ struct DayScreen: View {
     @State private var chartDetail: DayChartDetail?
     /// 表示している日の夜の睡眠(ほかの予定と同じように一覧に出す)
     @State private var daySleeps: [SleepPlan] = []
-    /// 表示している日の記録(円グラフと、いちばん下の一覧で使う。DayChartSection が読みこむ)
+    /// 表示している日の記録(iPad の右の列と、ウィジェットに渡すのに使う)
     @State private var dayTimeline = DayTimeline.empty
     @State private var isTimelineLoading = true
     /// store: 予定のデータ。Anki タブからも記録を足す(円グラフ・完了のチェック)ので、外(MainTabView)で作って渡す
     init(auth: AuthStore, hub: TimerHub, planStore: PlanBoardStore, ankiStore: AnkiStore,
-         onOpenMonth: @escaping () -> Void, onOpenWeek: @escaping () -> Void) {
+         onOpenMonth: @escaping () -> Void, onOpenReview: @escaping () -> Void) {
         self.hub = hub
         self.isGuest = hub.isGuest
         self.onOpenMonth = onOpenMonth
-        self.onOpenWeek = onOpenWeek
+        self.onOpenReview = onOpenReview
         self.auth = auth
         self.planStore = planStore
         self.ankiStore = ankiStore
@@ -159,7 +162,7 @@ struct DayScreen: View {
                              onStop: { hub.stopTimer($0, markDone: $1) },
                              onStart: { hub.startTimer(for: $0, isAuto: false) })
             }
-            .sheet(isPresented: $showsSummary) { DaySummaryView(store: store, timer: timer, onOpenWeek: onOpenWeek) }
+            .sheet(isPresented: $showsSummary) { DaySummaryView(store: store, timer: timer) { openReview(.week) } }
             .sheet(isPresented: $showsDayEnd) { DayEndEditor(dayKey: store.selectedDate) }
             .sheet(isPresented: $showsFocusNow) {
                 FocusNowView(screenTime: screenTime,
@@ -202,7 +205,7 @@ struct DayScreen: View {
 
     // MARK: - 画面の並べ方(iPhone は1列、iPad は2列)
 
-    /// iPhone: 1列に全部ならべる。
+    /// iPhone: 1列に、終わる時刻から予定まで。グラフ・ふりかえりなどは長くなるので、「ふりかえり」タブの「日」に分けた。
     /// iPad(横幅が広いとき): 左に「終わる時刻・タイマー・今→次・予定」、右に「グラフ・目標・進み具合・カレンダー・ふりかえり・この日の記録」。
     @ViewBuilder
     private var dayLists: some View {
@@ -226,16 +229,9 @@ struct DayScreen: View {
                     .themedList()
                     Rectangle().fill(Theme.line).frame(width: 1)
                     List {
-                        Group {
-                            statsSection
-                            chartSection
-                            progressSection
-                            goalSection
-                            calendarEventsSection
-                            reflectionSection
-                            recordSection
-                        }
-                        .listRowBackground(Theme.card)
+                        DayReviewSections(store: store, timeline: dayTimeline, isLoading: isTimelineLoading, calendarEvents: calendarEvents,
+                                          isReflectionFocused: $isReflectionFocused, onOpenDetail: { chartDetail = $0 })
+                            .listRowBackground(Theme.card)
                     }
                     .themedList()
                     // 右の列は画面の4割くらい(広すぎず狭すぎず)
@@ -254,13 +250,7 @@ struct DayScreen: View {
                     timerSection
                     nowNextSection
                     itemSections
-                    statsSection
-                    chartSection
-                    progressSection
-                    goalSection
-                    calendarEventsSection
-                    reflectionSection
-                    recordSection
+                    reviewLinkSection
                 }
                 .listRowBackground(Theme.card)
             }
@@ -268,6 +258,40 @@ struct DayScreen: View {
             .contentMargins(.top, 4, for: .scrollContent)
             .themedList()
         }
+    }
+
+    /// 予定の下の1行。押すと、「ふりかえり」タブの「日」(グラフ・目標・ふりかえり・記録)へ移る
+    private var reviewLinkSection: some View {
+        Section {
+            Button { openReview(.day) } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "chart.pie.fill").font(.system(size: 20)).foregroundStyle(Color.appLink)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("この日のふりかえり").font(.system(size: 16, weight: .semibold)).foregroundStyle(Theme.text)
+                        Text(reviewLinkNote).font(.system(size: 13)).foregroundStyle(Theme.secondary)
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.dim)
+                }
+                .padding(.vertical, 4)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    /// 開いた先にあるもの(Claude からのひとことは、朝のうちに気づけるように先に書く)
+    private var reviewLinkNote: String {
+        var parts: [String] = []
+        if store.day?.coachNote?.isEmpty == false { parts.append("Claude より") }
+        if store.day?.goal?.isEmpty == false { parts.append("目標") }
+        if store.selectedDate <= store.today { parts += ["時間の使い方", "円グラフ"] }
+        return (parts + ["ひとこと"]).prefix(4).joined(separator: "・")
+    }
+
+    private func openReview(_ mode: PlanBoardScreen.Mode) {
+        reviewMode = mode
+        onOpenReview()
     }
 
     /// いちばん上: 今日が終わる時刻(ほかの日は、その日のまとめを開くボタン)
@@ -308,31 +332,6 @@ struct DayScreen: View {
                     onStartTimer: { hub.startAndOpen($0, from: $1) }
                 )
             }
-        }
-    }
-
-    /// 終わった日(昨日より前)だけ、勉強した時間帯の円グラフを出す(その日が終わるまでは出さない)
-    @ViewBuilder
-    private var chartSection: some View {
-        if store.selectedDate <= store.today {
-            DayChartSection(dayKey: store.selectedDate, timeline: dayTimeline, isLoading: isTimelineLoading, plans: store.blocks,
-                            onOpenDetail: { chartDetail = $0 })
-        }
-    }
-
-    /// 勉強した時間・離れていた時間・科目ごとの時間(大きな数字のカード)
-    @ViewBuilder
-    private var statsSection: some View {
-        if store.selectedDate <= store.today {
-            DayStatsSection(dayKey: store.selectedDate, timeline: dayTimeline, plans: store.blocks)
-        }
-    }
-
-    /// 何時から何時まで何をしたかの一覧(行が多いので、いちばん下に出す)
-    @ViewBuilder
-    private var recordSection: some View {
-        if store.selectedDate <= store.today {
-            DayRecordSection(timeline: dayTimeline)
         }
     }
 
@@ -498,30 +497,6 @@ struct DayScreen: View {
         hub.republishWidget()
     }
 
-    /// ほかのカレンダー(学校・Google など)の予定
-    @ViewBuilder
-    private var calendarEventsSection: some View {
-        if !calendarEvents.isEmpty {
-            Section("カレンダーの予定") {
-                ForEach(calendarEvents) { event in
-                    HStack(alignment: .firstTextBaseline, spacing: 12) {
-                        Text(event.isAllDay
-                             ? "終日"
-                             : "\(TimeOfDay.text(DayKey.minutesOfDay(event.start)))〜\(TimeOfDay.text(DayKey.minutesOfDay(event.end)))")
-                            .font(.subheadline.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(event.title)
-                            Text(event.calendarTitle)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
     /// 集中モード中のお知らせ
     @ViewBuilder
     private var focusSection: some View {
@@ -569,53 +544,6 @@ struct DayScreen: View {
             }
         case nil:
             EmptyView()
-        }
-    }
-
-    // MARK: - 1日の目標
-
-    @ViewBuilder
-    private var goalSection: some View {
-        if let goal = store.day?.goal, !goal.isEmpty {
-            Section("目標") {
-                Text(goal)
-                    .font(.headline)
-            }
-        }
-        // Claude からのひとこと(前日の反省への返事・その日の注意点など)
-        if let note = store.day?.coachNote, !note.isEmpty {
-            Section {
-                Text(note)
-                    .font(.subheadline)
-                    .textSelection(.enabled)
-            } header: {
-                Label("Claude より", systemImage: "bubble.left.and.text.bubble.right")
-            }
-            .listRowBackground(Theme.currentFill)
-        }
-    }
-
-    // MARK: - 進み具合(例: 4/9 完了)
-
-    @ViewBuilder
-    private var progressSection: some View {
-        if store.totalCount > 0 {
-            Section {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Text("\(store.doneCount)/\(store.totalCount) 完了")
-                            .font(.headline.monospacedDigit())
-                        Spacer()
-                        if store.doneCount == store.totalCount {
-                            Label("全部おわり!", systemImage: "party.popper")
-                                .font(.subheadline)
-                                .foregroundStyle(.appDone)
-                        }
-                    }
-                    ProgressView(value: Double(store.doneCount), total: Double(store.totalCount))
-                }
-                .padding(.vertical, 4)
-            }
         }
     }
 
@@ -751,28 +679,5 @@ struct DayScreen: View {
         // タップしたときに「コツッ」と軽く振動させる
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         store.toggle(item)
-    }
-
-    // MARK: - ふりかえり
-
-    @ViewBuilder
-    private var reflectionSection: some View {
-        Section("ふりかえり") {
-            // axis: .vertical で、文字が増えると下に伸びる入力欄になる
-            TextField("今日はどうだった?", text: $store.reflectionDraft, axis: .vertical)
-                .lineLimit(3...12)
-                .focused($isReflectionFocused)
-
-            if store.isReflectionDirty {
-                Button("保存") {
-                    isReflectionFocused = false
-                    store.saveReflection()
-                }
-            } else if !store.savedReflection.isEmpty {
-                Label("保存済み", systemImage: "checkmark")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-        }
     }
 }

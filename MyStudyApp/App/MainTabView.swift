@@ -48,7 +48,7 @@ struct MainTabView: View {
     var body: some View {
         TabView(selection: $tab) {
             DayScreen(auth: auth, hub: hub, planStore: planStore, ankiStore: ankiStore,
-                      onOpenMonth: openMonth, onOpenWeek: { tab = .plans })
+                      onOpenMonth: openMonth, onOpenReview: { tab = .plans })
                 .appTab(.day)
             CalendarTab(hub: hub, planStore: planStore, ankiStore: ankiStore, isActive: tab == .calendar, showsMonth: $showsMonth)
                 .appTab(.calendar)

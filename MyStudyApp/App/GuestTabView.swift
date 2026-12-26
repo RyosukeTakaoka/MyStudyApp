@@ -66,7 +66,7 @@ struct GuestTabView: View {
                 DayScreen(auth: auth, hub: session.hub, planStore: planStore, ankiStore: session.ankiStore) {
                     showsMonth = true
                     tab = .calendar
-                } onOpenWeek: {
+                } onOpenReview: {
                     tab = .plans
                 }
                 .appTab(.day)

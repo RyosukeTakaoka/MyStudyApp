@@ -1,15 +1,17 @@
 import SwiftUI
 import UIKit
 
-// 「ふりかえり」タブ。上の切りかえで、3つの画面を出します。
+// 「ふりかえり」タブ。上の切りかえで、4つの画面を出します。
+//   日: 1日の時間の使い方・円グラフ・ひとこと・記録
 //   週: 今週の予定と実際のグラフ / 箱: 今週のやること(押せる箱) / 月: このペースならいつ終わるか・期間の計画
 struct PlanBoardScreen: View {
     /// 週・月の計画(タブの外の MainTabView で作って渡す)
     let store: PlanBoardStore
     /// 予定(グラフと、「今日の分」の箱の青い枠に使う)
     let dayStore: DayStore
-    enum Mode: String, CaseIterable { case week = "週", boxes = "箱", month = "月" }
-    @AppStorage("plans.mode") private var mode: Mode = .week
+    enum Mode: String, CaseIterable { case day = "日", week = "週", boxes = "箱", month = "月" }
+    static let modeKey = "plans.mode"
+    @AppStorage(modeKey) private var mode: Mode = .day
     /// 画面の横幅の種類(iPad の広い画面だと .regular)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     /// 箱に曜日(名前)を出すか(上のバーで切りかえる。端末に保存される)
@@ -40,6 +42,7 @@ struct PlanBoardScreen: View {
             .padding(.vertical, 12)
 
             switch mode {
+            case .day: DayReviewView(store: dayStore)
             case .week: WeekPaceView(dayStore: dayStore)
             case .boxes: boxes
             case .month: MonthPaceView(dayStore: dayStore, planStore: store)
