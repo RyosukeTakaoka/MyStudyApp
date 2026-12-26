@@ -448,7 +448,7 @@ private struct CalendarDayView: View {
             ForEach(away) { block in
                 let isCovered = actual.contains { $0.start < block.end && block.start < $0.end }
                 HStack(alignment: .top, spacing: 6) {
-                    Capsule().fill(Color.appYellow).frame(width: 4)
+                    Capsule().fill(SubjectStyle.color(for: DayTimeline.awaySubject)).frame(width: 4)
                     if height(block.start, block.end) >= 18, !isCovered {
                         Text("離脱").font(.system(size: 12, weight: .medium)).foregroundStyle(Color.appYellow)
                     }

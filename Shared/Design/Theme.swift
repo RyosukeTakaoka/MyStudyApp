@@ -227,3 +227,13 @@ struct OutlineButtonStyle: ButtonStyle {
             .contentShape(Capsule())
     }
 }
+
+/// アイコンと文字を近くにならべるラベル(リストの中の標準のラベルは、アイコンの右が広くあいてしまう)
+struct TightLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 5) {
+            configuration.icon
+            configuration.title
+        }
+    }
+}

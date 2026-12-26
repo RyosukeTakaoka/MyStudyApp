@@ -98,12 +98,12 @@ struct ItemRow: View {
                 }
                 // つながっている週のやること(チェックすると、この箱が埋まる)
                 if let goal = item.weekGoalText {
-                    Label(goal, systemImage: "square.grid.3x3.square")
+                    Label(goal, systemImage: "square.grid.3x3.square").labelStyle(TightLabelStyle())
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
                 if let ankiText {
-                    Label(ankiText, systemImage: "rectangle.on.rectangle.angled")
+                    Label(ankiText, systemImage: "rectangle.on.rectangle.angled").labelStyle(TightLabelStyle())
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
@@ -111,6 +111,7 @@ struct ItemRow: View {
                 if let minutes = item.actualMinutes, minutes > 0, side == nil || item.actualOverride != nil {
                     Label("実績 \(NowNext.durationText(minutes))" + (item.actualOverride != nil ? "(手直し)" : ""),
                           systemImage: item.actualOverride != nil ? "pencil" : "timer")
+                        .labelStyle(TightLabelStyle())
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

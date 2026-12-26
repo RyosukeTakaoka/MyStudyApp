@@ -7,9 +7,11 @@ enum AppAppearance: String, CaseIterable, Sendable {
     case system, light, dark
 
     static let key = "settings.appearance"
+    /// 読み書きに使う置き場所。毎回新しく作ると、切りかえたことがほかの画面に伝わらない(開き直すまで色が変わらない)ので、1つを使い回す
+    nonisolated(unsafe) static let store = AppGroup.defaults
 
     static var current: AppAppearance {
-        AppGroup.defaults.string(forKey: key).flatMap(AppAppearance.init) ?? .system
+        store.string(forKey: key).flatMap(AppAppearance.init) ?? .system
     }
 
     @MainActor

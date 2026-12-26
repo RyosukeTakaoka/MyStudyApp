@@ -115,7 +115,7 @@ private struct StatTile: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Label(title, systemImage: icon)
+            Label(title, systemImage: icon).labelStyle(TightLabelStyle())
                 .font(.system(size: 13, weight: .semibold)).foregroundStyle(color)
                 .lineLimit(1).minimumScaleFactor(0.8)
             Text(value)

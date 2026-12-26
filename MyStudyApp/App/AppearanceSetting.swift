@@ -4,10 +4,14 @@ import WidgetKit
 
 /// えらんだ明るさを、アプリの画面全体(あとから開くシートもふくむ)に当てる部品。いちばん外側の画面のうしろに置く
 struct AppearanceApplier: UIViewRepresentable {
-    @AppStorage(AppAppearance.key, store: AppGroup.defaults) private var appearance: AppAppearance = .system
+    @AppStorage(AppAppearance.key, store: AppAppearance.store) private var appearance: AppAppearance = .system
 
     func makeUIView(context: Context) -> StyleView { StyleView(style: appearance.style) }
-    func updateUIView(_ view: StyleView, context: Context) { view.style = appearance.style }
+    func updateUIView(_ view: StyleView, context: Context) {
+        guard view.style != appearance.style else { return }
+        view.style = appearance.style
+        WidgetCenter.shared.reloadAllTimelines()   // ウィジェットの色もすぐ変える
+    }
 
     final class StyleView: UIView {
         var style: UIUserInterfaceStyle { didSet { apply() } }
@@ -36,13 +40,11 @@ struct AppearanceApplier: UIViewRepresentable {
 
 /// 「iPhoneに合わせる・ライト・ダーク」の切りかえ
 struct AppearancePicker: View {
-    @AppStorage(AppAppearance.key, store: AppGroup.defaults) private var appearance: AppAppearance = .system
+    @AppStorage(AppAppearance.key, store: AppAppearance.store) private var appearance: AppAppearance = .system
 
     var body: some View {
         Picker("画面の明るさ", selection: $appearance) {
             ForEach(AppAppearance.allCases, id: \.self) { Label($0.title, systemImage: $0.icon).tag($0) }
         }
-        // ウィジェットの色もすぐ変える
-        .onChange(of: appearance) { _, _ in WidgetCenter.shared.reloadAllTimelines() }
     }
 }
