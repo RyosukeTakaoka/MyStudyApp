@@ -93,6 +93,7 @@ struct ItemRow: View {
             }
 
             VStack(alignment: .leading, spacing: 4) {
+                if status == .paused || status == .now { statusTag(statusText) }
                 StrikeTitle(text: item.title, done: item.done)
                     .font(.system(size: 17, weight: status == .none ? .regular : .semibold))
                     .foregroundStyle(Theme.text)
@@ -103,12 +104,7 @@ struct ItemRow: View {
                 }
                 if let detail {
                     HStack(spacing: 6) {
-                        switch status {
-                        case .running: Image(systemName: "timer").foregroundStyle(Color.appDone)
-                        case .paused: statusTag("一時停止中")
-                        case .now: statusTag("今の予定")
-                        case .none: EmptyView()
-                        }
+                        if status == .running { Image(systemName: "timer").foregroundStyle(Color.appDone) }
                         Text(detail).monospacedDigit()
                         SubjectTag(subject: item.displaySubject)
                     }
