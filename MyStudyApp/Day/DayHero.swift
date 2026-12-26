@@ -17,7 +17,7 @@ struct DayHero: View {
             VStack(alignment: .leading, spacing: 20) {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
-                        Text(DayKey.displayText(store.selectedDate))
+                        Text(pace.projectedEnd == nil ? "今日の予定" : "今日の終わり")
                         Spacer()
                         // 勉強した時間 / 目標
                         Text("\(ClockText.hours(store.studiedMinutes(timer: timer, now: context.date))) / \(ClockText.hours(store.targetMinutes))")

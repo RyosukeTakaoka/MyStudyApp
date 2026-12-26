@@ -99,7 +99,7 @@ private struct CalendarDayView: View {
     /// サーバーから読んだ記録に、この端末の記録を足したもの。
     /// タイマーを止めたしゅんかんに、サーバーの返事を待たずに(電波が無くても)「実際」に出るようにする
     private var allRecords: [StudySession] {
-        guard store.sampleSessions == nil else { return records }
+        if let sample = store.sampleSessions { return sample }
         let known = Set(records.map(\.id))
         return records + SessionHistory.shared.sessions(on: store.selectedDate).filter { !known.contains($0.id) }
     }

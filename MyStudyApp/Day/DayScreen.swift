@@ -259,6 +259,7 @@ struct DayScreen: View {
                 .listRowBackground(Theme.card)
             }
             .listSectionSpacing(14)
+            .contentMargins(.top, 4, for: .scrollContent)
             .themedList()
         }
     }
@@ -291,7 +292,8 @@ struct DayScreen: View {
     /// 「今 → 次」は、今日を表示しているときだけ出す
     @ViewBuilder
     private var nowNextSection: some View {
-        if store.isToday && !store.blocks.isEmpty {
+        // タイマーが動いているあいだは、上のタイマーのカードと、下の青い行が「今」を出しているので、くり返さない
+        if store.isToday && !store.blocks.isEmpty && timer.activeTimers.isEmpty {
             Section {
                 NowNextCard(
                     items: store.items + sleepItems,

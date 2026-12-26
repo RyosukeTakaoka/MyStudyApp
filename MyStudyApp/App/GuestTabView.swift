@@ -74,6 +74,13 @@ struct GuestTabView: View {
                             isActive: tab == .calendar, showsMonth: $showsMonth)
                     .appTab(.calendar)
                 PlanBoardScreen(store: planStore, dayStore: dayStore).appTab(.plans)
+                #if DEBUG
+                // 開発用: 本物と同じ5つのタブのならびを確かめる(起動の引数 -guest.allTabs YES)
+                if UserDefaults.standard.bool(forKey: "guest.allTabs") {
+                    AnkiDecksScreen(store: session.ankiStore).appTab(.anki)
+                    ShelfScreen(examStore: ExamStore()).appTab(.shelf)
+                }
+                #endif
             }
             .tint(Color.appDone)
             .modifier(DayWatch(hub: session.hub))

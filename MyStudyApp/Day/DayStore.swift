@@ -319,6 +319,7 @@ final class DayStore {
         guard let session else { return }
         sessions.append(session)
         history?.append(session, now: now())
+        sampleSessions?.append(session)   // 見本の画面でも、止めた分がすぐ出るように
         reloadFromLocal()
         requestSync()
     }
