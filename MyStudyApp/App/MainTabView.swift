@@ -34,6 +34,8 @@ struct MainTabView: View {
     @State private var ankiLinkedWhenLeaving: UUID?
     /// 鳴っているアラーム(パスワードを入れるまで、画面をふさぐ)
     @State private var alarmLock: AlarmSession?
+    /// その日はじめて開いたときの、前の日のまとめを出しているか
+    @State private var showsMorning = false
     /// はじめての設定を出しているか
     @State private var showsOnboarding = false
 
@@ -138,6 +140,8 @@ struct MainTabView: View {
                 try? await Task.sleep(for: .seconds(5))
             }
         }
+        // その日はじめて開いたら、前の日のまとめを出す
+        .modifier(MorningSummarySheet(store: dayStore, timer: hub.timer, isPresented: $showsMorning) { tab = .plans })
         // 「今週の予定と実際」のウィジェットに、今週の分を渡す
         .task(id: "\(dayStore.lastSyncSucceededAt?.timeIntervalSince1970 ?? 0)|\(dayStore.today)") {
             guard dayStore.lastSyncSucceededAt != nil else { return }
@@ -248,6 +252,11 @@ struct MainTabView: View {
 
     private func updateAlarmLock() {
         let active = AlarmCoordinator.shared.activeSession()
+        // 画面は2つ重ねられないので、まとめを先に閉じる(次に確かめたとき、アラームの画面を出す)
+        if active != nil, showsMorning {
+            showsMorning = false
+            return
+        }
         if active?.id != alarmLock?.id {
             alarmLock = active
         }

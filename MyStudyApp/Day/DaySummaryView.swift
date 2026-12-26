@@ -1,10 +1,12 @@
 import SwiftUI
 
 /// 1日の終わりの画面: できた割合の輪、予定と実際の差、ひとことメモ、明日の終わる時刻。
-/// 輪と紙ふぶきの動きは、その日にはじめて開いたときだけ
+/// 輪と紙ふぶきの動きは、その日のまとめをはじめて開いたときだけ
 struct DaySummaryView: View {
     @Bindable var store: DayStore
     let timer: StudyTimer
+    /// 朝、自動で出した前の日のまとめか(下のボタンが「今日をはじめる」になる)
+    var isMorning = false
     /// 「今週のふりかえりを見る」
     let onOpenWeek: () -> Void
     @State private var play: WrapPhase = .waiting
@@ -25,7 +27,7 @@ struct DaySummaryView: View {
                         .font(.system(size: 15).monospacedDigit()).foregroundStyle(Theme.secondary)
                     WrapRing(percent: result.percent, blue: dashes(result).blue, orange: dashes(result).orange, phase: play)
                         .frame(maxWidth: .infinity)
-                    WaveTitle(text: store.isToday ? "おつかれさまでした" : "この日のまとめ", phase: play)
+                    WaveTitle(text: store.isToday ? "おつかれさまでした" : (isMorning ? "きのうのまとめ" : "この日のまとめ"), phase: play)
                     HStack(alignment: .top, spacing: 12) {
                         factCard("実際", NowNext.durationText(result.workedMinutes), color: Theme.text)
                         factCard("ずれ", result.stoppedEarly ? "とちゅうまで" : (result.lateMinutes.map(ClockText.difference) ?? "—"),
@@ -77,6 +79,12 @@ struct DaySummaryView: View {
                     .padding(.horizontal, 16)
                     .padding(.vertical, 12)
                     .background(Theme.bg)
+                } else if isMorning {
+                    Button("今日をはじめる") { dismiss() }
+                        .buttonStyle(PrimaryButtonStyle())
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+                        .background(Theme.bg)
                 }
             }
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("閉じる") { dismiss() } } }
@@ -93,14 +101,14 @@ struct DaySummaryView: View {
         .onDisappear { store.saveReflectionIfNeeded() }
     }
 
-    /// 動きは、今日のまとめをはじめて開いたときの1回だけ。2回目からと、前の日のまとめは、はじめから完成した形
+    /// 動きは、今日のまとめ(と、朝に出す前の日のまとめ)をはじめて開いたときの1回だけ。2回目からは、はじめから完成した形
     private func playOnce() async {
         guard play == .waiting else { return }
-        guard store.isToday, playedDay != store.today, !reduceMotion else {
+        guard store.isToday || isMorning, playedDay != store.selectedDate, !reduceMotion else {
             play = .done
             return
         }
-        playedDay = store.today
+        playedDay = store.selectedDate
         for (next, wait) in [(WrapPhase.gather, 1.9), (.burst, 0.7), (.done, 0.0)] {
             play = next
             try? await Task.sleep(for: .seconds(wait))

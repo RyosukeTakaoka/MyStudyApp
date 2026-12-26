@@ -8,7 +8,6 @@ struct TimerCard: View {
     let onTogglePause: () -> Void
     let onStop: (_ markDone: Bool) -> Void
     var onOpen: (() -> Void)? = nil
-    @State private var asksStop = false
 
     var body: some View {
         let planned = item.map(PaceMath.planned) ?? 0
@@ -40,19 +39,13 @@ struct TimerCard: View {
                     Text("前回までの記録 \(NowNext.durationText(Int(running.priorSeconds / 60))) をふくむ")
                         .font(.system(size: 11)).foregroundStyle(Theme.dim)
                 }
-                HStack(spacing: 12) {
-                    Button(running.isPaused ? "再開" : "一時停止", action: onTogglePause)
-                        .buttonStyle(OutlineButtonStyle(height: 44))
-                    Button("おわる") { asksStop = true }
-                        .buttonStyle(PrimaryButtonStyle(height: 44))
-                }
-                .padding(.top, 2)
+                TimerActionButtons(isPaused: running.isPaused, height: 44, onTogglePause: onTogglePause, onStop: onStop)
+                    .padding(.top, 2)
             }
             .contentShape(Rectangle())
             .onTapGesture { onOpen?() }
             .accessibilityAction(named: "大きなタイマーを開く") { onOpen?() }
         }
-        .stopDialog(isPresented: $asksStop, title: running.title, onStop: onStop)
     }
 
     private var status: String {

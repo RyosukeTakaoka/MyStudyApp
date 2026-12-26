@@ -14,7 +14,6 @@ struct TimerFocusView: View {
     @State private var shown = false
     @State private var ringShown = false
     @State private var background = false
-    @State private var asksStop = false
 
     private var running: RunningTimer? { hub.timer.timer(for: launch.itemId) }
 
@@ -81,12 +80,8 @@ struct TimerFocusView: View {
                     .font(.system(size: 15).monospacedDigit()).foregroundStyle(Theme.soft)
                     .riseIn(shown, distance: 40, delay: 0.16)
 
-                HStack(spacing: 12) {
-                    Button(running.isPaused ? "再開" : "一時停止") { hub.togglePause(running.itemId) }
-                        .buttonStyle(OutlineButtonStyle())
-                    Button("おわる") { asksStop = true }
-                        .buttonStyle(PrimaryButtonStyle())
-                }
+                TimerActionButtons(isPaused: running.isPaused, onTogglePause: { hub.togglePause(running.itemId) },
+                                   onStop: { hub.stopTimer(running.itemId, markDone: $0) })
                 .riseIn(shown, distance: 40, delay: 0.24)
 
                 if hub.timer.timers.count > 1 {
@@ -97,9 +92,6 @@ struct TimerFocusView: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .scrollIndicators(.hidden)
-        .stopDialog(isPresented: $asksStop, title: running.title) { markDone in
-            hub.stopTimer(running.itemId, markDone: markDone)
-        }
     }
 
     /// 大きな輪と、経過した時間
