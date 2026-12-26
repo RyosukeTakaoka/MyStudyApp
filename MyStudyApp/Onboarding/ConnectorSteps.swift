@@ -59,7 +59,7 @@ struct ConnectorSteps: View {
                             copied = true
                         }
                         .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(Color.appYellow)
+                        .foregroundStyle(Color.appNow)
                         .fixedSize()
                         .frame(minHeight: 36)
                     }
@@ -75,7 +75,7 @@ struct ConnectorSteps: View {
             VStack(alignment: .leading, spacing: 14) {
                 ForEach(Array(kind.steps.enumerated()), id: \.offset) { index, step in
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
-                        Text("\(index + 1)").font(.system(size: 14, weight: .heavy)).foregroundStyle(Color.appYellow).frame(width: 14)
+                        Text("\(index + 1)").font(.system(size: 14, weight: .bold)).foregroundStyle(Color.appDone).frame(width: 14)
                         Text(step).font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.text)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -101,7 +101,7 @@ struct ConnectorSettingsView: View {
                 (Text(kind == .other ? "AI に" : "\(kind.rawValue) に") + Text("\nこのアプリをつなぎます")).headline()
                 if let used = connector.lastUsedAt {
                     Text("つながっています(最後に使ったのは \(used.formatted(date: .abbreviated, time: .shortened)))")
-                        .font(.system(size: 13, weight: .bold)).foregroundStyle(Color.appGreen)
+                        .font(.system(size: 13, weight: .bold)).foregroundStyle(Color.appDone)
                 }
                 Picker("AI", selection: $kind) {
                     ForEach(AIKind.allCases) { Text($0.rawValue).tag($0) }
@@ -126,8 +126,9 @@ struct ConnectorSettingsView: View {
         .navigationTitle("AIをつなぐ")
         .navigationBarTitleDisplayMode(.inline)
         .task { await connector.refresh() }
-        .confirmationDialog("つながりを切りますか?", isPresented: $confirmsRevoke, titleVisibility: .visible) {
+        .alert("つながりを切りますか?", isPresented: $confirmsRevoke) {
             Button("切る", role: .destructive) { Task { await connector.revoke() } }
+            Button("キャンセル", role: .cancel) {}
         } message: {
             Text("いまのURLは使えなくなります。予定と記録は消えません。")
         }

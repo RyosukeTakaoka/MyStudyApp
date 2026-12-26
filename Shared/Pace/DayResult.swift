@@ -26,6 +26,20 @@ struct DayResult: Equatable, Sendable {
         return actualEnd - targetEnd
     }
 
+    /// 予定のうち、できた割合(%)。のびた分は数えない。記録の無い「できた」は、予定どおりとみなす
+    var percent: Int? {
+        let planned = lines.reduce(0) { $0 + $1.plannedMinutes }
+        guard planned > 0 else { return nil }
+        let done = lines.reduce(0) { $0 + min($1.plannedMinutes, $1.actualMinutes ?? ($1.done ? $1.plannedMinutes : 0)) }
+        return Int((Double(done) / Double(planned) * 100).rounded())
+    }
+    /// 予定ごとの、のびた分の合計
+    var overMinutes: Int { lines.reduce(0) { $0 + max(0, $1.difference ?? 0) } }
+    /// 勉強した時間の合計
+    var workedMinutes: Int { lines.reduce(0) { $0 + ($1.actualMinutes ?? 0) } }
+    /// いちばん長く勉強した予定
+    var longest: Line? { lines.filter { $0.actualMinutes != nil }.max { $0.actualMinutes! < $1.actualMinutes! } }
+
     static func compute(dayKey: String, items: [PlanItem], sessions: [StudySession], target: Int?) -> DayResult {
         let blocks = DayPace.timed(items)
         let end = target ?? blocks.map(\.end).max()

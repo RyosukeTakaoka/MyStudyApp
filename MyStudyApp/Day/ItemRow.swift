@@ -1,17 +1,22 @@
 import SwiftUI
 
 // 予定・タスクの1行。
-//   ・タップ  → チェックが切りかわる
+//   ・タップ  → チェックが切りかわる(終わると、右に「できた」と出る)
 //   ・長押し  → すぐにタイマーが始まる(メニューは出さない)
 struct ItemRow: View {
     let item: PlanItem
-    /// 右に出す文字(「42分 / 90分」「11:05から 90分」)
+    /// 題名の下に出す文字(「42分 / 90分」「11:05から 90分」)
     var side: String? = nil
     let onToggle: () -> Void
     /// 長押しされたとき(タイマー開始)
     var onLongPress: (() -> Void)? = nil
     /// この予定のタイマーが動いているか(行に印を出す)
     var isTimerRunning = false
+    /// いまの予定か(青いぬりと、進み具合の線を出す)と、進み具合(0〜1)
+    var isCurrent = false
+    var progress: Double? = nil
+    /// 予定より何分のびているか
+    var overMinutes = 0
     /// Anki の予定の枚数(「論点 12/30枚」)。終わると自動でチェックがつく
     var ankiText: String? = nil
     /// 「手順と注意」を開いているか
@@ -29,6 +34,12 @@ struct ItemRow: View {
         }
     }
 
+    private var detail: String? {
+        let end = item.endMinutes.map { "〜\(ClockText.text($0))" }
+        let text = [end, side].compactMap { $0 }.joined(separator: "・")
+        return text.isEmpty ? nil : text
+    }
+
     /// 「▶ 手順と注意」のボタン(押すと開く・閉じる。チェックは切りかわらない)
     private var guideToggle: some View {
         Button {
@@ -43,28 +54,43 @@ struct ItemRow: View {
         }
         .buttonStyle(.plain)
         .foregroundStyle(Color.accentColor)
-        .padding(.leading, 40)   // チェックの丸の分だけ右にずらして、題名とそろえる
+        .padding(.leading, 56)   // 時刻の分だけ右にずらして、題名とそろえる
         .accessibilityLabel(showsGuide ? "手順と注意を閉じる" : "手順と注意を開く")
     }
 
-    /// 1行目: チェック・時刻・題名・科目
+    /// 1行目: 時刻・題名・右のしるし(できた / +10分 / まるいチェック)
     private var mainRow: some View {
         HStack(alignment: .center, spacing: 12) {
-            // チェックの丸
-            Image(systemName: item.done ? "checkmark.circle.fill" : "circle")
-                .font(.title2)
-                .foregroundStyle(item.done ? Color.appGreen : Color.secondary)
+            if let start = item.startMinutes {
+                Text(ClockText.text(start))
+                    .font(.system(size: 15).monospacedDigit())
+                    .foregroundStyle(isCurrent ? Color.appDone : Theme.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .frame(width: 44, alignment: .leading)
+            }
 
-            VStack(alignment: .leading, spacing: 3) {
-                if let time = item.timeRangeText {
-                    Text(time)
-                        .font(.subheadline.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
+            VStack(alignment: .leading, spacing: 4) {
                 Text(item.title)
-                    .font(.system(size: 15, weight: .bold))
-                    .strikethrough(item.done)
-                    .foregroundStyle(item.done ? Theme.secondary : (isTimerRunning ? Color.appYellow : Theme.text))
+                    .font(.system(size: 17, weight: isCurrent ? .semibold : .regular))
+                    .foregroundStyle(item.done ? Theme.secondary : Theme.text)
+                if isCurrent, let progress {
+                    ThinBar(value: progress, color: overMinutes > 0 ? .appNow : .appLink, track: Theme.track, height: 4)
+                        .animation(.easeOut(duration: 0.9), value: progress)
+                }
+                if let detail {
+                    HStack(spacing: 6) {
+                        if isTimerRunning {
+                            Image(systemName: "timer").foregroundStyle(Color.appDone).accessibilityLabel("タイマー中")
+                        }
+                        Text(detail).monospacedDigit()
+                        SubjectTag(subject: item.displaySubject)
+                    }
+                    .font(.system(size: 13))
+                    .foregroundStyle(Theme.secondary)
+                } else {
+                    SubjectTag(subject: item.displaySubject)
+                }
                 if let note = item.note, !note.isEmpty {
                     Text(note)
                         .font(.footnote)
@@ -81,7 +107,7 @@ struct ItemRow: View {
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
-                // 実績は右の「42分 / 90分」に出す。長さの無い予定・手で直したときは、ここにも書く
+                // 実績は「42分 / 90分」に出す。長さの無い予定・手で直したときは、ここにも書く
                 if let minutes = item.actualMinutes, minutes > 0, side == nil || item.actualOverride != nil {
                     Label("実績 \(NowNext.durationText(minutes))" + (item.actualOverride != nil ? "(手直し)" : ""),
                           systemImage: item.actualOverride != nil ? "pencil" : "timer")
@@ -89,26 +115,18 @@ struct ItemRow: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
 
-            Spacer(minLength: 8)
-            VStack(alignment: .trailing, spacing: 6) {
-                if let side {
-                    Text(side)
-                        .font(.system(size: 13).monospacedDigit())
-                        .foregroundStyle(isTimerRunning ? Theme.text : Theme.secondary)
-                        .fixedSize()
-                }
-                HStack(spacing: 5) {
-                    if isTimerRunning {
-                        Image(systemName: "timer")
-                            .font(.caption)
-                            .foregroundStyle(.appGreen)
-                            .accessibilityLabel("タイマー中")
-                    }
-                    SubjectTag(subject: item.displaySubject)
+            if item.done {
+                Text("できた").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.appDone).fixedSize()
+            } else {
+                if overMinutes > 0 { Pill(text: "+\(overMinutes)分").fixedSize() }
+                if !item.isSleep {
+                    Image(systemName: "circle").font(.system(size: 22, weight: .light)).foregroundStyle(Theme.dim)
                 }
             }
         }
+        .frame(minHeight: 40)
         // 文字のない余白の部分も押せるようにする
         .contentShape(Rectangle())
         // 短く押したらチェック、0.4秒以上押したらタイマー開始
@@ -165,6 +183,6 @@ struct GuideBox: View {
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.raised, in: RoundedRectangle(cornerRadius: 10))
-        .padding(.leading, 40)
+        .padding(.leading, 56)
     }
 }

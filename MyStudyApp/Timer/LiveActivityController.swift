@@ -22,14 +22,14 @@ enum LiveActivityController {
             nextTitle: nextTitle,
             nextStart: nextStart,
             plannedMinutes: plannedMinutes,
-            finishAt: plannedMinutes.map { timer.finishDate(plannedMinutes: $0, now: Date()) },
+            finishAt: plannedMinutes.map { finish(timer, plannedMinutes: $0) },
             dayEndAt: dayEnd,
             lateMinutes: lateMinutes
         )
         do {
             _ = try Activity.request(
                 attributes: attributes,
-                content: ActivityContent(state: state, staleDate: nil, relevanceScore: relevance(timer)),
+                content: ActivityContent(state: state, staleDate: staleDate(state), relevanceScore: relevance(timer)),
                 pushType: nil   // サーバーからの更新は使わない
             )
         } catch {
@@ -42,19 +42,33 @@ enum LiveActivityController {
         for activity in Activity<StudyActivityAttributes>.activities where activity.attributes.itemId == timer.itemId.uuidString {
             var state = activity.content.state
             state.startedAt = timer.displayStart
+            state.asksStop = nil
             state.pausedElapsed = timer.isPaused ? timer.priorSeconds + timer.accumulatedSeconds : nil
             // 再開したら、止まっていた分だけ終わりの時刻をうしろにずらす
             if !timer.isPaused, let planned = state.plannedMinutes, let old = state.finishAt {
-                let finish = timer.finishDate(plannedMinutes: planned, now: Date())
+                let finish = finish(timer, plannedMinutes: planned)
                 let delay = max(0, finish.timeIntervalSince(old))
                 state.finishAt = finish
                 state.dayEndAt = state.dayEndAt?.addingTimeInterval(delay)
                 state.lateMinutes = state.lateMinutes.map { $0 + Int((delay / 60).rounded()) }
             }
             Task {
-                await activity.update(ActivityContent(state: state, staleDate: nil, relevanceScore: relevance(timer)))
+                await activity.update(ActivityContent(state: state, staleDate: staleDate(state), relevanceScore: relevance(timer)))
             }
         }
+    }
+
+    /// 予定の長さまで勉強すると終わる時刻。もうのびているときは、すぎた時刻のまま返す(「+3:12」と正しく出すため)
+    private static func finish(_ timer: RunningTimer, plannedMinutes: Int) -> Date {
+        let now = Date()
+        return now.addingTimeInterval(TimeInterval(plannedMinutes * 60) - timer.displaySeconds(now: now))
+    }
+
+    /// 予定の長さが終わる時刻。この時刻がすぎると、iPhone が表示を描き直してくれるので、
+    /// アプリが閉じていても「のびています」のオレンジに変えられる
+    private static func staleDate(_ state: StudyActivityAttributes.ContentState) -> Date? {
+        guard state.pausedElapsed == nil, let finish = state.finishAt, finish > Date() else { return nil }
+        return finish
     }
 
     /// 表示の大事さ。タイマーが2つ以上あるとき、iPhone はこの数が大きいものをダイナミックアイランドに出す。

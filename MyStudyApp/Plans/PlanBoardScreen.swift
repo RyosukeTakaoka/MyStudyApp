@@ -1,12 +1,12 @@
 import SwiftUI
 import UIKit
 
-// 「週・月」タブ。上の切りかえで、3つの画面を出します。
+// 「ふりかえり」タブ。上の切りかえで、3つの画面を出します。
 //   週: 今週の予定と実際のグラフ / 箱: 今週のやること(押せる箱) / 月: このペースならいつ終わるか・期間の計画
 struct PlanBoardScreen: View {
     /// 週・月の計画(タブの外の MainTabView で作って渡す)
     let store: PlanBoardStore
-    /// 予定(グラフと、「今日の分」の箱の黄色い枠に使う)
+    /// 予定(グラフと、「今日の分」の箱の青い枠に使う)
     let dayStore: DayStore
     enum Mode: String, CaseIterable { case week = "週", boxes = "箱", month = "月" }
     @AppStorage("plans.mode") private var mode: Mode = .week
@@ -28,13 +28,16 @@ struct PlanBoardScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            Text("ふりかえり").headline(size: 34)
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
             Picker("出すもの", selection: $mode) {
                 ForEach(Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }
             .pickerStyle(.segmented)
             .frame(maxWidth: 420)
-            .padding(.horizontal, 20)
-            .padding(.vertical, 10)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
 
             switch mode {
             case .week: WeekPaceView(dayStore: dayStore)
@@ -75,7 +78,7 @@ struct PlanBoardScreen: View {
                         if let current = store.sections.first(where: { $0.week.weekStart == store.currentWeekStart }) {
                             WeekCard(section: current, isCurrent: true, todayBoxes: today, onTapBox: tapBox, onLabelBox: label, onSetStart: setStart)
                                 .id(current.id)
-                            Text("今日の予定にチェックを付けると、つながっている箱が自動でうまります。黄色い枠は今日の分です。").note()
+                            Text("今日の予定にチェックを付けると、つながっている箱が自動でうまります。青い枠は今日の分です。").note()
                         }
                         Picker("箱の文字", selection: $showsWeekdays) {
                             Text("曜日").tag(true)
@@ -97,7 +100,7 @@ struct PlanBoardScreen: View {
                         }
                     }
                 }
-                .padding(.horizontal, 20)
+                .padding(.horizontal, 16)
                 .padding(.vertical, 8)
                 // 読みやすい幅にする(iPad は横にならべるぶん広め)
                 .frame(maxWidth: isWide ? 1400 : 820)
@@ -216,7 +219,7 @@ struct TermPlanView: View {
 private struct WeekCard: View {
     let section: WeekSection
     let isCurrent: Bool
-    /// 今日の予定とつながっている箱(黄色い枠を付ける)
+    /// 今日の予定とつながっている箱(青い枠を付ける)
     var todayBoxes: [String: Set<Int>] = [:]
     let onTapBox: (Int, WeekGoal) -> Void
     /// 箱を長押しして名前(曜日)を選んだとき(nil = 名前を消す)
@@ -321,7 +324,7 @@ private struct GoalRow: View {
                 if goal.targetCount > 1 {
                     Text("\(goal.doneCount)/\(goal.targetCount)")
                         .font(.caption.monospacedDigit())
-                        .foregroundStyle(goal.doneCount == goal.targetCount ? Color.appGreen : Color.secondary)
+                        .foregroundStyle(goal.doneCount == goal.targetCount ? Color.appDone : Color.secondary)
                 }
             }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 36, maximum: 40), spacing: 8)], alignment: .leading, spacing: 8) {
@@ -336,11 +339,11 @@ private struct GoalRow: View {
                             .lineLimit(1)
                             .minimumScaleFactor(0.6)
                             .frame(width: 36, height: 36)
-                            .foregroundStyle(done ? Theme.bg : (isToday ? Color.appYellow : Theme.secondary))
-                            .background(done ? Color.appGreen : (isToday ? Theme.yellowFill : Color.clear), in: RoundedRectangle(cornerRadius: 8))
+                            .foregroundStyle(done ? .white : (isToday ? Color.appDone : Theme.secondary))
+                            .background(done ? Color.appBlue : (isToday ? Theme.currentFill : Color.clear), in: RoundedRectangle(cornerRadius: 8))
                             .overlay {
                                 RoundedRectangle(cornerRadius: 8)
-                                    .strokeBorder(isToday ? Color.appYellow : (done ? Color.appGreen : Theme.line), lineWidth: isToday ? 2 : 1.5)
+                                    .strokeBorder(isToday ? Color.appLink : (done ? Color.appBlue : Theme.line), lineWidth: isToday ? 2 : 1.5)
                             }
                     }
                     .buttonStyle(.plain)
@@ -412,7 +415,7 @@ private struct Card<Content: View>: View {
 enum PlanColor {
     static func color(_ name: String?) -> Color {
         switch name?.lowercased() {
-        case "blue": return .appBlue
+        case "blue": return .appLink
         case "yellow", "orange": return .appYellow
         case "red": return .appRed
         case "purple": return .appPurple

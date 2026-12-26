@@ -20,7 +20,7 @@ enum AppSettings {
     static let focusAutoBlocksKey = "settings.focusAutoBlocks"
     /// iPhone のカレンダーと連携するか
     static let calendarSyncKey = "settings.calendarSync"
-    /// 「週・月」タブの箱に、番号の代わりに曜日(名前)を出すか
+    /// 「ふりかえり」タブの箱に、番号の代わりに曜日(名前)を出すか
     static let boxWeekdaysKey = "settings.boxWeekdays"
 
     /// 離れたら知らせる通知の「何分で知らせるか」(0 = 知らせない。保存が無ければ 3分 = 初めからオン)

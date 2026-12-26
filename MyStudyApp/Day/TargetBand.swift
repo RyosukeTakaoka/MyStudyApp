@@ -104,7 +104,7 @@ private struct HoursBar: View {
                 let width = geometry.size.width
                 ZStack(alignment: .leading) {
                     Capsule().fill(Color.secondary.opacity(0.18))
-                    Capsule().fill(Color.appGreen)
+                    Capsule().fill(Color.appDone)
                         .frame(width: width * fraction(total))
                     ForEach(ticks) { tick in
                         Rectangle()

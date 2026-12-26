@@ -5,15 +5,17 @@ import UIKit
 struct DayScreen: View {
     let auth: AuthStore
     @State private var store: DayStore
+    /// タイマーとそのまわりの係(どのタブを見ていても動く)
+    private let hub: TimerHub
     @State private var showsSignOutConfirm = false
     /// ふりかえりの入力欄にカーソルがあるか(キーボードを閉じるのに使う)
     @FocusState private var isReflectionFocused: Bool
-    /// 電波がつながっているかの見張り
-    @State private var network = NetworkMonitor()
-    /// 勉強時間のタイマー(カレンダーのタブでも使うので、外(MainTabView)で作って渡す)
-    private let timer: StudyTimer
     /// 月のカレンダーを開く(カレンダーのタブへ移る)
     private let onOpenMonth: () -> Void
+    /// 今週のふりかえりを開く(ふりかえりのタブへ移る)
+    private let onOpenWeek: () -> Void
+    /// 開いたときの動き(false のあいだは、動きが始まる前の形)
+    @State private var shown = !OpenMotion.shared.willPlay(.day)
     /// 見本の画面か(サインインしないで見る)。サーバー・通知・アラームには何もしない
     private let isGuest: Bool
     /// 「動いているタイマー」の画面・1日のまとめ・終わる時刻・設定
@@ -31,37 +33,29 @@ struct DayScreen: View {
     @State private var showsAddItem = false
     /// 直している予定(nil なら画面を出さない)
     @State private var editingItem: PlanItem?
+    private var timer: StudyTimer { hub.timer }
+    private var nap: NapAlarm { hub.nap }
     /// 集中モード(スクリーンタイム)
-    @State private var screenTime = ScreenTimeController()
+    private var screenTime: ScreenTimeController { hub.screenTime }
     @State private var showsFocusSettings = false
     /// 出発ロックの「今日は出かけない」の画面
     @State private var leaveSkip: LeaveLockWindow?
-    @AppStorage(AppSettings.focusDuringTimerKey) private var focusDuringTimer = true
     @AppStorage(AppSettings.focusAutoBlocksKey) private var focusAutoBlocks = true
     /// iPhone のカレンダー連携
     @AppStorage(AppSettings.calendarSyncKey) private var calendarSyncEnabled = false
     /// 表示中の日の、ほかのカレンダーの予定
     @State private var calendarEvents: [CalendarEventInfo] = []
-    /// 最後にウィジェットへ渡したデータ(カレンダーの予定を足して渡し直すときに使う)
-    @State private var lastWidgetSnapshot: WidgetSnapshot?
     /// 設定(端末に保存される)
-    @AppStorage(AppSettings.autoTimerKey) private var autoTimerEnabled = false
     @AppStorage(AppSettings.remindersKey) private var remindersEnabled = false
-    @AppStorage(AppSettings.remindBeforeKey) private var remindBeforeEnabled = false
-    @AppStorage(AppSettings.remindLateKey) private var remindLateEnabled = false
     /// アプリが前面にあるか・裏に回ったか
     @Environment(\.scenePhase) private var scenePhase
     /// 画面の横幅の種類(iPad の広い画面だと .regular、iPhone の縦向きだと .compact)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
-    /// ログインしている人の id(タイマーをサーバーで共有するときに使う)
-    private let userId: UUID
-    /// 「週・月」タブのやること(予定とつなぐときの選択肢)
+    /// 「ふりかえり」タブのやること(予定とつなぐときの選択肢)
     private let planStore: PlanBoardStore
     /// Anki(予定の行に、答えた枚数を出す・予定にデッキを選ぶ)
     private let ankiStore: AnkiStore
-    /// 仮眠アラーム(イヤホンだけで鳴らす)
-    private let nap: NapAlarm
     @State private var showsNap = false
     /// アラーム(朝起きる・TAC)の設定
     @State private var showsAlarm = false
@@ -69,31 +63,22 @@ struct DayScreen: View {
     @State private var showsIdleNudge = false
     /// 大きな円グラフの画面(リストの外から開く。リストの中から開くと、1回目で閉じてしまうことがあるため)
     @State private var chartDetail: DayChartDetail?
-    /// 勉強のタイマーを止めたあとに出す「止めた理由」(選ばなくてもよい。数秒で消える)
-    @State private var pausePrompt: PausePrompt?
     /// 表示している日の夜の睡眠(ほかの予定と同じように一覧に出す)
     @State private var daySleeps: [SleepPlan] = []
     /// 表示している日の記録(円グラフと、いちばん下の一覧で使う。DayChartSection が読みこむ)
     @State private var dayTimeline = DayTimeline.empty
-    /// 上の帯(試験まで○日・次の答練・累計時間)
-    @State private var targetBand = TargetBandStore()
-    /// タイマーの共有の通信中か / 通信中にもう一度頼まれたか
-    @State private var isSyncingTimers = false
-    @State private var timerSyncAgain = false
-
     /// store: 予定のデータ。Anki タブからも記録を足す(円グラフ・完了のチェック)ので、外(MainTabView)で作って渡す
-    init(auth: AuthStore, userId: UUID, store: DayStore, planStore: PlanBoardStore, ankiStore: AnkiStore,
-         timer: StudyTimer, nap: NapAlarm, isGuest: Bool = false, onOpenMonth: @escaping () -> Void) {
-        self.timer = timer
-        self.nap = nap
-        self.isGuest = isGuest
+    init(auth: AuthStore, hub: TimerHub, planStore: PlanBoardStore, ankiStore: AnkiStore,
+         onOpenMonth: @escaping () -> Void, onOpenWeek: @escaping () -> Void) {
+        self.hub = hub
+        self.isGuest = hub.isGuest
         self.onOpenMonth = onOpenMonth
+        self.onOpenWeek = onOpenWeek
         self.auth = auth
-        self.userId = userId
         self.planStore = planStore
         self.ankiStore = ankiStore
         // @State の最初の値を、引数を使って作る書き方
-        _store = State(initialValue: store)
+        _store = State(initialValue: hub.store)
     }
 
     var body: some View {
@@ -104,10 +89,11 @@ struct DayScreen: View {
             .toolbarBackground(Theme.bg, for: .navigationBar)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbarContent }
-            .confirmationDialog("ログアウトしますか?", isPresented: $showsSignOutConfirm, titleVisibility: .visible) {
+            .alert("ログアウトしますか?", isPresented: $showsSignOutConfirm) {
                 Button("ログアウト", role: .destructive) {
                     Task { await auth.signOut() }
                 }
+                Button("キャンセル", role: .cancel) {}
             } message: {
                 if store.pendingCount > 0 {
                     Text("まだサーバーに送れていない変更が \(store.pendingCount) 件あります。ログアウトすると、その変更は消えます。")
@@ -119,84 +105,19 @@ struct DayScreen: View {
             .refreshable { await store.sync() }
             // ※ 画面全体の「左右スワイプで日付を変える」は、予定の行のスワイプ(編集・明日へ・削除)と
             //   ぶつかって勝手に翌日へ進んでしまうのでやめた。日付は上の矢印・日付・📅 で変える
-            // 画面が出たときに同期する(Claude が書きこんだ新しい予定がすぐ出るように)
-            .task {
-                guard !isGuest else { return }
-                network.start()
-                // ウィジェット用のデータが変わったら、共有フォルダに書き出す
-                store.onSnapshotChanged = { snapshot in
-                    lastWidgetSnapshot = snapshot
-                    publishWidget(snapshot)
-                }
-                applyWidgetToggles()
-                applyWidgetTimerEvents()
-                // 仮眠アラームで寝ていた時間を、円グラフに残す(勉強時間には入れない)
-                let dayStore = store
-                nap.onNapEnded = { start, end in
-                    Self.recordNap(from: start, to: end, store: dayStore)
-                }
-                store.setOnline(network.isOnline)
-                store.requestSync()
-                restoreLiveActivity()
-                screenTime.refresh()
-                checkAutoTimer()
-                requestTimerSync()
-                // 常時ブロックの Invidious の一覧を新しくする(1週間に1回まで)
-                await screenTime.updateInvidiousList()
-            }
-            // 画面が出ているあいだ、30秒ごとに自動タイマーの開始・終了を確かめる
-            .task {
-                while !Task.isCancelled {
-                    try? await Task.sleep(for: .seconds(30))
-                    checkAutoTimer()
-                    screenTime.refresh()
-                    // ほかの端末(iPhone / iPad)で始めた・止めたタイマーを取りこむ
-                    requestTimerSync()
-                }
-            }
-            // 同期が終わるたびに、通知を予約しなおす(Claude が予定を変えても通知が合うように)
-            .task(id: store.lastSyncSucceededAt) {
-                guard !isGuest else { return }
-                await DayGoalStore.shared.sync()
-                if !isGuest { await targetBand.refresh(today: store.today) }
-                await rescheduleReminders()
-                rescheduleFocus()
-                exportToCalendar()
-                checkAutoTimer()
-                // 起きる・家を出るアラームを、新しい予定に合わせる
-                await AlarmCoordinator.shared.refreshSleeps()
-                await AlarmCoordinator.shared.reschedule()
-            }
             // 表示する日が変わったら、その日のカレンダーの予定を読む
-            .task(id: "\(store.selectedDate)|\(calendarSyncEnabled)") {
+            .task(id: "\(store.selectedDate)|\(calendarSyncEnabled)|\(hub.calendarVersion)") {
                 loadCalendarEvents()
             }
             // 表示する日の睡眠を読む(日が変わったとき・同期が終わったとき)
             .task(id: "\(store.selectedDate)|\(store.lastSyncSucceededAt?.timeIntervalSince1970 ?? 0)") {
                 await loadDaySleeps()
             }
-            .onChange(of: calendarSyncEnabled) { _, enabled in
-                Task {
-                    guard !isGuest else { return }
-                    if enabled, !(await CalendarSync.requestAccess()) {
-                        calendarSyncEnabled = false   // 許可されなかったらオフに戻す
-                        return
-                    }
-                    exportToCalendar()
-                    loadCalendarEvents()
-                }
-            }
             .onChange(of: focusAutoBlocks) { _, enabled in
-                rescheduleFocus()
                 // オンにしたのに、スクリーンタイムの許可や使ってよいアプリの選択がまだなら、設定画面を開く
                 if enabled && !screenTime.isReady {
                     showsFocusSettings = true
                 }
-            }
-            // 予定をチェックしたら、その予定の自動の集中モードを外す
-            .onChange(of: store.doneCount) { _, _ in
-                rescheduleFocus()
-                exportToCalendar()   // チェックを付けたら、カレンダーの題名にも ✓ を付ける
             }
             .sheet(item: $leaveSkip) { window in
                 LeaveSkipView(sessionId: window.id)
@@ -213,29 +134,7 @@ struct DayScreen: View {
             .sheet(isPresented: $showsIdleNudge) {
                 IdleNudgeSettingsView()
             }
-            // 勉強のタイマーを止めたら、下に「止めた理由」を小さく出す
-            .overlay(alignment: .bottom) {
-                if let pausePrompt {
-                    PauseReasonBar(title: pausePrompt.title) { reason in
-                        store.setPauseReason(sessionId: pausePrompt.sessionId, reason: reason)
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        withAnimation { self.pausePrompt = nil }
-                    } onSkip: {
-                        withAnimation { self.pausePrompt = nil }
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 8)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
-            }
-            // 何も選ばなければ、8秒で消す(選ばなくてよい)
-            .task(id: pausePrompt?.sessionId) {
-                guard pausePrompt != nil else { return }
-                try? await Task.sleep(for: .seconds(8))
-                guard !Task.isCancelled else { return }
-                withAnimation { pausePrompt = nil }
-            }
-            .sheet(isPresented: $showsFocusSettings, onDismiss: rescheduleFocus) {
+            .sheet(isPresented: $showsFocusSettings, onDismiss: hub.rescheduleFocus) {
                 if DeviceKind.isMac {
                     FocusMacView()   // Mac では Apple のスクリーンタイムの部品が使えないので、説明だけの画面
                 } else {
@@ -252,11 +151,11 @@ struct DayScreen: View {
             }
             .sheet(isPresented: $showsTimers) {
                 TimersScreen(store: store, timer: timer,
-                             onTogglePause: { togglePause($0) },
-                             onStop: { stopTimer($0, markDone: $1) },
-                             onStart: { startTimer(for: $0, isAuto: false) })
+                             onTogglePause: { hub.togglePause($0) },
+                             onStop: { hub.stopTimer($0, markDone: $1) },
+                             onStart: { hub.startTimer(for: $0, isAuto: false) })
             }
-            .sheet(isPresented: $showsSummary) { DaySummaryView(store: store, timer: timer) }
+            .sheet(isPresented: $showsSummary) { DaySummaryView(store: store, timer: timer, onOpenWeek: onOpenWeek) }
             .sheet(isPresented: $showsDayEnd) { DayEndEditor(dayKey: store.selectedDate) }
             .sheet(isPresented: $showsFocusNow) {
                 FocusNowView(screenTime: screenTime,
@@ -275,70 +174,12 @@ struct DayScreen: View {
                         .map { .init(start: Int($0.startMinute), end: Int($0.endMinute), subject: $0.subject) }
                 }
             }
-            // 予定・タイマーが変わったら、「10分ずれたら知らせる」通知を予約し直す
-            .onChange(of: reminderKey) { _, _ in Task { await rescheduleReminders() } }
-            .onChange(of: remindersEnabled) { _, enabled in
-                Task {
-                    guard !isGuest else { return }
-                    if enabled, !(await NotificationScheduler.requestPermission()) {
-                        remindersEnabled = false   // 許可されなかったらオフに戻す
-                    }
-                    await rescheduleReminders()
-                }
-            }
-            .onChange(of: autoTimerEnabled) { _, _ in
-                checkAutoTimer()
-            }
-            // 夜の 0:00 をまたいだら、「今日」を新しい日付に進める
-            // (id: に今日の日付を渡しているので、日付が変わるたびに次の 0:00 を待ち直す)
-            .task(id: store.today) {
-                let seconds = DayKey.secondsUntilNextDay()
-                try? await Task.sleep(for: .seconds(seconds + 1))
-                if !Task.isCancelled {
-                    store.refreshToday()
-                }
-            }
-            // アプリが前面に戻った/裏に回ったとき
+            // アプリが前に戻ったら、iPhone のカレンダーの予定を読み直す
             .onChange(of: scenePhase) { _, phase in
-                switch phase {
-                case .active:
-                    // 開き直したら、ウィジェットでのチェックを取りこみ、日付の変化を確認して同期する
-                    applyWidgetToggles()
-                    applyWidgetTimerEvents()
-                    requestTimerSync()
-                    store.refreshToday()
-                    store.requestSync()
-                    screenTime.refresh()
-                    loadCalendarEvents()
-                    checkAutoTimer()
-                case .inactive, .background:
-                    // 閉じる前に、書きかけのふりかえりを保存する
-                    store.saveReflectionIfNeeded()
-                @unknown default:
-                    break
-                }
+                if phase == .active { loadCalendarEvents() }
             }
-            // ウィジェットのボタンでタイマーが一時停止・終了されたとき
-            .onReceive(NotificationCenter.default.publisher(for: .studyTimerChangedFromWidget)) { _ in
-                applyWidgetTimerEvents()
-            }
-            // Anki の予定の時間に Anki タブで勉強していて、アプリを閉じたとき:
-            // 勉強のタイマーが動いていなければ、自動の集中モードを終える(ほかのアプリを開けるように)
-            .onReceive(NotificationCenter.default.publisher(for: .ankiStudyLeftApp)) { _ in
-                let studying = timer.activeTimers.contains { StudyKind.isStudy(subject: $0.subject, title: $0.title) }
-                guard !studying else { return }
-                screenTime.refresh()
-                screenTime.endAutoByUser()
-            }
-            // 電波がつながった/切れたとき(つながった瞬間に、たまっていた変更を送る)
-            .onChange(of: network.isOnline) { _, online in
-                store.setOnline(online)
-                if online { requestTimerSync() }
-            }
-            // この端末でタイマーを変えたら(始めた・一時停止・再開・終了)、すぐサーバーへ送る
-            .onChange(of: timer.timers) { _, _ in
-                if !timer.dirtyItemIds.isEmpty { requestTimerSync() }
-            }
+            .playsOpenMotion(.day, shown: $shown)
+            .overlay(alignment: .bottom) { PauseReasonOverlay(hub: hub) }
             // 長押しでタイマーを始めたら、いちばん上のタイマーまで移動する
             .onChange(of: scrollToTimerRequest) { _, _ in
                 Task { @MainActor in
@@ -353,28 +194,6 @@ struct DayScreen: View {
             }
             }
         }
-        // この画面が閉じられたら(ログアウト)、同期を止める
-        .onAppear { store.setActive(true) }
-        .onDisappear { store.setActive(false) }
-    }
-
-    // MARK: - 仮眠の記録
-
-    /// 仮眠アラームで寝ていた時間(始めた〜止めた)を、タイマーの記録として残す(円グラフに「睡眠」の色で出る)。
-    /// その時間帯に「仮眠」「昼寝」の予定があれば、その予定の記録にする
-    static func recordNap(from start: Date, to end: Date, store: DayStore) {
-        let dayKey = DayKey.today(now: start)
-        let startMinutes = DayKey.minutesOfDay(start)
-        let match = store.upcomingItems(days: 0).first { item in
-            guard item.date == dayKey, item.title.contains("仮眠") || item.title.contains("昼寝"),
-                  let itemStart = item.startMinutes, let itemEnd = item.endMinutes else { return false }
-            // 予定の時刻と少しずれて寝始めてもつながるように、前後 30 分までは同じ予定とみなす
-            return itemStart - 30 <= startMinutes && startMinutes < itemEnd + 30
-        }
-        store.recordSession(StudySession(
-            itemId: match?.id ?? UUID(), itemDate: match?.date ?? dayKey,
-            title: match?.title ?? "仮眠", subject: StudyKind.sleepSubject,
-            startedAt: start, endedAt: end, endReason: "stop"))
     }
 
     // MARK: - 画面の並べ方(iPhone は1列、iPad は2列)
@@ -429,8 +248,8 @@ struct DayScreen: View {
                     focusSection
                     timerSection
                     nowNextSection
-                    chartSection
                     itemSections
+                    chartSection
                     progressSection
                     goalSection
                     calendarEventsSection
@@ -440,6 +259,7 @@ struct DayScreen: View {
                 .listRowBackground(Theme.card)
             }
             .listSectionSpacing(14)
+            .contentMargins(.top, 4, for: .scrollContent)
             .themedList()
         }
     }
@@ -449,7 +269,7 @@ struct DayScreen: View {
     private var heroSection: some View {
         Section {
             if store.isToday {
-                DayHero(store: store, timer: timer, onOpenSummary: { showsSummary = true }, onOpenGoal: { showsDayEnd = true })
+                DayHero(store: store, timer: timer, shown: shown, onOpenSummary: { showsSummary = true }, onOpenGoal: { showsDayEnd = true })
             } else if store.selectedDate < store.today {
                 Button("この日のまとめを見る") { showsSummary = true }
                     .buttonStyle(OutlineButtonStyle(height: 44))
@@ -464,7 +284,7 @@ struct DayScreen: View {
     /// いちばん上の帯(今日を表示しているときだけ)
     @ViewBuilder
     private var targetBandSection: some View {
-        if store.isToday, let data = targetBand.data {
+        if store.isToday, let data = hub.targetBand.data {
             TargetBandSection(data: data, today: store.today)
         }
     }
@@ -472,13 +292,14 @@ struct DayScreen: View {
     /// 「今 → 次」は、今日を表示しているときだけ出す
     @ViewBuilder
     private var nowNextSection: some View {
-        if store.isToday && !store.blocks.isEmpty {
+        // タイマーが動いているあいだは、上のタイマーのカードと、下の青い行が「今」を出しているので、くり返さない
+        if store.isToday && !store.blocks.isEmpty && timer.activeTimers.isEmpty {
             Section {
                 NowNextCard(
                     items: store.items + sleepItems,
                     calendarEvents: store.selectedDate == store.today ? calendarEvents : [],
                     runningItemIds: Set(timer.timers.map(\.itemId)),
-                    onStartTimer: { startTimer(for: $0, isAuto: false) }
+                    onStartTimer: { hub.startAndOpen($0, from: $1) }
                 )
             }
         }
@@ -519,7 +340,7 @@ struct DayScreen: View {
     private func loadDaySleeps() async {
         guard !isGuest else { return }
         let night = store.selectedDate
-        if let sleeps = await loadSleeps(fromNight: night, toNight: night) {
+        if let sleeps = await hub.loadSleeps(fromNight: night, toNight: night) {
             daySleeps = sleeps
         }
     }
@@ -638,8 +459,9 @@ struct DayScreen: View {
         ForEach(timer.timers, id: \.itemId) { running in
             Section {
                 TimerCard(running: running, item: store.anyItem(id: running.itemId),
-                          onTogglePause: { togglePause(running.itemId) },
-                          onStop: { stopTimer(running.itemId, markDone: $0) })
+                          onTogglePause: { hub.togglePause(running.itemId) },
+                          onStop: { hub.stopTimer(running.itemId, markDone: $0) },
+                          onOpen: { hub.open(running.itemId) })
                     .padding(.vertical, 6)
                     .id(Self.timerRowID(running.itemId))
             }
@@ -655,254 +477,12 @@ struct DayScreen: View {
         }
     }
 
-    /// タイマーを始める(ライブアクティビティも出す)
-    private func startTimer(for item: PlanItem, isAuto: Bool) {
-        let plannedEnd = item.endMinutes.flatMap { DayKey.date(dayKey: item.date, minutes: $0) }
-        let running = RunningTimer(
-            itemId: item.id,
-            title: item.title,
-            subject: item.displaySubject,   // 「仮眠」が「生活」で入っていても、記録は「睡眠」にする
-            startedAt: Date(),
-            plannedEnd: plannedEnd,
-            isAuto: isAuto,
-            // この予定ですでに記録してある時間(「記録して終了」したあとにまた始めたとき、続きから表示する)
-            priorSeconds: TimeInterval(currentActualMinutes(of: item) * 60),
-            itemDate: item.date
-        )
-        timer.start(running)
-        showLiveActivity(for: running)
-        updateFocusForTimers()
-    }
-
-    /// タイマー中の集中モード: 動いているタイマーが1つでもあればかけ、全部止まったら外す
-    private func updateFocusForTimers() {
-        // 勉強のタイマーだけを見る(食事などのタイマーでは集中モードにしない)
-        let active = timer.activeTimers.filter { StudyKind.isStudy(subject: $0.subject, title: $0.title) }
-        if active.isEmpty {
-            screenTime.endForTimer()
-        } else if focusDuringTimer && screenTime.isReady {
-            // いちばん遅く終わる予定に合わせる
-            screenTime.startForTimer(plannedEnd: active.compactMap(\.plannedEnd).max())
-        }
-    }
-
-    /// その予定の、いちばん新しい記録(分)。画面のリストを優先し、無ければ渡された値を使う
-    private func currentActualMinutes(of item: PlanItem) -> Int {
-        let latest = store.items.first { $0.id == item.id }
-            ?? store.upcomingItems(days: 0).first { $0.id == item.id }
-            ?? item
-        return latest.actualMinutes ?? 0
-    }
-
-    /// 一時停止 ⇄ 再開
-    private func togglePause(_ itemId: UUID) {
-        guard let running = timer.timer(for: itemId) else { return }
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        if running.isPaused {
-            timer.resume(itemId: itemId, now: Date())
-        } else {
-            // 一時停止までの区間を記録に残す
-            let session = timer.pause(itemId: itemId, now: Date())
-            store.recordSession(session)
-            askPauseReason(session)
-            // 自動の集中モードは、一時停止を押したら終える(押したほうを優先)
-            if StudyKind.isStudy(subject: running.subject, title: running.title) {
-                screenTime.endAutoByUser()
-            }
-        }
-        updateFocusForTimers()
-        // ライブアクティビティも、止まった時間/続きの時間に出し直す
-        if let updated = timer.timer(for: itemId) {
-            showLiveActivity(for: updated)
-        }
-    }
-
-    /// タイマーを止めて、勉強時間を記録する。
-    /// reason: 記録に残す止めた理由(省略すると、完了なら done、そうでなければ stop)
-    private func stopTimer(_ itemId: UUID, markDone: Bool, reason: String? = nil) {
-        let stopped = timer.timer(for: itemId)
-        guard let result = timer.stop(itemId: itemId, now: Date(), reason: reason ?? (markDone ? "done" : "stop")) else { return }
-        store.recordSession(result.session)
-        // 「記録して終了」のときだけ、止めた理由を聞く(完了・自動で止まったときは聞かない)
-        if !markDone, reason == nil { askPauseReason(result.session) }
-        LiveActivityController.end(itemId: itemId)
-        // 自分で「完了」「記録して終了」を押したら、自動の集中モードも終える(自動タイマーが止まったときは別)
-        if reason != "auto", let stopped, StudyKind.isStudy(subject: stopped.subject, title: stopped.title) {
-            screenTime.endAutoByUser()
-        }
-        updateFocusForTimers()
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        store.recordStudy(itemId: result.itemId, minutes: result.minutes, markDone: markDone)
-    }
-
-    /// 勉強のタイマーを止めたとき、止めた理由を1タップで選べるようにする(選ばなくてもよい)
-    private func askPauseReason(_ session: StudySession?) {
-        guard let session, StudyKind.isStudy(subject: session.subject, title: session.title) else { return }
-        withAnimation { pausePrompt = PausePrompt(sessionId: session.id, title: session.title) }
-    }
-
-    // MARK: - タイマーの共有(iPhone と iPad)
-
-    /// タイマーをサーバーと合わせる(通信中に頼まれたら、終わってからもう一度)
-    private func requestTimerSync() {
-        guard !isGuest, network.isOnline else { return }
-        if isSyncingTimers {
-            timerSyncAgain = true
-            return
-        }
-        isSyncingTimers = true
-        Task { @MainActor in
-            defer { isSyncingTimers = false }
-            repeat {
-                timerSyncAgain = false
-                do {
-                    let changes = try await TimerSync.sync(timer: timer, userId: userId, api: RemoteAPI())
-                    applyTimerChanges(changes)
-                } catch {
-                    // 送れなかった変更は覚えてあるので、次の機会(30秒後・電波が戻ったとき)にまた送る
-                    print("タイマーの共有に失敗: \(error)")
-                    return
-                }
-            } while timerSyncAgain
-        }
-    }
-
-    /// ほかの端末で始めた・変えた・止めたタイマーに合わせて、ライブアクティビティと集中モードを直す
-    private func applyTimerChanges(_ changes: TimerRemoteChanges) {
-        guard !changes.isEmpty else { return }
-        for itemId in changes.removed {
-            LiveActivityController.end(itemId: itemId)
-        }
-        for running in changes.changed {
-            LiveActivityController.update(running)
-        }
-        for running in changes.added {
-            showLiveActivity(for: running)
-        }
-        updateFocusForTimers()
-    }
-
-    /// ウィジェットでのチェックを取りこむ。勉強の予定を完了にしていたら、自動の集中モードを終える
-    private func applyWidgetToggles() {
-        let toggles = SharedStore.takePendingToggles()
-        let studyIds = Set(store.items.filter(\.isStudy).map(\.id))
-        if toggles.contains(where: { $0.done && studyIds.contains($0.itemId) }) {
-            screenTime.endAutoByUser()
-        }
-        store.applyWidgetToggles(toggles)
-    }
-
-    /// ウィジェットのボタンで変わったタイマーを読み直し、止めた区間・勉強時間を記録に取りこむ
-    private func applyWidgetTimerEvents() {
-        let events = TimerWidgetActions.takeEvents()
-        timer.reload()
-        for event in events {
-            store.recordSession(event.session)
-            switch event.action {
-            case .stop:
-                LiveActivityController.end(itemId: event.itemId)
-                store.recordStudy(itemId: event.itemId, minutes: event.minutes ?? 0, markDone: event.markDone)
-                if let session = event.session, StudyKind.isStudy(subject: session.subject, title: session.title) {
-                    screenTime.endAutoByUser()
-                }
-            case .pause, .resume:
-                if let updated = timer.timer(for: event.itemId) {
-                    LiveActivityController.update(updated)
-                }
-            }
-        }
-        updateFocusForTimers()
-    }
-
-    /// 自動タイマー: 予定の時間になったら始め、終了時刻を過ぎたら止める
-    private func checkAutoTimer() {
-        // 自動で始めたタイマーは、設定に関係なく終了時刻で止める
-        for itemId in timer.itemIdsToAutoStop(now: Date()) {
-            stopTimer(itemId, markDone: false, reason: "auto")
-        }
-        guard autoTimerEnabled, scenePhase == .active else { return }
-        let todayItems = store.upcomingItems(days: 0)
-        if let item = timer.autoStartCandidate(
-            items: todayItems,
-            dayKey: store.today,
-            nowMinutes: DayKey.minutesOfDay(Date())
-        ) {
-            timer.markAutoStarted(item, dayKey: store.today)
-            startTimer(for: item, isAuto: true)
-        }
-    }
-
-    /// ライブアクティビティを出す(次の予定も一緒に表示する)
-    private func showLiveActivity(for running: RunningTimer) {
-        guard !isGuest, UserDefaults.standard.object(forKey: AppSettings.liveActivityKey) as? Bool ?? true else { return }
-        let todayItems = store.upcomingItems(days: 0)
-        let startedMinutes = DayKey.minutesOfDay(running.startedAt)
-        let next = NowNext.compute(items: todayItems, nowMinutes: startedMinutes).next
-        let nextStart = next.flatMap { item in
-            item.startMinutes.flatMap { DayKey.date(dayKey: item.date, minutes: $0) }
-        }
-        let planned = store.anyItem(id: running.itemId).map(PaceMath.planned) ?? 0
-        let dayEnd = store.pace(timer: timer, now: Date(), dayKey: store.today)
-        LiveActivityController.start(running, nextTitle: next?.title, nextStart: nextStart,
-                                     plannedMinutes: planned > 0 ? planned : nil,
-                                     dayEnd: dayEnd.projectedEnd.flatMap { DayKey.date(dayKey: store.today, minutes: $0) },
-                                     lateMinutes: dayEnd.lateMinutes)
-    }
-
-    /// アプリを開き直したとき、タイマーが動いているのにライブアクティビティが消えていたら出し直す
-    private func restoreLiveActivity() {
-        for running in timer.timers where !LiveActivityController.isShowing(itemId: running.itemId) {
-            showLiveActivity(for: running)
-        }
-    }
-
     // MARK: - カレンダー連携
-
-    /// 今日から7日分の予定ブロックを「MyStudy」カレンダーに書き出す
-    private func exportToCalendar() {
-        guard calendarSyncEnabled, !isGuest else { return }
-        let today = store.today
-        let items = store.upcomingItems(days: 7)
-        Task {
-            // 睡眠の予定も読んで、カレンダーに「睡眠」として書き出す(アプリの画面には出さない)。
-            // 昨夜の分(今朝まで)もふくめる
-            let sleeps = await loadSleeps(fromNight: DayKey.adding(-1, to: today), toNight: DayKey.adding(7, to: today))
-            CalendarSync.export(items: items, sleeps: sleeps, from: today, to: DayKey.adding(7, to: today))
-        }
-    }
-
-    /// 睡眠の予定を読む。読めなければ端末に取っておいた分、それも無ければ nil(カレンダーの「睡眠」に手をつけない)
-    private func loadSleeps(fromNight: String, toNight: String) async -> [SleepPlan]? {
-        do {
-            let sleeps = try await RemoteAPI().fetchSleeps(fromNight: fromNight, toNight: toNight)
-            SleepCache.save(sleeps)
-            return sleeps
-        } catch {
-            return SleepCache.load()?.filter { $0.night >= fromNight && $0.night <= toNight }
-        }
-    }
 
     private func loadCalendarEvents() {
         guard !isGuest else { return }
         calendarEvents = calendarSyncEnabled ? CalendarSync.events(on: store.selectedDate) : []
-        // カレンダーの予定が変わったかもしれないので、ウィジェットにも渡し直す
-        if let lastWidgetSnapshot {
-            publishWidget(lastWidgetSnapshot)
-        }
-    }
-
-    /// ウィジェットにデータを渡す。カレンダー連携がオンなら、その日のカレンダーの予定(時間のあるもの)も足す。
-    /// ウィジェットは、予定が無い時間の「今」にカレンダーの予定(例: 授業の「化学」)を出す
-    private func publishWidget(_ snapshot: WidgetSnapshot) {
-        var snapshot = snapshot
-        if calendarSyncEnabled && CalendarSync.isAuthorized {
-            for key in snapshot.days.keys {
-                snapshot.days[key]?.events = CalendarSync.events(on: key)
-                    .filter { !$0.isAllDay }
-                    .map { WidgetCalendarEvent(title: $0.title, start: $0.start, end: $0.end) }
-            }
-        }
-        WidgetBridge.publish(snapshot)
+        hub.republishWidget()
     }
 
     /// ほかのカレンダー(学校・Google など)の予定
@@ -929,12 +509,6 @@ struct DayScreen: View {
         }
     }
 
-    /// 予定ブロックの自動の集中モードを登録しなおす
-    private func rescheduleFocus() {
-        guard !isGuest else { return }
-        screenTime.rescheduleBlocks(items: store.upcomingItems(days: 1), enabled: focusAutoBlocks)
-    }
-
     /// 集中モード中のお知らせ
     @ViewBuilder
     private var focusSection: some View {
@@ -945,7 +519,7 @@ struct DayScreen: View {
                     HStack {
                         Label("集中モード中", systemImage: "lock.fill")
                             .font(.system(size: 14, weight: .bold))
-                            .foregroundStyle(Color.appYellow)
+                            .foregroundStyle(Color.appNow)
                         Spacer()
                         Text("\(ClockText.text(DayKey.minutesOfDay(until))) まで")
                             .font(.system(size: 13).monospacedDigit())
@@ -954,28 +528,6 @@ struct DayScreen: View {
                     }
                 }
             }
-        }
-    }
-
-    /// 通知を予約し直すきっかけ(設定・動いているタイマー・チェック・予定の時刻)
-    private var reminderKey: String {
-        let timers = timer.timers.map { "\($0.itemId)\($0.isPaused)\($0.startedAt.timeIntervalSince1970)" }.joined()
-        return "\(remindBeforeEnabled)\(remindLateEnabled)\(timers)\(store.doneCount)\(store.items.map { $0.startTime ?? "" }.joined())"
-    }
-
-    /// 通知を予約しなおす(オフなら全部消す)
-    private func rescheduleReminders() async {
-        guard !isGuest else { return }
-        if remindersEnabled || remindBeforeEnabled || remindLateEnabled {
-            var options = ReminderPlan.Options()
-            options.atStart = remindersEnabled
-            options.beforeMinutes = remindBeforeEnabled ? 5 : nil
-            options.lateMinutes = remindLateEnabled ? 10 : nil
-            await NotificationScheduler.reschedule(
-                ReminderPlan.make(items: store.upcomingItems(days: 7), now: Date(), options: options, timers: timer.timers)
-            )
-        } else {
-            await NotificationScheduler.removeAll()
         }
     }
 
@@ -1026,7 +578,7 @@ struct DayScreen: View {
             } header: {
                 Label("Claude より", systemImage: "bubble.left.and.text.bubble.right")
             }
-            .listRowBackground(Theme.yellowFill)
+            .listRowBackground(Theme.currentFill)
         }
     }
 
@@ -1044,7 +596,7 @@ struct DayScreen: View {
                         if store.doneCount == store.totalCount {
                             Label("全部おわり!", systemImage: "party.popper")
                                 .font(.subheadline)
-                                .foregroundStyle(.appGreen)
+                                .foregroundStyle(.appDone)
                         }
                     }
                     ProgressView(value: Double(store.doneCount), total: Double(store.totalCount))
@@ -1085,32 +637,44 @@ struct DayScreen: View {
             }
         } else {
             let blocks = blocksWithSleep
+            let pace = store.isToday ? store.pace(timer: timer, now: Date()) : nil
             if !blocks.isEmpty {
                 Section("予定") {
-                    ForEach(blocks) { item in
-                        itemRow(item)
+                    ForEach(Array(blocks.enumerated()), id: \.element.id) { index, item in
+                        itemRow(item, entry: pace?.entries.first { $0.id == item.id })
+                            .dropIn(shown, index: index)
                     }
                 }
             }
             if !store.tasks.isEmpty {
                 Section("やること") {
                     ForEach(store.tasks) { item in
-                        itemRow(item)
+                        itemRow(item, entry: nil)
                     }
                 }
             }
         }
     }
 
-    private func itemRow(_ item: PlanItem) -> some View {
-        ItemRow(
+    private func itemRow(_ item: PlanItem, entry: DayPace.Entry?) -> some View {
+        let running = timer.timer(for: item.id)
+        let planned = PaceMath.planned(item)
+        let worked = running.map { Int($0.displaySeconds(now: Date()) / 60) } ?? 0
+        let minute = DayKey.minutesOfDay(Date())
+        // いまの予定: タイマーが動いているもの。無ければ、いまの時刻の予定
+        let isCurrent = running != nil || (timer.timers.isEmpty && entry.map { $0.state == .waiting && $0.plannedStart <= minute } ?? false)
+        return ItemRow(
             item: item,
-            side: sideText(item),
+            side: sideText(item, entry: entry),
             onToggle: { toggle(item) },
             onLongPress: { startTimerByLongPress(item) },
-            isTimerRunning: timer.timer(for: item.id) != nil,
+            isTimerRunning: running != nil,
+            isCurrent: isCurrent,
+            progress: planned > 0 ? Double(worked) / Double(planned) : nil,
+            overMinutes: running != nil && planned > 0 ? max(0, worked - planned) : (isCurrent ? max(0, entry?.shift ?? 0) : 0),
             ankiText: ankiText(item)
         )
+        .listRowBackground(isCurrent ? Theme.currentFill : Theme.card)
         // 左へスワイプすると出るボタン
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             // 睡眠の行は、ここでは直せない(Claude が sleep_plans で決める)
@@ -1123,7 +687,7 @@ struct DayScreen: View {
             Button("明日へ", systemImage: "arrow.turn.down.right") {
                 store.moveToTomorrow(item)
             }
-            .tint(.appYellow)
+            .tint(.appNow)
             Button("編集", systemImage: "pencil") {
                 editingItem = item
             }
@@ -1133,7 +697,7 @@ struct DayScreen: View {
     }
 
     /// 行の右に出す文字。勉強したら「42分 / 90分」、まだなら「11:05から 90分」(おくれていれば、このままなら始まる時刻)
-    private func sideText(_ item: PlanItem) -> String? {
+    private func sideText(_ item: PlanItem, entry: DayPace.Entry?) -> String? {
         let planned = PaceMath.planned(item)
         guard planned > 0 else { return nil }
         if let running = timer.timer(for: item.id) {
@@ -1141,7 +705,7 @@ struct DayScreen: View {
         }
         if let actual = item.actualMinutes, actual > 0 { return "\(actual)分 / \(planned)分" }
         guard store.isToday, !item.done,
-              let entry = store.pace(timer: timer, now: Date()).entries.first(where: { $0.id == item.id }),
+              let entry,
               entry.state == .waiting, entry.shift > 0 else { return "\(planned)分" }
         return "\(ClockText.text(entry.start))から \(planned)分"
     }
@@ -1158,7 +722,7 @@ struct DayScreen: View {
         // その予定のタイマーがもうあれば、新しく始めずに、そのタイマーまで移動するだけ
         if timer.timer(for: item.id) == nil {
             UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
-            startTimer(for: item, isAuto: false)
+            hub.startTimer(for: item, isAuto: false)
         }
         scrollTargetItemId = item.id
         scrollToTimerRequest += 1   // 数字が変わると、上の onChange が動いてタイマーまで移動する

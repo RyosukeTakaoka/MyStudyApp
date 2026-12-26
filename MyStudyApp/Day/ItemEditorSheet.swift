@@ -249,7 +249,7 @@ struct ItemEditorSheet: View {
                 .padding(.vertical, 6)
                 .frame(minWidth: 36)
                 .foregroundStyle(isOn ? Color.white : Color.primary)
-                .background(isOn ? Color.accentColor : (isDone ? Color.appGreen.opacity(0.25) : Color.secondary.opacity(0.12)),
+                .background(isOn ? Color.accentColor : (isDone ? Color.appDone.opacity(0.25) : Color.secondary.opacity(0.12)),
                             in: RoundedRectangle(cornerRadius: 8))
         }
         .buttonStyle(.plain)
@@ -272,7 +272,7 @@ struct ItemEditorSheet: View {
 
     private var goalFooter: String {
         if weekGoals.isEmpty && draft.goalTitle.isEmpty {
-            return "この週の「週・月の計画」のやることが、まだ端末にありません。「週・月」タブを開くと読みこまれます。"
+            return "この週の「週・月の計画」のやることが、まだ端末にありません。「ふりかえり」タブを開くと読みこまれます。"
         }
         var text = "つなぐと、この予定をチェックしたときに、そのやることの箱が埋まります(外すと戻ります)。"
         if let selectedGoal, selectedGoal.targetCount > 1 {

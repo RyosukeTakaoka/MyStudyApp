@@ -5,7 +5,7 @@ import SwiftUI
 enum SubjectStyle {
     static func color(for subject: String) -> Color {
         switch subject {
-        case "鑑定理論", "英語": return .appBlue
+        case "鑑定理論", "英語": return .appLink
         case "行政法規": return .appTeal
         case "民法": return .appOrange
         case "経済": return .appGreen

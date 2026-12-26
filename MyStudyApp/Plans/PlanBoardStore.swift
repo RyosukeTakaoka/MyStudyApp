@@ -24,7 +24,7 @@ struct PlanBoardCache: Codable, Equatable {
     var pendingStarts: [UUID: Int]? = nil
 }
 
-// 「週・月」タブのデータを持つ場所。
+// 「ふりかえり」タブのデータを持つ場所。
 // 考え方は今日の画面と同じで、画面は端末に保存した内容を表示し、裏でサーバーと同期します。
 @MainActor
 @Observable
@@ -96,7 +96,7 @@ final class PlanBoardStore {
 
     var pendingCount: Int { cache.pending.count + (cache.pendingLabels?.count ?? 0) + (cache.pendingStarts?.count ?? 0) }
 
-    /// その週(月曜日の日付)のやること。予定とつなぐときの選択肢に使う(並びは「週・月」タブと同じ)
+    /// その週(月曜日の日付)のやること。予定とつなぐときの選択肢に使う(並びは「ふりかえり」タブと同じ)
     func goals(weekStart: String) -> [WeekGoal] {
         cache.goals
             .filter { $0.weekStart == weekStart }

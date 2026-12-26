@@ -3,32 +3,39 @@ import SwiftUI
 // アプリとウィジェットで共通の「色」と「部品」。
 // 画面の色を変えたいときは、まずここを直します(React でいう、テーマの変数と共通コンポーネントの置き場所)。
 
-/// 色の一覧(16進数の色を、名前で使えるようにしたもの)
+/// 色の一覧(16進数の色を、名前で使えるようにしたもの)。
+/// 決まり: 予定 = 灰色の点線、実際 = 青、「いま」と「おわり・のびた分」= オレンジ
 enum Theme {
     /// 画面の背景
-    static let bg = Color(hex: 0x0F1012)
-    /// もっと暗い背景(アラーム・集中モード中の画面)
-    static let deepBG = Color(hex: 0x08090B)
+    static let bg = Color(hex: 0x000000)
+    /// アラーム・集中モード中・タイマーの画面の背景
+    static let deepBG = Color(hex: 0x111114)
     /// カード
-    static let card = Color(hex: 0x18191C)
-    /// カードの中の、少し明るい箱
-    static let raised = Color(hex: 0x222327)
+    static let card = Color(hex: 0x1C1C1E)
+    /// カードの中の、少し明るい箱・灰色のボタン
+    static let raised = Color(hex: 0x2C2C2E)
     /// 線・バーのみぞ
-    static let line = Color(hex: 0x2E2F33)
-    /// 予定の点線・目立たせない文字
-    static let dim = Color(hex: 0x5E5F63)
+    static let line = Color(hex: 0x3A3A3C)
+    /// 予定の点線
+    static let dim = Color(hex: 0x636366)
     /// 説明の文字
-    static let secondary = Color(hex: 0x8C8C8C)
+    static let secondary = Color(hex: 0x8E8E93)
+    /// 説明の文字(少し明るい)
+    static let soft = Color(hex: 0xAEAEB2)
     /// ふつうの文字
-    static let text = Color(hex: 0xEDEDED)
-    /// 黄色い枠の中のぬり
-    static let yellowFill = Color(hex: 0x2A2414)
+    static let text = Color(hex: 0xFFFFFF)
+    /// 青い箱の上の、説明の文字
+    static let onBlue = Color(hex: 0xE8EEFC)
+    /// いまの予定の行のぬり
+    static let currentFill = Color(hex: 0x16213D)
+    /// 青いバーのみぞ
+    static let track = Color(hex: 0x2C3A60)
     /// 青い文字(背景が暗いところで読みやすい青)
-    static let lightBlue = Color(hex: 0x9DB0FF)
+    static let lightBlue = Color(hex: 0x8FB0FF)
 
-    /// 予定どおり = 緑、少しおそい = 黄、かなりおそい(16分以上) = 赤
+    /// 間に合っている = 青、おそい = オレンジ
     static func lateColor(_ minutes: Int) -> Color {
-        minutes <= 0 ? .appGreen : (minutes <= 15 ? .appYellow : .appRed)
+        minutes <= 0 ? .appDone : .appNow
     }
 }
 
@@ -43,7 +50,14 @@ extension Color {
 // 「.foregroundStyle(.appGreen)」のように、点から始まる書き方でも使えるようにする
 extension ShapeStyle where Self == Color {
     static var appYellow: Color { Color(hex: 0xFFC94D) }
-    static var appBlue: Color { Color(hex: 0x5B7CFF) }
+    /// 実際・ボタンの青(ぬりに使う)
+    static var appBlue: Color { Color(hex: 0x2F5FE0) }
+    /// 青い線・えらんでいる枠
+    static var appLink: Color { Color(hex: 0x5B8CFF) }
+    /// 「いま」と「おわり・のびた分」のオレンジ
+    static var appNow: Color { Color(hex: 0xFF8A3D) }
+    /// 「できた」「間に合う」の青い文字
+    static var appDone: Color { Color(hex: 0x8FB0FF) }
     static var appGreen: Color { Color(hex: 0x3DDC97) }
     static var appRed: Color { Color(hex: 0xFF5A4D) }
     static var appPurple: Color { Color(hex: 0x8E7CFF) }
@@ -73,8 +87,8 @@ struct ScreenTopLine: View {
 
 extension Text {
     /// 画面の見出し(太くて大きい字)
-    func headline(size: CGFloat = 26) -> some View {
-        font(.system(size: size, weight: .black))
+    func headline(size: CGFloat = 22) -> some View {
+        font(.system(size: size, weight: .bold))
             .lineSpacing(size * 0.16)
             .foregroundStyle(Theme.text)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -111,18 +125,18 @@ extension View {
     }
 }
 
-/// 黄色いしるし(「目標より5分おそい」)
+/// しるし(「+15分」「目標より5分おそい」)。オレンジの上は黒い字
 struct Pill: View {
     let text: String
-    var color: Color = .appYellow
+    var color: Color = .appNow
 
     var body: some View {
         Text(text)
-            .font(.system(size: 12, weight: .bold))
-            .foregroundStyle(Theme.bg)
+            .font(.system(size: 13, weight: .semibold).monospacedDigit())
+            .foregroundStyle(.black)
             .padding(.horizontal, 10)
-            .padding(.vertical, 4)
-            .background(color, in: Capsule())
+            .padding(.vertical, 2)
+            .background(color, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 }
 
@@ -171,26 +185,26 @@ struct ThinBar: View {
 
 // MARK: - ボタン
 
-/// 白くて大きい、いちばん大事なボタン
+/// 青い丸形の、いちばん大事なボタン
 struct PrimaryButtonStyle: ButtonStyle {
-    var height: CGFloat = 52
+    var height: CGFloat = 50
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 15, weight: .bold))
+            .font(.system(size: height < 48 ? 15 : 17, weight: .semibold))
             .lineLimit(1)
             .minimumScaleFactor(0.7)
-            .foregroundStyle(Theme.bg)
+            .foregroundStyle(Color.white.opacity(isEnabled ? 1 : 0.4))
+            .padding(.horizontal, 12)
             .frame(maxWidth: .infinity)
             .frame(height: height)
-            .background(Theme.text.opacity(isEnabled ? (configuration.isPressed ? 0.75 : 1) : 0.3),
-                        in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .contentShape(Rectangle())
+            .background(Color.appBlue.opacity(isEnabled ? (configuration.isPressed ? 0.75 : 1) : 0.3), in: Capsule())
+            .contentShape(Capsule())
     }
 }
 
-/// 線だけのボタン
+/// 灰色の丸形のボタン
 struct OutlineButtonStyle: ButtonStyle {
     var height: CGFloat = 50
     var color: Color = Theme.text
@@ -198,17 +212,14 @@ struct OutlineButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 14, weight: .bold))
+            .font(.system(size: height < 48 ? 15 : 17, weight: .semibold))
             .lineLimit(1)
             .minimumScaleFactor(0.7)
             .foregroundStyle(color.opacity(isEnabled ? 1 : 0.35))
+            .padding(.horizontal, 12)
             .frame(maxWidth: .infinity)
             .frame(height: height)
-            .background(configuration.isPressed ? Theme.card : Color.clear,
-                        in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.line, lineWidth: 1)
-            }
-            .contentShape(Rectangle())
+            .background(configuration.isPressed ? Theme.line : Theme.raised, in: Capsule())
+            .contentShape(Capsule())
     }
 }

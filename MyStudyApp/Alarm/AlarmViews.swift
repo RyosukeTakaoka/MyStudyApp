@@ -77,9 +77,9 @@ private struct AlarmPasswordPage: View {
             Spacer(minLength: 0)
             Text(session.kind == .wake ? "起きる時間です" : "家を出る時間です")
                 .font(.system(size: 15, weight: .bold))
-                .foregroundStyle(Color.appYellow)
+                .foregroundStyle(Color.appNow)
             Text(ClockText.text(DayKey.minutesOfDay(session.start)))
-                .font(.system(size: 92, weight: .heavy))
+                .font(.system(size: 92, weight: .bold))
                 .tracking(-3)
                 .monospacedDigit()
                 .foregroundStyle(Theme.text)
@@ -115,7 +115,7 @@ private struct AlarmPasswordPage: View {
                 .disabled(password.isEmpty || isChecking)
 
             if allowsCancel {
-                Button("やめる") { dismiss() }.foregroundStyle(Theme.secondary)
+                Button("キャンセル") { dismiss() }.foregroundStyle(Theme.secondary)
             } else if session.kind == .leave {
                 OutsideCheckButton()
                 Button("今日は出かけない…", systemImage: "house") { showsSkip = true }
@@ -192,7 +192,7 @@ struct AlarmSettingsView: View {
                 if !AlarmCoordinator.isSupported {
                     Section {
                         Label("アラームは iOS 26 以上で使えます。iPhone をアップデートしてください。", systemImage: "exclamationmark.triangle")
-                            .foregroundStyle(.appYellow)
+                            .foregroundStyle(.appNow)
                     }
                 }
                 if let message {
@@ -272,7 +272,7 @@ struct AlarmSettingsView: View {
         Section {
             if AlarmPassword.isSet {
                 Label("パスワードは決めてあります", systemImage: "checkmark.seal.fill")
-                    .foregroundStyle(.appGreen)
+                    .foregroundStyle(.appDone)
                 Button("パスワードを変える") { passwordMode = .change }
             } else {
                 Button("パスワードを決める") { passwordMode = .create }
@@ -338,7 +338,7 @@ struct AlarmSettingsView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Label("位置情報を「常に」許可してください(アプリを閉じていても見張るため)", systemImage: "location.slash")
                     .font(.footnote)
-                    .foregroundStyle(.appYellow)
+                    .foregroundStyle(.appNow)
                 HStack {
                     if home.authorization == .notDetermined || home.authorization == .authorizedWhenInUse {
                         Button("許可する") { Task { await home.requestPermission() } }
@@ -353,7 +353,7 @@ struct AlarmSettingsView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Label("「正確な位置情報」をオンにしてください(オフだと見張れません)", systemImage: "scope")
                     .font(.footnote)
-                    .foregroundStyle(.appYellow)
+                    .foregroundStyle(.appNow)
                 Button("設定アプリを開く") { openSettings() }
                     .buttonStyle(.bordered)
             }
@@ -506,7 +506,7 @@ struct PasswordEditor: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("やめる") { dismiss() }
+                    Button("キャンセル") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存", action: save)
@@ -559,7 +559,7 @@ struct PasswordCheck: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("やめる") { dismiss() }
+                    Button("キャンセル") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("オフにする", action: check)

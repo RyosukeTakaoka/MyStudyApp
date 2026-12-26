@@ -538,8 +538,8 @@ private struct DayTimetable: View {
             // 今の時刻
             if let nowLine, nowLine > 0, nowLine < 1440 {
                 HStack(spacing: 0) {
-                    Circle().fill(Color.appRed).frame(width: 7, height: 7)
-                    Rectangle().fill(Color.appRed).frame(height: 1.5)
+                    Circle().fill(Color.appNow).frame(width: 7, height: 7)
+                    Rectangle().fill(Color.appNow).frame(height: 1.5)
                 }
                 .frame(width: columns.rightEdge - columns.planX + 4)
                 .offset(x: columns.planX - 4, y: y(nowLine) - 3.5)
@@ -893,7 +893,7 @@ private struct DeviationRow: View {
 
     private var iconColor: Color {
         switch deviation.status {
-        case .done: return .appGreen
+        case .done: return .appDone
         case .inProgress: return .accentColor
         default: return .secondary
         }

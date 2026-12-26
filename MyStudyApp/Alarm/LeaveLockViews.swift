@@ -42,7 +42,7 @@ struct OutsideCheckButton: View {
             if home.isLocating {
                 ProgressView("場所を調べています…").font(.footnote)
             } else if let message {
-                Text(message).font(.footnote).foregroundStyle(.appYellow)
+                Text(message).font(.footnote).foregroundStyle(.appNow)
             }
         }
     }
@@ -107,7 +107,7 @@ struct LeaveSkipView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("やめる") { dismiss() }
+                    Button("キャンセル") { dismiss() }
                 }
             }
         }
@@ -161,7 +161,7 @@ struct LeaveLockSettingsSection: View {
             if lockEnabled && !lock.isReady {
                 Label("まだ動きません。上のボタンで MyStudy を選んでください。", systemImage: "exclamationmark.triangle")
                     .font(.footnote)
-                    .foregroundStyle(.appYellow)
+                    .foregroundStyle(.appNow)
             }
             if lockEnabled {
                 ForEach(lock.windows, id: \.id) { window in

@@ -177,7 +177,7 @@ private struct DayEndView: View {
         case .accessoryCircular:
             VStack(spacing: 0) {
                 Text("終わり").font(.system(size: 10))
-                Text(end).font(.system(size: 17, weight: .heavy)).monospacedDigit().minimumScaleFactor(0.7)
+                Text(end).font(.system(size: 17, weight: .bold)).monospacedDigit().minimumScaleFactor(0.7)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background { AccessoryWidgetBackground() }
@@ -185,7 +185,7 @@ private struct DayEndView: View {
         case .accessoryRectangular:
             VStack(alignment: .leading, spacing: 2) {
                 if let current = entry.current {
-                    Text("\(current.item.title) あと\(NowNext.durationText(entry.restMinutes ?? 0))").font(.system(size: 15, weight: .heavy)).lineLimit(1)
+                    Text("\(current.item.title) あと\(NowNext.durationText(entry.restMinutes ?? 0))").font(.system(size: 15, weight: .bold)).lineLimit(1)
                 }
                 Text(entry.next.map { "次 \($0.item.title) \(ClockText.text($0.start))" } ?? "終わり \(end)").font(.system(size: 13)).lineLimit(1)
                 if entry.current == nil { Text(lateText).font(.system(size: 13)) }
@@ -199,7 +199,7 @@ private struct DayEndView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("今日の終わり").font(.system(size: 12)).foregroundStyle(Theme.secondary)
                 Spacer(minLength: 0)
-                Text(end).font(.system(size: 42, weight: .heavy)).tracking(-1).monospacedDigit().minimumScaleFactor(0.6).lineLimit(1)
+                Text(end).font(.system(size: 42, weight: .bold)).tracking(-1).monospacedDigit().minimumScaleFactor(0.6).lineLimit(1)
                     .foregroundStyle(Theme.text)
                 Text(lateText).font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.lateColor(late))
                 Spacer(minLength: 0)
@@ -241,10 +241,10 @@ private struct DayEndView: View {
             }
             .font(.system(size: 14))
             HStack(alignment: .lastTextBaseline) {
-                Text(end).font(.system(size: 72, weight: .heavy)).tracking(-2).monospacedDigit().foregroundStyle(Theme.text)
+                Text(end).font(.system(size: 72, weight: .bold)).tracking(-2).monospacedDigit().foregroundStyle(Theme.text)
                 Text("今日が終わる時刻").font(.system(size: 14)).foregroundStyle(Theme.secondary)
                 Spacer()
-                Text(studiedText).font(.system(size: 26, weight: .heavy)).monospacedDigit().foregroundStyle(Theme.text)
+                Text(studiedText).font(.system(size: 26, weight: .bold)).monospacedDigit().foregroundStyle(Theme.text)
             }
             Text("予定").font(.system(size: 12)).foregroundStyle(Theme.secondary)
             PlanStrip(entry: entry, showsPlan: true).frame(height: 34)
@@ -259,7 +259,7 @@ private struct DayEndView: View {
                     Text(entry.next.map { "次 \($0.item.title) \(ClockText.text($0.start))" } ?? "").fontWeight(.bold)
                 }
                 Spacer()
-                if let percent = entry.week?.percent { Text("今週 \(percent)%").fontWeight(.bold).foregroundStyle(Color.appGreen) }
+                if let percent = entry.week?.percent { Text("今週 \(percent)%").fontWeight(.bold).foregroundStyle(Color.appDone) }
             }
             .font(.system(size: 15))
             .foregroundStyle(Theme.text)
@@ -293,7 +293,7 @@ private struct PlanStrip: View {
                 if showsPlan {
                     ForEach(entry.pace.entries) { item in
                         RoundedRectangle(cornerRadius: 5)
-                            .strokeBorder(item.id == entry.current?.id ? Color.appBlue : Theme.dim, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+                            .strokeBorder(item.id == entry.current?.id ? Color.appLink : Theme.dim, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
                             .frame(width: max(4, range.x(item.plannedEnd, width) - range.x(item.plannedStart, width) - 1))
                             .offset(x: range.x(item.plannedStart, width))
                     }
@@ -306,7 +306,7 @@ private struct PlanStrip: View {
                             .offset(x: range.x(record.start, width))
                     }
                 }
-                Rectangle().fill(Color.appRed).frame(width: 2).offset(x: range.x(entry.nowMinute, width) - 1)
+                Rectangle().fill(Color.appNow).frame(width: 2).offset(x: range.x(entry.nowMinute, width) - 1)
             }
             .clipShape(RoundedRectangle(cornerRadius: 7))
         }
@@ -338,18 +338,18 @@ private struct NowView: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(entry.current == nil ? "次" : "いま").font(.system(size: 12)).foregroundStyle(Theme.secondary)
             if let current = entry.current {
-                Text(current.item.title).font(.system(size: 20, weight: .black)).lineLimit(3).minimumScaleFactor(0.7).foregroundStyle(Theme.text)
+                Text(current.item.title).font(.system(size: 20, weight: .bold)).lineLimit(3).minimumScaleFactor(0.7).foregroundStyle(Theme.text)
                 Spacer(minLength: 0)
-                Text("あと\(NowNext.durationText(entry.restMinutes ?? 0))").font(.system(size: 15, weight: .heavy)).monospacedDigit()
+                Text("あと\(NowNext.durationText(entry.restMinutes ?? 0))").font(.system(size: 15, weight: .bold)).monospacedDigit()
                     .foregroundStyle(SubjectStyle.color(for: current.item.displaySubject))
                 ThinBar(value: Double(current.plannedMinutes - (entry.restMinutes ?? 0)) / Double(max(1, current.plannedMinutes)),
                         color: SubjectStyle.color(for: current.item.displaySubject))
             } else if let next = entry.next {
-                Text(next.item.title).font(.system(size: 20, weight: .black)).lineLimit(3).minimumScaleFactor(0.7).foregroundStyle(Theme.text)
+                Text(next.item.title).font(.system(size: 20, weight: .bold)).lineLimit(3).minimumScaleFactor(0.7).foregroundStyle(Theme.text)
                 Spacer(minLength: 0)
-                Text("\(ClockText.text(next.start))から").font(.system(size: 15, weight: .heavy)).foregroundStyle(Color.appYellow)
+                Text("\(ClockText.text(next.start))から").font(.system(size: 15, weight: .bold)).foregroundStyle(Color.appNow)
             } else {
-                Text("のこりの予定は\nありません").font(.system(size: 16, weight: .black)).foregroundStyle(Theme.text)
+                Text("のこりの予定は\nありません").font(.system(size: 16, weight: .bold)).foregroundStyle(Theme.text)
             }
         }
     }
@@ -366,7 +366,7 @@ private struct WeekView: View {
                 Text("今週").font(.system(size: 13)).foregroundStyle(Theme.secondary)
                 Spacer()
                 if let percent = entry.week?.percent {
-                    Text("\(percent)%").font(.system(size: 30, weight: .heavy)).foregroundStyle(percent >= 80 ? Color.appGreen : Color.appYellow)
+                    Text("\(percent)%").font(.system(size: 30, weight: .bold)).foregroundStyle(percent >= 80 ? Color.appDone : Color.appNow)
                 }
             }
             if let week = entry.week {

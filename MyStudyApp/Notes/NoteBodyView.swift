@@ -54,7 +54,7 @@ struct AnkiCardView: View {
                 } label: {
                     Label("追加済み", systemImage: card.added ? "checkmark.square.fill" : "square")
                         .font(.subheadline)
-                        .foregroundStyle(card.added ? Color.appGreen : Color.secondary)
+                        .foregroundStyle(card.added ? Color.appDone : Color.secondary)
                 }
                 .buttonStyle(.plain)
                 .accessibilityValue(card.added ? "追加済み" : "まだ")
@@ -74,7 +74,7 @@ struct AnkiCardView: View {
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
         .overlay {
             RoundedRectangle(cornerRadius: 14)
-                .stroke(card.added ? Color.appGreen.opacity(0.5) : Color.secondary.opacity(0.25))
+                .stroke(card.added ? Color.appDone.opacity(0.5) : Color.secondary.opacity(0.25))
         }
         // 追加済みのカードは、少しうすくする
         .opacity(card.added ? 0.6 : 1)
@@ -105,7 +105,7 @@ struct AnkiCardView: View {
                     .frame(minWidth: 96)
             }
             .buttonStyle(.borderedProminent)
-            .tint(copied == name ? .appGreen : .accentColor)
+            .tint(copied == name ? .appDone : .accentColor)
         }
     }
 

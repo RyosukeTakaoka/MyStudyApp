@@ -38,6 +38,36 @@ struct ToggleTimerPauseIntent: LiveActivityIntent {
     }
 }
 
+/// ダイナミックアイランドの「おわる」と「キャンセル」: 「完了 / 記録だけ / キャンセル」を出す・しまう
+struct AskStopTimerIntent: LiveActivityIntent {
+    static var title: LocalizedStringResource = "タイマーの終わり方を選ぶ"
+    static var isDiscoverable: Bool = false
+
+    @Parameter(title: "予定のID")
+    var itemId: String
+
+    @Parameter(title: "選ぶところを出す")
+    var asks: Bool
+
+    init() {}
+
+    init(itemId: UUID, asks: Bool) {
+        self.itemId = itemId.uuidString
+        self.asks = asks
+    }
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        for activity in Activity<StudyActivityAttributes>.activities where activity.attributes.itemId == itemId {
+            var state = activity.content.state
+            state.asksStop = asks
+            await activity.update(ActivityContent(state: state, staleDate: activity.content.staleDate,
+                                                  relevanceScore: activity.content.relevanceScore))
+        }
+        return .result()
+    }
+}
+
 /// 終了(記録して終了)・完了(記録してチェック)
 struct StopTimerIntent: LiveActivityIntent {
     static var title: LocalizedStringResource = "タイマーを終了"

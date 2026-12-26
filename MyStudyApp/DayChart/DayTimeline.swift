@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 
 /// 円グラフの1区間(0時からの分数で表す)
 struct TimelineSegment: Identifiable, Equatable {
@@ -160,6 +161,7 @@ struct DayTimeline: Equatable {
 
 /// タイマーの記録を、iPhone の中にずっと残しておく場所(グラフ用。サーバーに送ったあとも消さない)
 @MainActor
+@Observable
 final class SessionHistory {
     static let shared = SessionHistory()
 
