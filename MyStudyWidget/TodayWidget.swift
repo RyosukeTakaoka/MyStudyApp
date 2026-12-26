@@ -87,7 +87,7 @@ struct TodayWidget: Widget {
                         trailing: entry.hasData ? "\(entry.doneCount)/\(entry.items.count)" : nil) {
                 TodayWidgetView(entry: entry)
             }
-            .darkWidget()
+            .themedWidget()
         }
         // 帯を端までぬるため、OS の余白を切る(中身の余白は WidgetFrame が、ほかの大きさも今までどおりに付け直す)
         .contentMarginsDisabled()

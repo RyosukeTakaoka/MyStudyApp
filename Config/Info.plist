@@ -24,9 +24,6 @@
 	<!-- ライブアクティビティ(ロック画面・ダイナミックアイランドの表示)を使う -->
 	<key>NSSupportsLiveActivities</key>
 	<true/>
-	<!-- 画面はいつも暗い色で出す(新しいデザインは暗い色だけなので) -->
-	<key>UIUserInterfaceStyle</key>
-	<string>Dark</string>
 	<!-- 仮眠アラーム: 画面を消しても、イヤホンで鳴らせるように、裏で音を流してよい -->
 	<key>UIBackgroundModes</key>
 	<array>

@@ -18,6 +18,7 @@ struct AnkiAwayLiveActivity: Widget {
                         .font(.caption.bold())
                         .foregroundStyle(AwayStyle.color(context.state))
                         .lineLimit(1)
+                        .onIsland()
                 }
                 DynamicIslandExpandedRegion(.trailing) {
                     AwayElapsedText(state: context.state)
@@ -25,6 +26,7 @@ struct AnkiAwayLiveActivity: Widget {
                         .foregroundStyle(AwayStyle.color(context.state))
                         .multilineTextAlignment(.trailing)
                         .frame(maxWidth: 90)
+                        .onIsland()
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     VStack(alignment: .leading, spacing: 4) {
@@ -34,6 +36,7 @@ struct AnkiAwayLiveActivity: Widget {
                         AwayTodayLine(state: context.state)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .onIsland()
                 }
             } compactLeading: {
                 // タイマーとまちがえないように、ことばでも書く
@@ -42,14 +45,17 @@ struct AnkiAwayLiveActivity: Widget {
                     if context.state.awayStart != nil { Text("離脱").font(.system(size: 13, weight: .semibold)) }
                 }
                 .foregroundStyle(AwayStyle.color(context.state))
+                .onIsland()
             } compactTrailing: {
                 AwayElapsedText(state: context.state)
                     .monospacedDigit()
                     .foregroundStyle(AwayStyle.color(context.state))
                     .frame(maxWidth: 56)
+                    .onIsland()
             } minimal: {
                 Image(systemName: AwayStyle.icon(context.state))
                     .foregroundStyle(AwayStyle.color(context.state))
+                    .onIsland()
             }
         }
     }

@@ -67,6 +67,7 @@ struct DayScreen: View {
     @State private var daySleeps: [SleepPlan] = []
     /// 表示している日の記録(円グラフと、いちばん下の一覧で使う。DayChartSection が読みこむ)
     @State private var dayTimeline = DayTimeline.empty
+    @State private var isTimelineLoading = true
     /// store: 予定のデータ。Anki タブからも記録を足す(円グラフ・完了のチェック)ので、外(MainTabView)で作って渡す
     init(auth: AuthStore, hub: TimerHub, planStore: PlanBoardStore, ankiStore: AnkiStore,
          onOpenMonth: @escaping () -> Void, onOpenWeek: @escaping () -> Void) {
@@ -105,6 +106,9 @@ struct DayScreen: View {
             .refreshable { await store.sync() }
             // ※ 画面全体の「左右スワイプで日付を変える」は、予定の行のスワイプ(編集・明日へ・削除)と
             //   ぶつかって勝手に翌日へ進んでしまうのでやめた。日付は上の矢印・日付・📅 で変える
+            // その日の記録を読む。今日の分は、タイマーを止めて同期するたびに読み直す
+            .modifier(DayTimelineLoader(dayKey: store.selectedDate, refreshKey: store.lastSyncSucceededAt, sampleSessions: store.sampleSessions,
+                                        timeline: $dayTimeline, isLoading: $isTimelineLoading))
             // 表示する日が変わったら、その日のカレンダーの予定を読む
             .task(id: "\(store.selectedDate)|\(calendarSyncEnabled)|\(hub.calendarVersion)") {
                 loadCalendarEvents()
@@ -223,6 +227,7 @@ struct DayScreen: View {
                     Rectangle().fill(Theme.line).frame(width: 1)
                     List {
                         Group {
+                            statsSection
                             chartSection
                             progressSection
                             goalSection
@@ -249,6 +254,7 @@ struct DayScreen: View {
                     timerSection
                     nowNextSection
                     itemSections
+                    statsSection
                     chartSection
                     progressSection
                     goalSection
@@ -309,10 +315,16 @@ struct DayScreen: View {
     @ViewBuilder
     private var chartSection: some View {
         if store.selectedDate <= store.today {
-            // 今日の分は、タイマーを止めて同期するたびに描き直す
-            DayChartSection(dayKey: store.selectedDate, timeline: $dayTimeline, plans: store.blocks, refreshKey: store.lastSyncSucceededAt,
-                            sampleSessions: store.sampleSessions,
+            DayChartSection(dayKey: store.selectedDate, timeline: dayTimeline, isLoading: isTimelineLoading, plans: store.blocks,
                             onOpenDetail: { chartDetail = $0 })
+        }
+    }
+
+    /// 勉強した時間・離れていた時間・科目ごとの時間(大きな数字のカード)
+    @ViewBuilder
+    private var statsSection: some View {
+        if store.selectedDate <= store.today {
+            DayStatsSection(dayKey: store.selectedDate, timeline: dayTimeline, plans: store.blocks)
         }
     }
 
@@ -399,6 +411,7 @@ struct DayScreen: View {
                 Button("設定(終わる時刻・通知・AI)…", systemImage: "gearshape") {
                     showsSettings = true
                 }
+                Menu("画面の明るさ", systemImage: "circle.lefthalf.filled") { AppearancePicker() }
                 Button("月のカレンダー", systemImage: "calendar", action: onOpenMonth)
                 Toggle(isOn: $focusAutoBlocks) {
                     Label("予定の時間に自動で集中モード", systemImage: "lock.fill")

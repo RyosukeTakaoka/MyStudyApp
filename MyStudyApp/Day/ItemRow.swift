@@ -1,7 +1,7 @@
 import SwiftUI
 
 // 予定・タスクの1行。
-//   ・タップ  → チェックが切りかわる(終わると、右に「できた」と出る)
+//   ・タップ  → チェックが切りかわる(終わると、右のまるにチェックが入り、題名に線が引かれる)
 //   ・長押し  → すぐにタイマーが始まる(メニューは出さない)
 struct ItemRow: View {
     let item: PlanItem
@@ -58,7 +58,7 @@ struct ItemRow: View {
         .accessibilityLabel(showsGuide ? "手順と注意を閉じる" : "手順と注意を開く")
     }
 
-    /// 1行目: 時刻・題名・右のしるし(できた / +10分 / まるいチェック)
+    /// 1行目: 時刻・題名・右のしるし(+10分 / まるいチェック)
     private var mainRow: some View {
         HStack(alignment: .center, spacing: 12) {
             if let start = item.startMinutes {
@@ -71,9 +71,9 @@ struct ItemRow: View {
             }
 
             VStack(alignment: .leading, spacing: 4) {
-                Text(item.title)
+                StrikeTitle(text: item.title, done: item.done)
                     .font(.system(size: 17, weight: isCurrent ? .semibold : .regular))
-                    .foregroundStyle(item.done ? Theme.secondary : Theme.text)
+                    .foregroundStyle(Theme.text)
                 if isCurrent, let progress {
                     ThinBar(value: progress, color: overMinutes > 0 ? .appNow : .appLink, track: Theme.track, height: 4)
                         .animation(.easeOut(duration: 0.9), value: progress)
@@ -98,12 +98,12 @@ struct ItemRow: View {
                 }
                 // つながっている週のやること(チェックすると、この箱が埋まる)
                 if let goal = item.weekGoalText {
-                    Label(goal, systemImage: "square.grid.3x3.square")
+                    Label(goal, systemImage: "square.grid.3x3.square").labelStyle(TightLabelStyle())
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
                 if let ankiText {
-                    Label(ankiText, systemImage: "rectangle.on.rectangle.angled")
+                    Label(ankiText, systemImage: "rectangle.on.rectangle.angled").labelStyle(TightLabelStyle())
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
@@ -111,20 +111,15 @@ struct ItemRow: View {
                 if let minutes = item.actualMinutes, minutes > 0, side == nil || item.actualOverride != nil {
                     Label("実績 \(NowNext.durationText(minutes))" + (item.actualOverride != nil ? "(手直し)" : ""),
                           systemImage: item.actualOverride != nil ? "pencil" : "timer")
+                        .labelStyle(TightLabelStyle())
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            if item.done {
-                Text("できた").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.appDone).fixedSize()
-            } else {
-                if overMinutes > 0 { Pill(text: "+\(overMinutes)分").fixedSize() }
-                if !item.isSleep {
-                    Image(systemName: "circle").font(.system(size: 22, weight: .light)).foregroundStyle(Theme.dim)
-                }
-            }
+            if !item.done, overMinutes > 0 { Pill(text: "+\(overMinutes)分").fixedSize() }
+            if !item.isSleep { DoneCircle(done: item.done) }
         }
         .frame(minHeight: 40)
         // 文字のない余白の部分も押せるようにする

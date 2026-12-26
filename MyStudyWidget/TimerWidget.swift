@@ -51,7 +51,7 @@ struct TimerWidget: Widget {
         StaticConfiguration(kind: TimerWidgetKind.kind, provider: TimerProvider()) { entry in
             TimerWidgetView(entry: entry)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .darkWidget()
+                .themedWidget()
         }
         .configurationDisplayName("勉強タイマー")
         .description("動いているタイマーの経過時間を表示し、一時停止・完了・終了をその場で押せます。")

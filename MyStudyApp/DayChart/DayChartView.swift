@@ -4,7 +4,7 @@ import SwiftUI
 // 上が 0時(24時)で、時計回りに1日をぐるっと1周します。
 // 外側の太い輪 = 実際(タイマー・Anki タブの記録)を科目の色で、
 // 内側の細い輪 = 予定 を同じ科目の色でうすく塗ります。まん中に日付と合計時間(実際)を出します。
-// 今日は、いまの時刻に赤い線を引きます。
+// 今日は、いまの時刻にオレンジの線を引きます。合計の数字は、別のまとまり(DayStatsSection)に大きく出します。
 /// 大きな円グラフの画面に渡すもの(タップしたときの形のまま見せる)
 struct DayChartDetail: Identifiable {
     let id = UUID()
@@ -14,23 +14,14 @@ struct DayChartDetail: Identifiable {
 
 struct DayChartSection: View {
     let dayKey: String
-    /// 読みこんだ記録。下の「この日の記録」の一覧(DayRecordSection)でも使うので、画面(DayScreen)が持つ
-    @Binding var timeline: DayTimeline
+    /// 読みこんだ記録(DayTimelineLoader が読む。「時間の使い方」と「この日の記録」でも使うので、画面が持つ)
+    let timeline: DayTimeline
+    let isLoading: Bool
     /// その日の予定(内側の輪に描く)
     var plans: [PlanItem] = []
-    /// これが変わったら読み直す(今日の分を、タイマーを止めるたびに描き直すため)
-    var refreshKey: Date? = nil
-    /// 見本の画面のときの記録(本物のときは nil)
-    var sampleSessions: [StudySession]? = nil
     /// 円グラフをタップしたとき(大きな円グラフの画面は、呼んだ画面のほうで開く)。
     /// リストの中から画面を開くと、リストが描き直されたときに1回目で閉じてしまうことがあるため
     var onOpenDetail: (DayChartDetail) -> Void = { _ in }
-
-    @State private var isLoading = true
-    /// 今 timeline に出している日(同じ日の読み直しか、日を変えたのかを見分ける)
-    @State private var shownDay: String?
-    /// いちばん新しい読みこみの番号(前の読みこみが後から終わっても、古い記録で上書きしないため)
-    @State private var latestLoad = 0
 
     var body: some View {
         Section("この日の勉強") {
@@ -58,126 +49,13 @@ struct DayChartSection: View {
                 .buttonStyle(.plain)
                 .accessibilityHint("タップすると、円グラフを大きくして、くわしい時刻を見られます")
                 DayRingLegend()
-                Label("円グラフをタップすると、拡大してくわしい時刻を見られます", systemImage: "plus.magnifyingglass")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity)
                 if timeline.segments.isEmpty {
                     Text("この日のタイマーの記録はありません")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
-
-                // 勉強の予定の中で、タイマーが動いていた分・離れていた分
-                idleSummary
-
-                // 科目ごとの合計
-                ForEach(timeline.subjectTotals) { total in
-                    HStack {
-                        SubjectTag(subject: total.subject)
-                        if !total.isStudy {
-                            // 生活の時間は、グラフには描くが、まん中の勉強時間には入れない
-                            Text("勉強時間に入れない")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Text(NowNext.durationText(total.minutes))
-                            .font(.subheadline.monospacedDigit())
-                            .foregroundStyle(total.isStudy ? Color.primary : Color.secondary)
-                    }
-                }
-                // 離脱(タイマーなしでアプリを閉じていた時間)の合計
-                ankiAwayRow
             }
         }
-        .task(id: "\(dayKey)|\(refreshKey?.timeIntervalSince1970 ?? 0)") {
-            // 別の Task にする: 下の一覧を見るためにスクロールして円グラフが画面から消えても、読みこみを最後まで続けるため
-            await Task { await load() }.value
-        }
-    }
-
-    // MARK: 離脱(予定のタイマーなしでアプリを閉じていた時間)
-
-    /// 科目の合計と同じ形で「離脱 12分」を出す(円グラフに描いた離脱の区間から数える。ほかの端末の分もふくむ)
-    @ViewBuilder
-    private var ankiAwayRow: some View {
-        let away = timeline.segments.filter { $0.subject == DayTimeline.awaySubject }
-        let seconds = DayReview.unionMinutes(away.map { ($0.startMinute, $0.endMinute) }) * 60
-        let count = away.count
-        if seconds > 0 {
-            HStack {
-                SubjectTag(subject: "離脱")
-                Text("タイマーなしでアプリを閉じていた時間(\(count)回)")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Text(seconds < 60 ? "1分未満" : NowNext.durationText(Int(seconds / 60)))
-                    .font(.subheadline.monospacedDigit())
-                    .foregroundStyle(Color.appNow)
-            }
-        }
-    }
-
-    // MARK: 離れていた時間
-
-    /// 「勉強の予定の中でタイマーが動いていた分 / 予定の分」と「離れていた分(3分以上の空白の合計)」
-    /// 責めるためではなく、次にどう戻るかを考える材料として出す
-    @ViewBuilder
-    private var idleSummary: some View {
-        let stats = idleStats
-        if stats.plannedMinutes > 0 {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Label("勉強の予定の中で動いていた分", systemImage: "timer")
-                        .font(.subheadline)
-                    Spacer()
-                    Text("\(NowNext.durationText(stats.activeMinutes)) / \(NowNext.durationText(stats.plannedMinutes))")
-                        .font(.subheadline.monospacedDigit())
-                }
-                ProgressView(value: Double(stats.activeMinutes), total: Double(max(stats.plannedMinutes, 1)))
-                    .tint(.appBlue)
-                HStack {
-                    Label("離れていた分(3分以上の空白)", systemImage: "figure.walk")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Text(stats.idleCount > 0
-                         ? "\(NowNext.durationText(stats.idleMinutes))(\(stats.idleCount)回)"
-                         : "なし")
-                        .font(.subheadline.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
-                if dayKey == DayKey.today() {
-                    Text("今の時刻までの分です")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .padding(.vertical, 2)
-        }
-    }
-
-    /// 勉強の予定(ごはん・休憩・生活を除く)と、勉強の記録(Anki タブの記録・動いているタイマーもふくむ)から計算する
-    private var idleStats: IdleStats {
-        let now = Date()
-        let today = DayKey.today(now: now)
-        guard dayKey <= today else { return .empty }   // 先の日は、まだ数えない
-        var intervals = timeline.segments
-            .filter { StudyKind.isStudy(subject: $0.subject, title: $0.title) }
-            .map { (start: $0.startMinute, end: $0.endMinute) }
-        if dayKey == today {
-            // まだ記録になっていない、いま動いているタイマーの分も入れる
-            let nowMinute = Double(DayKey.minutesOfDay(now))
-            for running in TimerWidgetKind.savedTimers() where !running.isPaused
-                && StudyKind.isStudy(subject: running.subject, title: running.title) {
-                let start = DayKey.string(from: running.startedAt) == today
-                    ? Double(DayKey.minutesOfDay(running.startedAt)) : 0
-                intervals.append((start: start, end: nowMinute))
-            }
-            return IdleStats.compute(plans: plans, studyIntervals: intervals, upTo: nowMinute)
-        }
-        return IdleStats.compute(plans: plans, studyIntervals: intervals)
     }
 
     /// 予定の輪(予定を直したら、読み直さなくてもすぐ描き直す)
@@ -188,38 +66,6 @@ struct DayChartSection: View {
         var t = timeline
         t.planSegments = planSegments
         return t
-    }
-
-    /// iPhone に残っている記録を先に出し、サーバーの記録(この機能を入れる前の分など)を足す
-    private func load() async {
-        isLoading = true
-        latestLoad += 1
-        let number = latestLoad
-        // 離脱(タイマーなしでアプリを閉じていた時間)も、外側の輪に黄色で描く(この端末で数えた分)
-        if let sampleSessions {
-            timeline = DayTimeline.build(sessions: sampleSessions, dayKey: dayKey)
-            isLoading = false
-            return
-        }
-        let local = SessionHistory.shared.sessions(on: dayKey) + AnkiAwayLog().sessions(on: dayKey)
-        // 同じ日の読み直しでは、今出ているものを残しておく(サーバーの分が一瞬消えて、一覧が縮まないように)
-        if shownDay != dayKey {
-            shownDay = dayKey
-            timeline = DayTimeline.build(sessions: local, dayKey: dayKey)
-        }
-        var sessions = local
-        if let start = DayKey.date(dayKey: dayKey, minutes: 0),
-           let end = DayKey.date(dayKey: DayKey.adding(1, to: dayKey), minutes: 0),
-           let remote = try? await RemoteAPI().fetchSessions(from: start, to: end) {
-            // 同じ記録は id で1つにまとめられる(先に来たほうを使う)。
-            // サーバーの記録を先にする: 別の端末で時刻を手で直したときも、新しい時刻で描くため
-            // (この端末で直した分は、同期が終わってからサーバーに入り、そのあと描き直される)
-            sessions = remote + local
-        }
-        // 読んでいるあいだに別の日へ移ったり、次の読みこみが始まったりしていたら、古い記録は出さない
-        guard number == latestLoad else { return }
-        timeline = DayTimeline.build(sessions: sessions, dayKey: dayKey)
-        isLoading = false
     }
 }
 

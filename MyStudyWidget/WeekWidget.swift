@@ -53,7 +53,7 @@ struct WeekWidget: Widget {
         StaticConfiguration(kind: WeekWidgetStore.kind, provider: WeekProvider()) { entry in
             WeekWidgetView(entry: entry)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .darkWidget()
+                .themedWidget()
         }
         .configurationDisplayName("今週の計画")
         .description("週・月タブの今週のやることと、箱の進み具合を表示します。")

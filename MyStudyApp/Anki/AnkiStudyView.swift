@@ -447,7 +447,7 @@ struct AnkiStudyView: View {
                     .font(.subheadline.weight(.semibold))
             }
             .buttonStyle(.borderedProminent)
-            .tint(.appYellow)
+            .tint(Color(hex: 0xFFC94D))
             .foregroundStyle(.black)
         } else if marks.isEmpty {
             Text("気をつけたいところは、答えを指でなぞって選ぶとハイライトできます(次にこのカードが出たときも残ります)")

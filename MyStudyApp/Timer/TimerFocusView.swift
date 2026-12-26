@@ -33,7 +33,7 @@ struct TimerFocusView: View {
                     .frame(maxWidth: .infinity)
                 }
                 if let island {
-                    islandView(island).ignoresSafeArea()
+                    islandView(island).environment(\.colorScheme, .dark).ignoresSafeArea()
                 }
             }
         }

@@ -59,7 +59,7 @@ struct NowNextCard: View {
 
                 // --- 次 ---
                 VStack(alignment: .leading, spacing: 4) {
-                    Label("次", systemImage: "arrow.right")
+                    Label("次", systemImage: "arrow.right").labelStyle(TightLabelStyle())
                         .font(.system(size: 13))
                         .foregroundStyle(.secondary)
                     if let next = state.next {

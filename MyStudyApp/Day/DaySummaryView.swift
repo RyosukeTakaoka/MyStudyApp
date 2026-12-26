@@ -191,7 +191,7 @@ private struct Confetti: View {
     let phase: WrapPhase
     @State private var flies = false
     @State private var fades = false
-    private static let colors: [Color] = [.appBlue, .appDone, .appNow, .white]
+    private static let colors: [Color] = [.appBlue, .appDone, .appNow, Theme.text]
 
     var body: some View {
         ZStack {
