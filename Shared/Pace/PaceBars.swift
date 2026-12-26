@@ -8,6 +8,9 @@ struct PaceBars: View {
     var barWidth: CGFloat = 14
     /// false のあいだは、実際の棒を縮めておく(true にすると、下から順番にはずんで伸びる)
     var isShown = true
+    /// えらんでいる日(ほかの日をうすくする)と、棒がタップされたとき(アプリだけ。ウィジェットでは使わない)
+    var selectedDay: String? = nil
+    var onTapDay: ((String) -> Void)? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private static let weekdays = ["月", "火", "水", "木", "金", "土", "日"]
 
@@ -41,7 +44,13 @@ struct PaceBars: View {
                             .frame(height: 16)
                     }
                     .frame(maxWidth: .infinity)
+                    .opacity(selectedDay == nil || selectedDay == day.dayKey ? 1 : 0.35)
+                    .contentShape(Rectangle())
+                    // ボタンにすると、左右のスワイプ(週を変える)のときも押したことになりやすいので、タップだけを見る
+                    .gesture(onTapDay.map { tap in TapGesture().onEnded { tap(day.dayKey) } })
                     .accessibilityElement(children: .ignore)
+                    .accessibilityAddTraits(onTapDay == nil ? [] : .isButton)
+                    .accessibilityAddTraits(selectedDay == day.dayKey ? .isSelected : [])
                     .accessibilityLabel("\(Self.weekdays[index % 7])曜日 予定\(NowNext.durationText(day.planned)) 実際\(NowNext.durationText(day.actual))\((day.over ?? 0) > 0 ? " のびた分\(NowNext.durationText(day.over ?? 0))" : "")")
                 }
             }

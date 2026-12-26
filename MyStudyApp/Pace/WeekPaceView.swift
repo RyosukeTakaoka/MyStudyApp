@@ -1,10 +1,15 @@
 import SwiftUI
 
-/// 週の画面: 「今週は予定の87%を実際にできています」と、予定(点線)・実際(青)の棒グラフ。グラフを左右にスワイプすると、週が変わる
+/// 週の画面: 「今週は予定の87%を実際にできています」と、予定(灰色)・実際(青)の棒グラフ。
+/// グラフを左右にスワイプすると、週が変わる。棒をタップすると、その日の中身がグラフの下に出る
 struct WeekPaceView: View {
     let dayStore: DayStore
     @State private var weekStart: String
     @State private var pace: WeekPace?
+    /// 棒の中身に使う、その週の予定
+    @State private var items: [PlanItem] = []
+    /// タップした日(nil なら、中身は出さない)
+    @State private var selectedDay: String?
     @State private var showsPlanActual = false
     /// 棒と数字の動き(false のあいだは、動きが始まる前の形)
     @State private var shown = !OpenMotion.shared.willPlay(.plans)
@@ -23,6 +28,7 @@ struct WeekPaceView: View {
     private var isThisWeek: Bool { weekStart == DayKey.mondayOfWeek(dayStore.today) }
 
     var body: some View {
+        ScrollViewReader { proxy in
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 VStack(alignment: .leading, spacing: 8) {
@@ -48,7 +54,14 @@ struct WeekPaceView: View {
                     }
                 }
                 if let pace {
-                    chart(pace)
+                    chart(pace) { select($0, proxy: proxy) }
+                        .id(Self.chartID)
+                    if let selectedDay, let day = pace.days.first(where: { $0.dayKey == selectedDay }) {
+                        WeekDayDetail(day: day, lines: WeekPace.lines(items: items, on: selectedDay), today: dayStore.today) {
+                            select(selectedDay, proxy: proxy)
+                        }
+                        .transition(.opacity)
+                    }
                     VStack(spacing: 12) {
                         ValueRow(title: isThisWeek ? "今週の予定" : "この週の予定", value: NowNext.durationText(pace.planned), valueColor: Theme.text)
                         ValueRow(title: isThisWeek ? "ここまでの実際" : "実際", value: NowNext.durationText(pace.actual), valueColor: Theme.text)
@@ -69,6 +82,7 @@ struct WeekPaceView: View {
             .frame(maxWidth: 720)
             .frame(maxWidth: .infinity)
         }
+        }
         .task(id: "\(weekStart)|\(dayStore.lastSyncSucceededAt?.timeIntervalSince1970 ?? 0)") { await load() }
         .playsOpenMotion(.plans, shown: $shown)
         .refreshable { await load() }
@@ -84,10 +98,24 @@ struct WeekPaceView: View {
         .accessibilityLabel(label)
     }
 
-    private func chart(_ pace: WeekPace) -> some View {
+    private static let chartID = "week-chart"
+
+    /// 棒をタップしたとき。同じ日をもう一度タップすると、閉じる
+    private func select(_ dayKey: String, proxy: ScrollViewProxy) {
+        UISelectionFeedbackGenerator().selectionChanged()
+        let opens = selectedDay != dayKey
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) {
+            selectedDay = opens ? dayKey : nil
+            // グラフを上に寄せて、棒と中身がいっしょに見えるようにする
+            if opens { proxy.scrollTo(Self.chartID, anchor: .top) }
+        }
+    }
+
+    private func chart(_ pace: WeekPace, onTapDay: @escaping (String) -> Void) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             ZStack {
-                PaceBars(pace: pace, today: dayStore.today, barWidth: 16, isShown: shown)
+                PaceBars(pace: pace, today: dayStore.today, barWidth: 16, isShown: shown,
+                         selectedDay: selectedDay, onTapDay: onTapDay)
                     .opacity(leaving == nil || shown ? 1 : 0)
                 if let leaving {
                     PaceBars(pace: leaving.pace, today: dayStore.today, barWidth: 16)
@@ -101,11 +129,12 @@ struct WeekPaceView: View {
                 legend("予定") { RoundedRectangle(cornerRadius: 3).fill(Theme.dim.opacity(0.55)) }
                 legend("実際") { RoundedRectangle(cornerRadius: 3).fill(Color.appBlue) }
                 legend("のびた分") { RoundedRectangle(cornerRadius: 3).fill(Color.appNow) }
-                Spacer(minLength: 0)
-                Text("左右にスワイプで週").lineLimit(1).minimumScaleFactor(0.7)
             }
             .font(.system(size: 12))
             .foregroundStyle(Theme.soft)
+            Text("棒をタップでその日の中身、左右にスワイプで週が変わります")
+                .font(.system(size: 12)).foregroundStyle(Theme.secondary)
+                .lineLimit(1).minimumScaleFactor(0.7)
         }
         .card(padding: EdgeInsets(top: 16, leading: 16, bottom: 16, trailing: 16))
         .contentShape(Rectangle())
@@ -125,6 +154,7 @@ struct WeekPaceView: View {
 
     /// 週を変える。いまの棒は横へ出ていき、新しい棒が下から伸びる
     private func move(_ days: Int) {
+        selectedDay = nil
         if !reduceMotion, let pace {
             leaving = (pace, days > 0 ? -1 : 1)
             leaves = false
@@ -162,6 +192,7 @@ struct WeekPaceView: View {
         let start = weekStart
         let items = await dayStore.items(from: start, to: DayKey.adding(6, to: start))
         guard start == weekStart else { return }
+        self.items = items
         pace = WeekPace.build(items: items, weekStart: start, now: Date())
         guard growsAfterLoad else { return }
         // 前の週が出ていってから、新しい棒を伸ばす
@@ -170,6 +201,85 @@ struct WeekPaceView: View {
         growsAfterLoad = false
         leaving = nil
         shown = true
+    }
+}
+
+/// 棒グラフでタップした日の中身: 予定・実際・のびた分と、その日の勉強の予定の一覧
+private struct WeekDayDetail: View {
+    let day: WeekPace.Day
+    let lines: [WeekPace.Line]
+    let today: String
+    let onClose: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text(DayKey.displayText(day.dayKey)).font(.system(size: 17, weight: .bold)).foregroundStyle(Theme.text)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 8)
+                Button(action: onClose) {
+                    Image(systemName: "xmark").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.soft)
+                        .frame(width: 30, height: 30)
+                        .background(Theme.raised, in: Circle())
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("この日の中身を閉じる")
+                .padding(-7)
+            }
+            ValueRow(title: "予定", value: NowNext.durationText(day.planned), valueColor: Theme.text)
+            if day.dayKey <= today || day.actual > 0 {
+                ValueRow(title: "実際", value: actualText, valueColor: Theme.text)
+                if let over = day.over, over > 0 {
+                    ValueRow(title: "そのうち、のびた分", value: NowNext.durationText(over), valueColor: .appNow)
+                }
+            }
+            if lines.isEmpty {
+                Text("この日は、時間を決めた勉強の予定がありません。").note()
+            } else {
+                Theme.line.frame(height: 0.5)
+                ForEach(lines) { row($0) }
+            }
+        }
+        .card()
+    }
+
+    private var actualText: String {
+        let text = NowNext.durationText(day.actual)
+        guard day.planned > 0 else { return text }
+        return "\(text)(予定の\(Int((Double(day.actual) / Double(day.planned) * 100).rounded()))%)"
+    }
+
+    private func row(_ line: WeekPace.Line) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(line.item.startMinutes.map(TimeOfDay.text) ?? "—")
+                .font(.system(size: 13).monospacedDigit()).foregroundStyle(Theme.secondary)
+                .frame(width: 40, alignment: .leading)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(line.item.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(detail(line)).foregroundStyle(Theme.secondary)
+                    if line.over > 0 {
+                        Text("+\(NowNext.durationText(line.over))").fontWeight(.semibold).foregroundStyle(Color.appNow)
+                            .fixedSize()
+                    }
+                }
+                .font(.system(size: 13).monospacedDigit())
+            }
+            Spacer(minLength: 0)
+            SubjectTag(subject: line.item.displaySubject)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    /// 「予定60分・実際87分」。まだ時間が来ていない予定は、予定だけ
+    private func detail(_ line: WeekPace.Line) -> String {
+        let planned = line.planned > 0 ? "予定\(NowNext.durationText(line.planned))" : "予定の長さなし"
+        if line.actual > 0 { return "\(planned)・実際\(NowNext.durationText(line.actual))" }
+        if line.item.done { return "\(planned)・できた(時間の記録なし)" }
+        let isOver = day.dayKey < today || (day.dayKey == today && (line.item.endMinutes ?? .max) <= DayKey.minutesOfDay(Date()))
+        return isOver ? "\(planned)・記録なし" : planned
     }
 }
 

@@ -51,6 +51,23 @@ struct WeekPace: Codable, Equatable, Sendable {
         }
         return WeekPace(weekStart: weekStart, days: days, plannedSoFar: PaceMath.plannedSoFar(study, now: now))
     }
+
+    /// 棒の中身の1行(その日の勉強の予定1つ)
+    struct Line: Identifiable, Equatable, Sendable {
+        let item: PlanItem
+        let planned: Int
+        let actual: Int
+        let over: Int
+        var id: UUID { item.id }
+    }
+
+    /// その日の棒の中身。全部足すと、棒の「予定・実際・のびた分」と同じになる(時刻の順。時刻の無いものは最後)
+    static func lines(items: [PlanItem], on dayKey: String) -> [Line] {
+        items.filter { $0.isStudy && $0.date == dayKey }
+            .map { Line(item: $0, planned: PaceMath.planned($0), actual: max(0, $0.actualMinutes ?? 0), over: PaceMath.over($0)) }
+            .filter { $0.planned > 0 || $0.actual > 0 }
+            .sorted { ($0.item.startMinutes ?? .max, $0.item.sortOrder) < ($1.item.startMinutes ?? .max, $1.item.sortOrder) }
+    }
 }
 
 enum PaceMath {
