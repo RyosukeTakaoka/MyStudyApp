@@ -272,7 +272,7 @@ struct ItemEditorSheet: View {
 
     private var goalFooter: String {
         if weekGoals.isEmpty && draft.goalTitle.isEmpty {
-            return "この週の「週・月の計画」のやることが、まだ端末にありません。「週・月」タブを開くと読みこまれます。"
+            return "この週の「週・月の計画」のやることが、まだ端末にありません。「ふりかえり」タブを開くと読みこまれます。"
         }
         var text = "つなぐと、この予定をチェックしたときに、そのやることの箱が埋まります(外すと戻ります)。"
         if let selectedGoal, selectedGoal.targetCount > 1 {

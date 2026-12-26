@@ -52,7 +52,7 @@ struct DayScreen: View {
     /// 画面の横幅の種類(iPad の広い画面だと .regular、iPhone の縦向きだと .compact)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
-    /// 「週・月」タブのやること(予定とつなぐときの選択肢)
+    /// 「ふりかえり」タブのやること(予定とつなぐときの選択肢)
     private let planStore: PlanBoardStore
     /// Anki(予定の行に、答えた枚数を出す・予定にデッキを選ぶ)
     private let ankiStore: AnkiStore
