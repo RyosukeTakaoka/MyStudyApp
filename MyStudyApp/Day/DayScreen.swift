@@ -612,7 +612,7 @@ struct DayScreen: View {
             item: item,
             side: sideText(item, entry: entry),
             onToggle: { toggle(item) },
-            onLongPress: { startTimerByLongPress(item) },
+            onLongPress: { startTimerByLongPress(item, from: $0) },
             status: status,
             progress: planned > 0 ? Double(worked) / Double(planned) : nil,
             overMinutes: running != nil && planned > 0 ? max(0, worked - planned) : (isNow ? max(0, entry?.shift ?? 0) : 0),
@@ -662,13 +662,11 @@ struct DayScreen: View {
         return targets.map(\.text).joined(separator: "・")
     }
 
-    /// 長押しでタイマー開始。ほかのタイマーは止めずに、いっしょに動かす
-    private func startTimerByLongPress(_ item: PlanItem) {
+    /// 長押しでタイマー開始。ほかのタイマーは止めずに、いっしょに動かす。
+    /// 大きなタイマーの画面を少し見せ、閉じたときには、いちばん上のタイマーのカードが見えるようにしておく
+    private func startTimerByLongPress(_ item: PlanItem, from frame: CGRect?) {
         // その予定のタイマーがもうあれば、新しく始めずに、そのタイマーまで移動するだけ
-        if timer.timer(for: item.id) == nil {
-            UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
-            hub.startTimer(for: item, isAuto: false)
-        }
+        if timer.timer(for: item.id) == nil { hub.startAndOpen(item, from: frame) }
         scrollTargetItemId = item.id
         scrollToTimerRequest += 1   // 数字が変わると、上の onChange が動いてタイマーまで移動する
     }

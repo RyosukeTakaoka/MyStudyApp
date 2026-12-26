@@ -8,8 +8,8 @@ struct ItemRow: View {
     /// 題名の下に出す文字(「42分 / 90分」「11:05から 90分」)
     var side: String? = nil
     let onToggle: () -> Void
-    /// 長押しされたとき(タイマー開始)
-    var onLongPress: (() -> Void)? = nil
+    /// 長押しされたとき(タイマー開始)。行の場所(画面の中の位置)を渡すので、そこから青いしずくを飛ばせる
+    var onLongPress: ((CGRect?) -> Void)? = nil
     /// この行のようす。青いぬり・青い時刻は「タイマーが動いている」だけに使う(1つの色に2つの意味を持たせない)
     enum Status { case none, running, paused, now }
     var status = Status.none
@@ -23,6 +23,10 @@ struct ItemRow: View {
     var closingNote: String? = nil
     /// 「手順と注意」を開いているか
     @State private var showsGuide = false
+    /// 行の場所。スクロールのたびに描き直さないように、箱(クラス)に入れておく
+    @State private var place = Place()
+
+    private final class Place { var frame: CGRect? }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -154,15 +158,17 @@ struct ItemRow: View {
         // 短く押したらチェック、0.4秒以上押したらタイマー開始
         .onTapGesture(perform: onToggle)
         .onLongPressGesture(minimumDuration: 0.4) {
-            onLongPress?()
+            // しずくは、ボタンくらいの高さから飛ばす
+            onLongPress?(place.frame.map { CGRect(x: $0.minX, y: $0.midY - 25, width: $0.width, height: 50) })
         }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { place.frame = $0 }
         // VoiceOver(読み上げ)用の説明と操作
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(statusText) \(item.timeRangeText ?? "") \(item.title) \(side ?? "") \(item.displaySubject) \(ankiText.map { "Anki \($0)" } ?? "") \(closingNote ?? "")")
         .accessibilityValue(item.done ? "完了" : "未完了")
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { onToggle() }
-        .accessibilityAction(named: "タイマーを開始") { onLongPress?() }
+        .accessibilityAction(named: "タイマーを開始") { onLongPress?(nil) }
     }
 }
 
