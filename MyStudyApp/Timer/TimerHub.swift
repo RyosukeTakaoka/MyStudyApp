@@ -274,11 +274,8 @@ final class TimerHub {
             item.startMinutes.flatMap { DayKey.date(dayKey: item.date, minutes: $0) }
         }
         let planned = store.anyItem(id: running.itemId).map(PaceMath.planned) ?? 0
-        let dayEnd = store.pace(timer: timer, now: Date(), dayKey: store.today)
         LiveActivityController.start(running, nextTitle: next?.title, nextStart: nextStart,
-                                     plannedMinutes: planned > 0 ? planned : nil,
-                                     dayEnd: dayEnd.projectedEnd.flatMap { DayKey.date(dayKey: store.today, minutes: $0) },
-                                     lateMinutes: dayEnd.lateMinutes)
+                                     plannedMinutes: planned > 0 ? planned : nil)
     }
 
     /// アプリを開き直したとき、タイマーが動いているのにライブアクティビティが消えていたら出し直す

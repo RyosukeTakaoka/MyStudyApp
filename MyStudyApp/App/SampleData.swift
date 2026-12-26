@@ -66,7 +66,18 @@ final class SampleBox: @unchecked Sendable {
     var goals: [WeekGoal] { locked { goalList } }
     func items(from: String, to: String) -> [PlanItem] { locked { itemList.filter { $0.date >= from && $0.date <= to } } }
     func days(from: String, to: String) -> [DayInfo] {
-        locked { DayKey.keys(from: from, to: to).map { DayInfo(date: $0, goal: nil, reflection: reflections[$0], targetMinutes: target) } }
+        locked {
+            DayKey.keys(from: from, to: to).map { date in
+                var day = DayInfo(date: date, goal: nil, reflection: reflections[date], targetMinutes: target)
+                #if DEBUG
+                if UserDefaults.standard.bool(forKey: "guest.dense") {
+                    day.goal = "基準 Anki を午前中に終わらせる"
+                    day.coachNote = "きのうは夜の経済までよく続きました。きょうは昼ごはんのあとが山なので、最初の5分だけ始めてみましょう。"
+                }
+                #endif
+                return day
+            }
+        }
     }
     func change(_ id: UUID, _ body: (inout PlanItem) -> Void) {
         locked { if let index = itemList.firstIndex(where: { $0.id == id }) { body(&itemList[index]) } }

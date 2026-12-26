@@ -1,12 +1,13 @@
 import Foundation
 
-// 「このままなら、今日は何時に終わるか」の計算。画面・ウィジェット・ライブアクティビティで同じものを使う。
+// 「このままなら、今日は何時に終わるか」の計算。画面とウィジェットで同じものを使う。
 //
 // 考え方:
 //   1. いま動いているタイマーの予定は「今 + のこりの時間」に終わる(のこり = 予定の長さ − もう勉強した時間)
 //   2. それが予定の終わりよりおそければ、その分だけ、あとの予定も全部うしろにずらす(休けいの長さは予定どおり取る)
 //   3. 「予備」「バッファ」の予定は、おくれを吸収する(その長さの分だけ、ずれがへる)
 //   4. 時間がすぎたのにやっていない予定は、数えない(夜中まで延びてしまうため)。件数だけ別に出す
+//   5. 今の予定よりあとにある「すぎた予定」「もう終わった予定」の時間は、あいた時間としておくれから引く
 struct DayPace: Equatable, Sendable {
     enum State: Equatable, Sendable { case done, running, paused, waiting, missed }
 
@@ -118,7 +119,19 @@ struct DayPace: Equatable, Sendable {
 
         if let reference {
             var shift = max(0, entries[reference].end - entries[reference].plannedEnd)
-            for index in entries.indices where index != reference && entries[index].state == .waiting {
+            /// ここまでの予定の時間は、もう数えた(重なっている予定の時間を、2回引かないため)
+            var counted = entries[reference].plannedEnd
+            for index in entries.indices where index != reference {
+                guard entries[index].state == .waiting else {
+                    // もうやらない予定(すぎた・終わった)の時間は、あいているので、おくれがへる
+                    if index > reference, entries[index].state == .missed || entries[index].state == .done {
+                        let nextStart = entries[index...].first { $0.state == .waiting }?.plannedStart ?? .max
+                        let freeEnd = min(entries[index].plannedEnd, nextStart)
+                        shift -= min(shift, max(0, freeEnd - max(entries[index].plannedStart, counted)))
+                        counted = max(counted, freeEnd)
+                    }
+                    continue
+                }
                 let length = entries[index].plannedMinutes
                 if index < reference {
                     // 基準より前の予定で、まだやっていないもの: 今の予定が終わってから
@@ -126,6 +139,7 @@ struct DayPace: Equatable, Sendable {
                     entries[index].end = entries[index].start + length
                     continue
                 }
+                counted = max(counted, entries[index].plannedEnd)
                 entries[index].start = entries[index].plannedStart + shift
                 if entries[index].isBuffer {
                     let absorbed = min(shift, length)

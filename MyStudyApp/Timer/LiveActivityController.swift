@@ -7,7 +7,7 @@ import Foundation
 enum LiveActivityController {
     /// 表示を始める(タイマーごとに1つ。同じ予定の表示があれば、出し直す)
     static func start(_ timer: RunningTimer, nextTitle: String?, nextStart: Date?,
-                      plannedMinutes: Int? = nil, dayEnd: Date? = nil, lateMinutes: Int? = nil) {
+                      plannedMinutes: Int? = nil) {
         // 設定アプリでライブアクティビティがオフになっていたら何もしない
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         end(itemId: timer.itemId)
@@ -22,9 +22,7 @@ enum LiveActivityController {
             nextTitle: nextTitle,
             nextStart: nextStart,
             plannedMinutes: plannedMinutes,
-            finishAt: plannedMinutes.map { finish(timer, plannedMinutes: $0) },
-            dayEndAt: dayEnd,
-            lateMinutes: lateMinutes
+            finishAt: plannedMinutes.map { finish(timer, plannedMinutes: $0) }
         )
         do {
             _ = try Activity.request(
@@ -45,12 +43,8 @@ enum LiveActivityController {
             state.asksStop = nil
             state.pausedElapsed = timer.isPaused ? timer.priorSeconds + timer.accumulatedSeconds : nil
             // 再開したら、止まっていた分だけ終わりの時刻をうしろにずらす
-            if !timer.isPaused, let planned = state.plannedMinutes, let old = state.finishAt {
-                let finish = finish(timer, plannedMinutes: planned)
-                let delay = max(0, finish.timeIntervalSince(old))
-                state.finishAt = finish
-                state.dayEndAt = state.dayEndAt?.addingTimeInterval(delay)
-                state.lateMinutes = state.lateMinutes.map { $0 + Int((delay / 60).rounded()) }
+            if !timer.isPaused, let planned = state.plannedMinutes, state.finishAt != nil {
+                state.finishAt = finish(timer, plannedMinutes: planned)
             }
             Task {
                 await activity.update(ActivityContent(state: state, staleDate: staleDate(state), relevanceScore: relevance(timer)))
@@ -58,7 +52,7 @@ enum LiveActivityController {
         }
     }
 
-    /// 予定の長さまで勉強すると終わる時刻。もうのびているときは、すぎた時刻のまま返す(「+3:12」と正しく出すため)
+    /// 予定の長さまで勉強すると終わる時刻。もうのびているときは、すぎた時刻のまま返す(すぐオレンジに変えるため)
     private static func finish(_ timer: RunningTimer, plannedMinutes: Int) -> Date {
         let now = Date()
         return now.addingTimeInterval(TimeInterval(plannedMinutes * 60) - timer.displaySeconds(now: now))

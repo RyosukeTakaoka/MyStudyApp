@@ -41,6 +41,9 @@ struct GuestTabView: View {
     let session: GuestSession
     @State var tab: AppTab = .calendar
     @State var showsMonth = false
+    #if DEBUG
+    @State var showsMorning = false
+    #endif
     /// サインインの画面に戻る
     let onSignIn: () -> Void
 
@@ -66,7 +69,7 @@ struct GuestTabView: View {
                 DayScreen(auth: auth, hub: session.hub, planStore: planStore, ankiStore: session.ankiStore) {
                     showsMonth = true
                     tab = .calendar
-                } onOpenWeek: {
+                } onOpenReview: {
                     tab = .plans
                 }
                 .appTab(.day)
@@ -84,6 +87,10 @@ struct GuestTabView: View {
             }
             .tint(Color.appDone)
             .modifier(DayWatch(hub: session.hub))
+            #if DEBUG
+            // 開発用: 前の日のまとめが自動で出るところを確かめる(保存してある summary.morningShownDay を前の日にすると出る)
+            .modifier(MorningSummarySheet(store: dayStore, timer: session.timer, isPresented: $showsMorning) { tab = .plans })
+            #endif
             .onChange(of: tab) { _, newTab in OpenMotion.shared.currentTab = newTab }
         }
         .background(Theme.bg.ignoresSafeArea())

@@ -10,15 +10,17 @@ struct ItemRow: View {
     let onToggle: () -> Void
     /// 長押しされたとき(タイマー開始)
     var onLongPress: (() -> Void)? = nil
-    /// この予定のタイマーが動いているか(行に印を出す)
-    var isTimerRunning = false
-    /// いまの予定か(青いぬりと、進み具合の線を出す)と、進み具合(0〜1)
-    var isCurrent = false
+    /// この行のようす。青いぬり・青い時刻は「タイマーが動いている」だけに使う(1つの色に2つの意味を持たせない)
+    enum Status { case none, running, paused, now }
+    var status = Status.none
+    /// 進み具合(0〜1)。タイマーがある行だけ、線で出す
     var progress: Double? = nil
     /// 予定より何分のびているか
     var overMinutes = 0
     /// Anki の予定の枚数(「論点 12/30枚」)。終わると自動でチェックがつく
     var ankiText: String? = nil
+    /// 終わった予定の一言(「15分おくれて開始・30分短かった」)。記録が無いときは nil
+    var closingNote: String? = nil
     /// 「手順と注意」を開いているか
     @State private var showsGuide = false
 
@@ -38,6 +40,26 @@ struct ItemRow: View {
         let end = item.endMinutes.map { "〜\(ClockText.text($0))" }
         let text = [end, side].compactMap { $0 }.joined(separator: "・")
         return text.isEmpty ? nil : text
+    }
+
+    /// 「今の予定」「一時停止中」の、色を使わないしるし
+    private func statusTag(_ text: String) -> some View {
+        Text(text)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(Theme.text)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .overlay { Capsule().strokeBorder(Theme.dim) }
+            .fixedSize()
+    }
+
+    private var statusText: String {
+        switch status {
+        case .running: return "タイマー中"
+        case .paused: return "一時停止中"
+        case .now: return "今の予定"
+        case .none: return ""
+        }
     }
 
     /// 「▶ 手順と注意」のボタン(押すと開く・閉じる。チェックは切りかわらない)
@@ -64,25 +86,25 @@ struct ItemRow: View {
             if let start = item.startMinutes {
                 Text(ClockText.text(start))
                     .font(.system(size: 15).monospacedDigit())
-                    .foregroundStyle(isCurrent ? Color.appDone : Theme.secondary)
+                    .foregroundStyle(status == .running ? Color.appDone : (status == .now ? Theme.text : Theme.secondary))
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                     .frame(width: 44, alignment: .leading)
             }
 
             VStack(alignment: .leading, spacing: 4) {
+                if status == .paused || status == .now { statusTag(statusText) }
                 StrikeTitle(text: item.title, done: item.done)
-                    .font(.system(size: 17, weight: isCurrent ? .semibold : .regular))
+                    .font(.system(size: 17, weight: status == .none ? .regular : .semibold))
                     .foregroundStyle(Theme.text)
-                if isCurrent, let progress {
-                    ThinBar(value: progress, color: overMinutes > 0 ? .appNow : .appLink, track: Theme.track, height: 4)
+                if status == .running || status == .paused, let progress {
+                    ThinBar(value: progress, color: status == .paused ? Theme.dim : (overMinutes > 0 ? .appNow : .appLink),
+                            track: status == .paused ? Theme.line : Theme.track, height: 4)
                         .animation(.easeOut(duration: 0.9), value: progress)
                 }
                 if let detail {
                     HStack(spacing: 6) {
-                        if isTimerRunning {
-                            Image(systemName: "timer").foregroundStyle(Color.appDone).accessibilityLabel("タイマー中")
-                        }
+                        if status == .running { Image(systemName: "timer").foregroundStyle(Color.appDone) }
                         Text(detail).monospacedDigit()
                         SubjectTag(subject: item.displaySubject)
                     }
@@ -115,6 +137,11 @@ struct ItemRow: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+                if let closingNote {
+                    Label(closingNote, systemImage: "clock").labelStyle(TightLabelStyle())
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -131,7 +158,7 @@ struct ItemRow: View {
         }
         // VoiceOver(読み上げ)用の説明と操作
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(item.timeRangeText ?? "") \(item.title) \(side ?? "") \(item.displaySubject) \(ankiText.map { "Anki \($0)" } ?? "")")
+        .accessibilityLabel("\(statusText) \(item.timeRangeText ?? "") \(item.title) \(side ?? "") \(item.displaySubject) \(ankiText.map { "Anki \($0)" } ?? "") \(closingNote ?? "")")
         .accessibilityValue(item.done ? "完了" : "未完了")
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { onToggle() }

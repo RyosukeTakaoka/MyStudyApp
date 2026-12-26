@@ -5,13 +5,6 @@ import SwiftUI
 // 外側の太い輪 = 実際(タイマー・Anki タブの記録)を科目の色で、
 // 内側の細い輪 = 予定 を同じ科目の色でうすく塗ります。まん中に日付と合計時間(実際)を出します。
 // 今日は、いまの時刻にオレンジの線を引きます。合計の数字は、別のまとまり(DayStatsSection)に大きく出します。
-/// 大きな円グラフの画面に渡すもの(タップしたときの形のまま見せる)
-struct DayChartDetail: Identifiable {
-    let id = UUID()
-    let dayKey: String
-    let timeline: DayTimeline
-}
-
 struct DayChartSection: View {
     let dayKey: String
     /// 読みこんだ記録(DayTimelineLoader が読む。「時間の使い方」と「この日の記録」でも使うので、画面が持つ)
@@ -19,9 +12,6 @@ struct DayChartSection: View {
     let isLoading: Bool
     /// その日の予定(内側の輪に描く)
     var plans: [PlanItem] = []
-    /// 円グラフをタップしたとき(大きな円グラフの画面は、呼んだ画面のほうで開く)。
-    /// リストの中から画面を開くと、リストが描き直されたときに1回目で閉じてしまうことがあるため
-    var onOpenDetail: (DayChartDetail) -> Void = { _ in }
 
     var body: some View {
         Section("この日の勉強") {
@@ -36,18 +26,7 @@ struct DayChartSection: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             } else {
-                // タップすると、大きな円グラフ(拡大・区間の時刻つき)を開く
-                Button {
-                    onOpenDetail(DayChartDetail(dayKey: dayKey, timeline: shown))
-                } label: {
-                    DayRingChart(dayKey: dayKey, timeline: shown)
-                        .frame(maxWidth: 380)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityHint("タップすると、円グラフを大きくして、くわしい時刻を見られます")
+                ScrubbableRing(dayKey: dayKey, timeline: shown)   // 指でなぞると、その時刻に何をしていたかが出る
                 DayRingLegend()
                 if timeline.segments.isEmpty {
                     Text("この日のタイマーの記録はありません")

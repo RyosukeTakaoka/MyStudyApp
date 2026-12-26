@@ -19,16 +19,28 @@ struct StartButton: View {
     }
 }
 
-extension View {
-    /// 「おわる」を押したときの選ぶ画面。いちばん下に、いつも「キャンセル」がある
-    func stopDialog(isPresented: Binding<Bool>, title: String, onStop: @escaping (_ markDone: Bool) -> Void) -> some View {
-        alert("「\(title)」を終わりますか?", isPresented: isPresented) {
-            Button("完了にする") { onStop(true) }
-            Button("記録だけして終わる") { onStop(false) }
-            Button("キャンセル", role: .cancel) {}
-        } message: {
-            Text("「完了にする」は、予定にチェックを付けます。どちらも、ここまでの時間は記録に残ります。")
+/// 動いているタイマーのボタン。上に大きな「一時停止 / 再開」、下に「完了」(予定にチェックを付ける)と「記録して終了」。
+/// 押すと、確かめの画面を出さずにすぐ終わる(どちらも、ここまでの時間は記録に残る)
+struct TimerActionButtons: View {
+    let isPaused: Bool
+    var height: CGFloat = 50
+    let onTogglePause: () -> Void
+    let onStop: (_ markDone: Bool) -> Void
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Button(action: onTogglePause) { label(isPaused ? "再開" : "一時停止", isPaused ? "play.fill" : "pause.fill") }
+                .buttonStyle(PrimaryButtonStyle(height: height))
+            HStack(spacing: 10) {
+                Button { onStop(true) } label: { label("完了", "checkmark") }
+                Button { onStop(false) } label: { label("記録して終了", "stop.fill") }
+            }
+            .buttonStyle(OutlineButtonStyle(height: height))
         }
+    }
+
+    private func label(_ title: String, _ icon: String) -> some View {
+        Label(title, systemImage: icon).labelStyle(TightLabelStyle())
     }
 }
 

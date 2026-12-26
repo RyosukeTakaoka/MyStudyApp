@@ -27,7 +27,7 @@ enum Theme {
     static let text = Color(light: 0x000000, dark: 0xFFFFFF)
     /// 青い箱の上の、説明の文字
     static let onBlue = Color(hex: 0xE8EEFC)
-    /// いまの予定の行のぬり
+    /// うすい青のぬり(「今日」の予定の行では、タイマーが動いている行だけに使う)
     static let currentFill = Color(light: 0xDFE8FF, dark: 0x16213D)
     /// 青いバーのみぞ
     static let track = Color(light: 0xC3D2F7, dark: 0x2C3A60)

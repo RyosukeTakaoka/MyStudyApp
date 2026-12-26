@@ -21,9 +21,6 @@ struct StudyActivityAttributes: ActivityAttributes {
         var plannedMinutes: Int?
         /// このままなら、この予定が終わる時刻
         var finishAt: Date?
-        /// このままなら、今日が終わる時刻と、目標より何分おそいか
-        var dayEndAt: Date?
-        var lateMinutes: Int?
         /// 「おわる」を押して、「完了 / 記録だけ / キャンセル」を選んでいるところか
         var asksStop: Bool? = nil
     }

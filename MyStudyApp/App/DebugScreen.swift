@@ -44,8 +44,6 @@ struct DebugScreen: View {
             }
             .themedList()
             .modifier(DayTimelineLoader(dayKey: store.today, sampleSessions: store.sampleSessions, timeline: $timeline, isLoading: $isLoading))
-        case "ringdetail": DayChartDetailView(dayKey: store.today,
-                                                 timeline: DayTimeline.build(sessions: store.sampleSessions ?? [], dayKey: store.today))
         case "settings": AppSettingsView()
         case "connector": NavigationStack { ConnectorSettingsView() }
         case "focus": FocusSettingsView(screenTime: ScreenTimeController(), items: store.items)
@@ -89,8 +87,7 @@ private struct DebugLiveActivity: View {
                 timer.pausedAt = Date()
             }
             if kind != "away" {
-                LiveActivityController.start(timer, nextTitle: "会計 計算", nextStart: Date().addingTimeInterval(7200), plannedMinutes: planned,
-                                             dayEnd: Date().addingTimeInterval(8 * 3600), lateMinutes: 5)
+                LiveActivityController.start(timer, nextTitle: "会計 計算", nextStart: Date().addingTimeInterval(7200), plannedMinutes: planned)
             }
             if kind == "away" {
                 AnkiAwayActivityController.prepare()
