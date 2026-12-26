@@ -605,21 +605,21 @@ struct DayScreen: View {
         let planned = PaceMath.planned(item)
         let worked = running.map { Int($0.displaySeconds(now: Date()) / 60) } ?? 0
         let minute = DayKey.minutesOfDay(Date())
-        // いまの予定: タイマーが動いているもの。無ければ、いまの時刻の予定
-        let isCurrent = running != nil || (timer.timers.isEmpty && entry.map { $0.state == .waiting && $0.plannedStart <= minute } ?? false)
+        // 「今の予定」は、どのタイマーも無いときに、時刻の上で今の予定。青くぬるのは、タイマーが動いている行だけ
+        let isNow = timer.timers.isEmpty && entry.map { $0.state == .waiting && $0.plannedStart <= minute } ?? false
+        let status: ItemRow.Status = running.map { $0.isPaused ? .paused : .running } ?? (isNow ? .now : .none)
         return ItemRow(
             item: item,
             side: sideText(item, entry: entry),
             onToggle: { toggle(item) },
             onLongPress: { startTimerByLongPress(item) },
-            isTimerRunning: running != nil,
-            isCurrent: isCurrent,
+            status: status,
             progress: planned > 0 ? Double(worked) / Double(planned) : nil,
-            overMinutes: running != nil && planned > 0 ? max(0, worked - planned) : (isCurrent ? max(0, entry?.shift ?? 0) : 0),
+            overMinutes: running != nil && planned > 0 ? max(0, worked - planned) : (isNow ? max(0, entry?.shift ?? 0) : 0),
             ankiText: ankiText(item),
             closingNote: item.done && running == nil ? closing : nil
         )
-        .listRowBackground(isCurrent ? Theme.currentFill : Theme.card)
+        .listRowBackground(status == .running ? Theme.currentFill : Theme.card)
         // 左へスワイプすると出るボタン
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             // 睡眠の行は、ここでは直せない(Claude が sleep_plans で決める)
