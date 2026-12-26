@@ -201,11 +201,6 @@ private struct LiveActivityLockView: View {
                 HStack {
                     Text(ClockText.text(DayKey.minutesOfDay(face.state.startedAt)))
                     Spacer()
-                    if let end = face.state.dayEndAt {
-                        // この予定ではなく、今日ぜんぶが終わる時刻
-                        Text("今日の終わり \(dayEndText(end))").fontWeight(.semibold).foregroundStyle(Color.appNow)
-                        Spacer()
-                    }
                     if let finish = face.state.finishAt { Text(ClockText.text(DayKey.minutesOfDay(finish))) }
                 }
                 .font(.system(size: 12).monospacedDigit())
@@ -219,12 +214,6 @@ private struct LiveActivityLockView: View {
             }
         }
         .foregroundStyle(Theme.text)
-    }
-
-    /// 夜0時をすぎるときは、アプリの中と同じ「24:20」の形
-    private func dayEndText(_ end: Date) -> String {
-        let isNextDay = DayKey.today(now: end) > DayKey.today(now: face.state.startedAt)
-        return ClockText.text(DayKey.minutesOfDay(end) + (isNextDay ? 24 * 60 : 0))
     }
 
     @ViewBuilder

@@ -87,8 +87,7 @@ private struct DebugLiveActivity: View {
                 timer.pausedAt = Date()
             }
             if kind != "away" {
-                LiveActivityController.start(timer, nextTitle: "会計 計算", nextStart: Date().addingTimeInterval(7200), plannedMinutes: planned,
-                                             dayEnd: Date().addingTimeInterval(8 * 3600), lateMinutes: 5)
+                LiveActivityController.start(timer, nextTitle: "会計 計算", nextStart: Date().addingTimeInterval(7200), plannedMinutes: planned)
             }
             if kind == "away" {
                 AnkiAwayActivityController.prepare()

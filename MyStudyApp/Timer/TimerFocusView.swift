@@ -77,7 +77,7 @@ struct TimerFocusView: View {
                 ring(face, isPaused: running.isPaused)
                     .riseIn(shown, distance: 40, delay: 0.08)
 
-                Text(dayEnd.map { "このままなら \(ClockText.text($0)) に終わります" } ?? "時間は、止めるまで数えつづけます")
+                Text(dayEnd.map { "このままなら、今日は \(ClockText.text($0)) に終わります" } ?? "時間は、止めるまで数えつづけます")
                     .font(.system(size: 15).monospacedDigit()).foregroundStyle(Theme.soft)
                     .riseIn(shown, distance: 40, delay: 0.16)
 
