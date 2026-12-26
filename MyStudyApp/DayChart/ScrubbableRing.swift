@@ -130,14 +130,15 @@ struct ScrubbableRing: View {
                 }
             }
             .frame(minHeight: 44)
-            line("実際", hit?.actuals.first, more: max(0, (hit?.actuals.count ?? 0) - 1))
-            line("予定", hit?.plan, more: 0)
+            // 過ぎた日で、まだなぞっていないときは「—」(「なし」と書くと、記録が無い日に見えるため)
+            line("実際", hit?.actuals.first, more: max(0, (hit?.actuals.count ?? 0) - 1), empty: minute == nil ? "—" : "なし")
+            line("予定", hit?.plan, more: 0, empty: minute == nil ? "—" : "なし")
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
     }
 
-    private func line(_ label: String, _ segment: TimelineSegment?, more: Int) -> some View {
+    private func line(_ label: String, _ segment: TimelineSegment?, more: Int, empty: String) -> some View {
         HStack(spacing: 6) {
             Text(label).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.secondary)
             if let segment {
@@ -151,7 +152,7 @@ struct ScrubbableRing: View {
                     .foregroundStyle(Theme.secondary)
                     .layoutPriority(1)
             } else {
-                Text("なし").font(.system(size: 14)).foregroundStyle(Theme.secondary)
+                Text(empty).font(.system(size: 14)).foregroundStyle(Theme.secondary)
             }
         }
         .lineLimit(1)

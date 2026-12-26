@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 /// 大きなタイマーの画面。「はじめる」を押すと、ボタンが青いしずくになって
-/// ダイナミックアイランドへ飛び、のこりの時間が広がる(約1秒)
+/// ダイナミックアイランドへ飛び、経過した時間が広がる(約1秒)
 struct TimerFocusView: View {
     let hub: TimerHub
     let launch: TimerLaunch
@@ -102,7 +102,7 @@ struct TimerFocusView: View {
         }
     }
 
-    /// 大きな輪と、のこりの時間
+    /// 大きな輪と、経過した時間
     private func ring(_ face: TimerFace, isPaused: Bool) -> some View {
         ZStack {
             Circle().stroke(Theme.raised, lineWidth: 12)
@@ -116,7 +116,7 @@ struct TimerFocusView: View {
                     .font(.system(size: 56, weight: .bold).monospacedDigit())
                     .tracking(-1)
                     .foregroundStyle(face.isOver ? Color.appNow : (isPaused ? Theme.secondary : Theme.text))
-                    .contentTransition(.numericText(countsDown: face.countsDown))
+                    .contentTransition(.numericText())
                     .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: face.big)
                     .lineLimit(1)
                     .minimumScaleFactor(0.5)
@@ -256,7 +256,7 @@ struct TimerFocusView: View {
     }
 }
 
-/// タイマーの画面に出す数字。のこり → すぎたら「+3:12」 → 長さの無い予定は、勉強した時間
+/// タイマーの画面に出す数字。経過した時間(今日タブ・ダイナミックアイランドと同じ、数え上げ)
 struct TimerFace {
     let big: String
     let small: String
@@ -264,32 +264,26 @@ struct TimerFace {
     /// 輪をどこまで描くか(0〜1)
     let ringFraction: Double
     let isOver: Bool
-    let countsDown: Bool
 
     init(running: RunningTimer, planned: Int, now: Date) {
         let worked = running.displaySeconds(now: now)
+        big = NowNext.clockText(worked)
         guard planned > 0 else {
-            big = NowNext.clockText(worked)
             small = "勉強した時間"
             spoken = "勉強した時間 \(NowNext.durationText(Int(worked / 60)))"
             ringFraction = 1
             isOver = false
-            countsDown = false
             return
         }
         let rest = Double(planned * 60) - worked
-        countsDown = rest > 0
         isOver = rest <= -60
+        ringFraction = min(1, worked / Double(planned * 60))
         if rest > 0 {
-            big = NowNext.clockText(rest.rounded(.up))
-            small = running.isPaused ? "のこり" : "\(ClockText.text(DayKey.minutesOfDay(now.addingTimeInterval(rest)))) まで"
-            spoken = "のこり \(NowNext.durationText(Int((rest / 60).rounded(.up))))"
-            ringFraction = min(1, rest / Double(planned * 60))
+            small = running.isPaused ? "予定 \(NowNext.durationText(planned))" : "\(ClockText.text(DayKey.minutesOfDay(now.addingTimeInterval(rest)))) まで"
+            spoken = "\(NowNext.durationText(Int(worked / 60)))たちました。予定は\(NowNext.durationText(planned))"
         } else {
-            big = "+" + NowNext.clockText(-rest)
             small = "予定の\(NowNext.durationText(planned))をこえました"
             spoken = "予定より\(NowNext.durationText(Int(-rest / 60)))のびています"
-            ringFraction = 1
         }
     }
 }

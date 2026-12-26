@@ -4,8 +4,8 @@ import SwiftUI
 import WidgetKit
 
 // ライブアクティビティ: タイマー中の予定を、ロック画面とダイナミックアイランドに表示します。
-// 左に進み具合の輪、右にのこりの時間。どちらも表示側が自動で進めるので、アプリが閉じていても動きます。
-// 予定の長さをすぎると(isStale)、オレンジの「+3:12」に変わります。
+// 左に進み具合の輪、右に経過した時間(アプリの中のタイマーと同じ、数え上げ)。どちらも表示側が自動で進めるので、アプリが閉じていても動きます。
+// 予定の長さをすぎると(isStale)、オレンジに変わります。
 struct StudyLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: StudyActivityAttributes.self) { context in
@@ -80,12 +80,6 @@ private struct Face {
     }
     var color: Color { isPaused ? Theme.secondary : (isOver ? .appNow : .appDone) }
 
-    /// 一時停止中の、のこりの秒数
-    var pausedRest: Double? {
-        guard let paused = state.pausedElapsed, let planned = state.plannedMinutes, planned > 0 else { return nil }
-        return Double(planned * 60) - paused
-    }
-
     /// 題名の下の1行
     var detail: String {
         if isPaused { return "一時停止中" }
@@ -108,7 +102,7 @@ private struct ProgressRing: View {
             } else if face.isOver {
                 Circle().stroke(Color.appNow, lineWidth: line).padding(line / 2)
             } else if let range = face.range {
-                ProgressView(timerInterval: range, countsDown: true) { EmptyView() } currentValueLabel: { EmptyView() }
+                ProgressView(timerInterval: range, countsDown: false) { EmptyView() } currentValueLabel: { EmptyView() }
                     .progressViewStyle(.circular)
                     .tint(.appLink)
             } else {
@@ -120,7 +114,7 @@ private struct ProgressRing: View {
     }
 }
 
-/// のこりの時間(すぎたら「+3:12」)。長さの決まっていない予定は、勉強した時間
+/// 経過した時間(一時停止した分は入れない)。アプリの中のタイマーと同じ数え方
 private struct BigTime: View {
     let face: Face
     /// ダイナミックアイランドの小さい表示か(幅をせまく決める)
@@ -138,24 +132,19 @@ private struct BigTime: View {
     @ViewBuilder
     private var content: some View {
         if let paused = face.state.pausedElapsed {
-            Text(face.pausedRest.map { ($0 < 0 ? "+" : "") + NowNext.clockText(abs($0)) } ?? NowNext.clockText(paused))
-        } else if let finish = face.state.finishAt {
-            // .timer は、その時刻まではのこりを、すぎたらのびた時間を数えてくれる
-            if face.isOver { Text("+\(Text(finish, style: .timer))") } else { Text(finish, style: .timer) }
+            Text(NowNext.clockText(paused))
         } else {
+            // .timer は、その時刻からの経過時間を、表示側が1秒ごとに数えてくれる
             Text(face.state.startedAt, style: .timer)
         }
     }
 
-    /// 自動で進む時間の文字は、幅を決めないと広がってしまう
+    /// 自動で進む時間の文字は、幅を決めないと広がってしまう。
+    /// 表示のとちゅうで1時間をこえても入るように、1時間をこえそうなら「1:00:00」の幅にしておく
     private var width: CGFloat {
-        let seconds: Double
-        if let paused = face.state.pausedElapsed {
-            seconds = abs(face.pausedRest ?? paused)
-        } else {
-            seconds = abs((face.state.finishAt ?? face.state.startedAt).timeIntervalSinceNow)
-        }
-        return (seconds >= 3600 ? 60 : 44) + (face.isOver ? 9 : 0)
+        if let paused = face.state.pausedElapsed { return paused >= 3600 ? 60 : 44 }
+        let elapsed = Date().timeIntervalSince(face.state.startedAt)
+        return elapsed >= 45 * 60 || (face.state.plannedMinutes ?? 0) > 60 ? 60 : 44
     }
 }
 
@@ -213,7 +202,8 @@ private struct LiveActivityLockView: View {
                     Text(ClockText.text(DayKey.minutesOfDay(face.state.startedAt)))
                     Spacer()
                     if let end = face.state.dayEndAt {
-                        Text("\(ClockText.text(DayKey.minutesOfDay(end))) に終わる").fontWeight(.semibold).foregroundStyle(Color.appNow)
+                        // この予定ではなく、今日ぜんぶが終わる時刻
+                        Text("今日の終わり \(dayEndText(end))").fontWeight(.semibold).foregroundStyle(Color.appNow)
                         Spacer()
                     }
                     if let finish = face.state.finishAt { Text(ClockText.text(DayKey.minutesOfDay(finish))) }
@@ -229,6 +219,12 @@ private struct LiveActivityLockView: View {
             }
         }
         .foregroundStyle(Theme.text)
+    }
+
+    /// 夜0時をすぎるときは、アプリの中と同じ「24:20」の形
+    private func dayEndText(_ end: Date) -> String {
+        let isNextDay = DayKey.today(now: end) > DayKey.today(now: face.state.startedAt)
+        return ClockText.text(DayKey.minutesOfDay(end) + (isNextDay ? 24 * 60 : 0))
     }
 
     @ViewBuilder
