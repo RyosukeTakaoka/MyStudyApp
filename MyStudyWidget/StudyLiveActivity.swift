@@ -12,20 +12,22 @@ struct StudyLiveActivity: Widget {
             // ロック画面・通知センターに出る表示
             LiveActivityLockView(face: Face(context), itemId: context.attributes.itemId)
                 .padding(16)
-                .activityBackgroundTint(Theme.card.opacity(0.92))
-                .activitySystemActionForegroundColor(Theme.text)
+                .onIsland()
+                .activityBackgroundTint(Color(hex: 0x1C1C1E).opacity(0.92))
+                .activitySystemActionForegroundColor(.white)
         } dynamicIsland: { context in
             let face = Face(context)
             return DynamicIsland {
                 // 長押しで広げたときの表示
                 DynamicIslandExpandedRegion(.leading) {
-                    ProgressRing(face: face, size: 40, line: 5).padding(.leading, 6).padding(.top, 4)
+                    ProgressRing(face: face, size: 40, line: 5).padding(.leading, 6).padding(.top, 4).onIsland()
                 }
                 DynamicIslandExpandedRegion(.trailing) {
                     BigTime(face: face, isShort: false)
                         .font(.system(size: 28, weight: .bold).monospacedDigit())
                         .frame(width: 124, height: 44, alignment: .trailing)
                         .padding(.trailing, 6)
+                        .onIsland()
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     VStack(alignment: .leading, spacing: 10) {
@@ -40,17 +42,20 @@ struct StudyLiveActivity: Widget {
                         }
                     }
                     .padding(.horizontal, 6)
+                    .onIsland()
                 }
             } compactLeading: {
                 ProgressRing(face: face, size: 20, line: 3)
                     .padding(.leading, 2)
+                    .onIsland()
             } compactTrailing: {
                 BigTime(face: face, isShort: true)
                     .font(.system(size: 15, weight: .semibold).monospacedDigit())
+                    .onIsland()
             } minimal: {
-                ProgressRing(face: face, size: 20, line: 3)
+                ProgressRing(face: face, size: 20, line: 3).onIsland()
             }
-            .keylineTint(face.isOver ? .appNow : .appLink)
+            .keylineTint(Color(hex: face.isOver ? 0xFF8A3D : 0x5B8CFF))
         }
     }
 }

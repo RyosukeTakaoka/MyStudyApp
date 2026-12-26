@@ -7,6 +7,7 @@ struct DebugScreen: View {
     let name: String
     @State private var auth = AuthStore()
     @State private var timeline = DayTimeline.empty
+    @State private var isLoading = true
     private static let guest = GuestSession()
     private var store: DayStore { Self.guest.dayStore }
     private var timer: StudyTimer { Self.guest.timer }
@@ -37,10 +38,12 @@ struct DebugScreen: View {
         case "tomorrow": DayEndEditor(dayKey: DayKey.adding(1, to: DayKey.today()))
         case "ring":
             List {
-                DayChartSection(dayKey: store.today, timeline: $timeline, plans: store.blocks, sampleSessions: store.sampleSessions)
+                DayStatsSection(dayKey: store.today, timeline: timeline, plans: store.blocks)
+                DayChartSection(dayKey: store.today, timeline: timeline, isLoading: isLoading, plans: store.blocks)
                 DayRecordSection(timeline: timeline)
             }
             .themedList()
+            .modifier(DayTimelineLoader(dayKey: store.today, sampleSessions: store.sampleSessions, timeline: $timeline, isLoading: $isLoading))
         case "ringdetail": DayChartDetailView(dayKey: store.today,
                                                  timeline: DayTimeline.build(sessions: store.sampleSessions ?? [], dayKey: store.today))
         case "settings": AppSettingsView()

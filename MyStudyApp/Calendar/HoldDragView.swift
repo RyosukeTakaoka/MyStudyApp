@@ -5,6 +5,8 @@ import UIKit
 /// SwiftUI の長押し+ドラッグだと、その上から始めた指の動きで画面をスクロールできなくなるので、UIKit の長押しを使う
 struct HoldDragView: UIViewRepresentable {
     let isEnabled: Bool
+    /// 短く押したとき
+    var onTap: () -> Void = {}
     let onBegin: () -> Void
     /// 長押しした場所から、縦に動いた長さ
     let onMove: (CGFloat) -> Void
@@ -19,6 +21,7 @@ struct HoldDragView: UIViewRepresentable {
         let press = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handle(_:)))
         press.minimumPressDuration = 0.25
         view.addGestureRecognizer(press)
+        view.addGestureRecognizer(UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tap)))
         return view
     }
 
@@ -33,6 +36,8 @@ struct HoldDragView: UIViewRepresentable {
         private var startY: CGFloat = 0
 
         init(_ parent: HoldDragView) { self.parent = parent }
+
+        @objc func tap() { parent.onTap() }
 
         @objc func handle(_ press: UILongPressGestureRecognizer) {
             // 予定の箱そのものが動くので、画面(ウィンドウ)の中の位置ではかる

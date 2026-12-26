@@ -118,6 +118,8 @@ struct AppSettingsView: View {
                             .font(.system(size: 13)).foregroundStyle(Theme.secondary)
                             .frame(maxWidth: .infinity, minHeight: 36)
                     }
+                    Text("画面の明るさ").font(.system(size: 13)).foregroundStyle(Theme.secondary).padding(.top, 10)
+                    AppearancePicker().pickerStyle(.segmented)
                     Text("使うもの").font(.system(size: 13)).foregroundStyle(Theme.secondary).padding(.top, 10)
                     FeatureToggles(isGuest: isGuest)
                     if !isGuest {

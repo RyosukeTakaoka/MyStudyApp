@@ -108,12 +108,12 @@ struct CalendarMonthView: View {
             VStack(spacing: 6) {
                 Text("\(Int(key.suffix(2)) ?? 0)")
                     .font(.system(size: 17, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(isToday || percent != nil ? Theme.text : Theme.secondary)
+                    .foregroundStyle(isToday ? Color.white : (percent != nil ? Theme.text : Theme.secondary))
                 // 予定のうち、できた割合
                 ZStack(alignment: .leading) {
                     Capsule().fill(isToday ? Color.white.opacity(0.3) : Theme.line)
                     if let percent {
-                        Capsule().fill(isLate ? Color.appNow : .appLink).frame(width: 24 * CGFloat(percent) / 100)
+                        Capsule().fill(isToday ? Color.white : (isLate ? Color.appNow : .appLink)).frame(width: 24 * CGFloat(percent) / 100)
                     }
                 }
                 .frame(width: 24, height: 4)

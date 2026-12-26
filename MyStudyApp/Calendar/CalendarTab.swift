@@ -2,8 +2,9 @@ import SwiftUI
 import UIKit
 
 // 「カレンダー」タブ。
-//   日: 左に予定(点線)、右に実際(ぬりつぶし)。これからの予定は、指でずらして立て直せる
-//   月: その日が、目標より何分おそく終わったか
+//   日: 今より前は、左に予定(うすい色)・右に実際(こい色)。
+//       これからの分は、まだ「実際」が無いので、このままなら始まる時刻に、横いっぱいの1つのブロックで出す。指でずらせる
+//   月: 日ごとに、予定のどれだけできたか
 struct CalendarTab: View {
     let hub: TimerHub
     let planStore: PlanBoardStore
@@ -52,7 +53,7 @@ private struct CalendarDayView: View {
     @State private var loadedDay: String?
     @State private var editing: PlanItem?
     /// 1分あたりの高さ(つまんで広げると大きくなる)
-    @AppStorage("calendar.minuteHeight") private var minuteHeight = 1.5
+    @AppStorage("calendar.minuteHeight") private var minuteHeight = 1.8
     @State private var pinchStart: Double?
     /// 「計画に戻す」が使えるか(保存した場所を読み直すための数字)
     @State private var shiftVersion = 0
@@ -70,11 +71,7 @@ private struct CalendarDayView: View {
             VStack(spacing: 12) {
                 header.padding(.horizontal, 16)
                 grid(pace, actual: blocks, now: now)
-                VStack(spacing: 10) {
-                    if store.isToday { timerRow(base, now: now) }
-                    status(pace, blocks: blocks, now: now)
-                }
-                .padding(.horizontal, 16)
+                bottomCard(base, pace, blocks: blocks, now: now).padding(.horizontal, 16)
             }
             .padding(.top, 8)
             .padding(.bottom, 12)
@@ -154,6 +151,18 @@ private struct CalendarDayView: View {
 
     // MARK: 下のカード
 
+    /// タイマーの行と、何時に終わるかの行を、1枚にまとめたカード
+    private func bottomCard(_ base: DayPace, _ pace: DayPace, blocks: [ActualBlock], now: Date) -> some View {
+        VStack(spacing: 0) {
+            if store.isToday, !timer.timers.isEmpty || startCandidate(base, now: now) != nil {
+                timerRow(base, now: now)
+                Rectangle().fill(Theme.line).frame(height: 1).padding(.leading, 16)
+            }
+            status(pace, blocks: blocks, now: now)
+        }
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
     /// タイマーが動いているか・いないかを、はっきり書く行。動いていなければ、いまの予定をすぐ始められる
     @ViewBuilder
     private func timerRow(_ pace: DayPace, now: Date) -> some View {
@@ -170,25 +179,24 @@ private struct CalendarDayView: View {
                     Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.dim)
                 }
                 .padding(.horizontal, 16)
-                .frame(minHeight: 48)
-                .background(Theme.currentFill, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .frame(minHeight: 52)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityHint("タイマーの画面を開きます")
         } else if let entry = startCandidate(pace, now: now) {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("いま、タイマーは動いていません").font(.system(size: 13)).foregroundStyle(Theme.secondary)
+                    Text("タイマーは動いていません").font(.system(size: 12)).foregroundStyle(Theme.secondary)
                     Text(entry.item.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
                 }
                 Spacer(minLength: 8)
-                StartButton(title: "はじめる", height: 44) { hub.startAndOpen(entry.item, from: $0) }
-                    .frame(width: 112)
+                StartButton(title: "はじめる", height: 38) { hub.startAndOpen(entry.item, from: $0) }
+                    .frame(width: 100)
             }
             .padding(.leading, 16)
             .padding(.trailing, 10)
             .padding(.vertical, 8)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
     }
 
@@ -199,29 +207,32 @@ private struct CalendarDayView: View {
         return waiting.first { $0.plannedStart <= minute } ?? waiting.first { $0.plannedStart <= minute + 30 }
     }
 
-    /// 何時に終わるか・目標とのちがい・できた割合。ずらしているときは、ボタンも出す
+    /// 何時に終わるか・目標とのちがい・できた割合。大きなボタンは、指でずらしたときだけ出す
     private func status(_ pace: DayPace, blocks: [ActualBlock], now: Date) -> some View {
         let late = store.selectedDate < store.today ? result.lateMinutes : pace.lateMinutes
         let canReset = shiftVersion >= 0 && (!moves.isEmpty || !PlanShiftStore.originals(on: store.selectedDate).isEmpty)
         let changes = store.selectedDate >= store.today && !pace.rescheduled.isEmpty
+        let isMoving = !moves.isEmpty || dragging != nil
         return VStack(alignment: .leading, spacing: 8) {
-            Text(note(pace)).font(.system(size: 13)).foregroundStyle(Theme.soft)
-                .fixedSize(horizontal: false, vertical: true)
+            if let note = note(pace) {
+                Text(note).font(.system(size: 13)).foregroundStyle(Theme.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             HStack(alignment: .center, spacing: 8) {
                 title(pace, blocks: blocks, now: now)
-                Spacer(minLength: 4)
                 if let late, late != 0, !(store.selectedDate < store.today && result.stoppedEarly) {
                     Pill(text: ClockText.difference(late), color: late > 0 ? .appNow : .appDone)
                         .id(late)
                         .transition(reduceMotion ? .opacity : .scale(scale: 0.4).combined(with: .opacity))
                 }
+                Spacer(minLength: 0)
+                if !isMoving, canReset || changes { shiftMenu(pace, canReset: canReset, changes: changes) }
             }
             .animation(reduceMotion ? nil : .pop(), value: late)
-            if canReset || changes {
+            if isMoving {
                 HStack(spacing: 10) {
                     Button("計画に戻す", action: reset)
                         .buttonStyle(OutlineButtonStyle(height: 44))
-                        .disabled(!canReset)
                     Button("このずれでOK") { accept(pace) }
                         .buttonStyle(PrimaryButtonStyle(height: 44))
                         .disabled(!changes)
@@ -229,10 +240,25 @@ private struct CalendarDayView: View {
                 .padding(.top, 4)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .padding(.leading, 16)
+        .padding(.trailing, 10)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+    }
+
+    /// 「…」: おくれている分を予定に書きこむ・元の時刻に戻す
+    private func shiftMenu(_ pace: DayPace, canReset: Bool, changes: Bool) -> some View {
+        Menu {
+            Section("予定は、長押しすると指でずらせます") {
+                if changes { Button("いまのずれを予定に書きこむ", systemImage: "checkmark") { accept(pace) } }
+                if canReset { Button("計画に戻す", systemImage: "arrow.uturn.backward", action: reset) }
+            }
+        } label: {
+            Image(systemName: "ellipsis").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.soft)
+                .frame(width: 38, height: 38)
+                .background(Theme.raised, in: Circle())
+        }
+        .accessibilityLabel("ずれをどうするか")
     }
 
     @ViewBuilder
@@ -267,28 +293,26 @@ private struct CalendarDayView: View {
                           target: DayGoalStore.shared.prefs.targetEnd(on: store.selectedDate))
     }
 
-    private func note(_ pace: DayPace) -> String {
+    /// 説明の1行。今日は、終わる時刻が分かっていれば何も書かない(ごちゃごちゃしないように)
+    private func note(_ pace: DayPace) -> String? {
         if store.selectedDate < store.today {
             let result = result
-            guard let target = result.targetEnd, let end = result.actualEnd else { return "左が予定、右が実際に勉強した時間です。" }
+            guard let target = result.targetEnd, let end = result.actualEnd else { return nil }
             return "\(ClockText.text(end)) に終わりました(目標 \(ClockText.text(target)))"
         }
         if dragging != nil || !moves.isEmpty { return "うしろの予定も、いっしょにずれます。" }
-        guard let target = pace.targetEnd, let late = pace.lateMinutes else {
-            return pace.isFinished ? "おつかれさまでした。まとめは「今日」タブで見られます。" : "Claude に予定を頼むか、「今日」タブの＋で足せます。"
-        }
-        var text = late == 0 ? "目標の\(ClockText.text(target))に間に合うペースです。"
-            : "目標の\(ClockText.text(target))より\(NowNext.durationText(abs(late)))\(late > 0 ? "おそい" : "早い")ペースです。"
-        if pace.missedCount > 0 { text += "時間がすぎた予定が\(pace.missedCount)つあります(この時刻には入れていません)。" }
-        return text + (pace.entries.contains(where: \.canMove) ? "予定は長押しして、指でずらせます。" : "")
+        guard pace.projectedEnd == nil else { return nil }
+        return pace.isFinished ? "おつかれさまでした。まとめは「今日」タブで見られます。" : "Claude に予定を頼むか、「今日」タブの＋で足せます。"
     }
 
     // MARK: 予定と実際の表
 
     private func grid(_ pace: DayPace, actual: [ActualBlock], now: Date) -> some View {
         let nowMinute = store.isToday ? DayKey.minutesOfDay(now) : nil
-        let starts = pace.entries.map { min($0.plannedStart, $0.start) } + actual.map(\.start) + (nowMinute.map { [$0] } ?? [])
-        let ends = pace.entries.map { max($0.plannedEnd, $0.end) } + actual.map(\.end) + (nowMinute.map { [$0] } ?? [])
+        // 離脱(夜のあいだなど)は、時間の範囲を決めるのに使わない。0時から始まって、予定が下に行ってしまうため
+        let done = actual.filter { !$0.isAway }
+        let starts = pace.entries.map { min($0.plannedStart, $0.start) } + done.map(\.start) + (nowMinute.map { [$0] } ?? [])
+        let ends = pace.entries.map { max($0.plannedEnd, $0.end) } + done.map(\.end) + (nowMinute.map { [$0] } ?? [])
         let first = max(0, (starts.min() ?? 8 * 60) / 60 * 60)
         let last = max(first + 120, ((ends.max() ?? 22 * 60) + 59) / 60 * 60)
         let height = CGFloat(Double(last - first) * minuteHeight)
@@ -297,18 +321,20 @@ private struct CalendarDayView: View {
         return VStack(spacing: 6) {
             HStack(spacing: 8) {
                 Color.clear.frame(width: 44, height: 1)
-                HStack(spacing: 5) {
-                    Color.clear.frame(width: 12, height: 12).dashedBorder(radius: 3, width: 1.5)
+                HStack(spacing: 6) {
+                    TintedBlock(color: Theme.secondary, radius: 3, bar: 3).frame(width: 14, height: 14)
                     Text("予定")
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                HStack(spacing: 5) {
-                    RoundedRectangle(cornerRadius: 3).fill(Color.appBlue).frame(width: 12, height: 12)
-                    Text("実際")
+                if store.selectedDate <= store.today {
+                    HStack(spacing: 6) {
+                        RoundedRectangle(cornerRadius: 3).fill(Theme.secondary).frame(width: 14, height: 14)
+                        Text("実際")
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .font(.system(size: 13))
+            .font(.system(size: 13, weight: .semibold))
             .foregroundStyle(Theme.soft)
             .padding(.trailing, 16)
 
@@ -336,8 +362,7 @@ private struct CalendarDayView: View {
                         }
                         HStack(alignment: .top, spacing: 8) {
                             Color.clear.frame(width: 44)
-                            planColumn(pace, first: first, nowMinute: nowMinute)
-                            actualColumn(pace, actual: actual, first: first, nowMinute: nowMinute)
+                            columns(pace, actual: done, away: clipped(actual.filter(\.isAway), first, last), first: first, nowMinute: nowMinute)
                         }
                         .padding(.trailing, 16)
                         if let nowMinute { nowLine.offset(y: y(nowMinute, first) - 6 - (shown ? 0 : 60)) }
@@ -383,133 +408,194 @@ private struct CalendarDayView: View {
             .onEnded { _ in pinchStart = nil }
     }
 
-    /// 左の列: 予定(点線)
-    private func planColumn(_ pace: DayPace, first: Int, nowMinute: Int?) -> some View {
-        let lanes = Lanes.assign(pace.entries.map { ($0.id, $0.plannedStart, $0.plannedEnd) })
-        return GeometryReader { geometry in
-            ForEach(pace.entries) { entry in
-                let place = lanes[entry.id] ?? (0, 1)
-                let width = geometry.size.width / CGFloat(place.count)
-                let isNow = entry.state == .running || entry.state == .paused
-                    || (nowMinute.map { entry.plannedStart <= $0 && $0 < entry.plannedEnd } ?? false)
-                Button { editing = entry.item } label: {
-                    BlockText(title: entry.item.title, time: range(entry.plannedStart, entry.plannedEnd),
-                              color: isNow ? Theme.text : Theme.soft, timeColor: Theme.secondary,
-                              height: height(entry.plannedStart, entry.plannedEnd), strikes: entry.state == .done)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .background(Theme.bg.opacity(0.85), in: shape(entry.plannedStart, entry.plannedEnd))
-                .dashedBorder(isNow ? .appLink : Theme.dim, radius: radius(entry.plannedStart, entry.plannedEnd), width: 1.5)
-                .frame(width: max(8, width - 3), height: height(entry.plannedStart, entry.plannedEnd))
-                .offset(x: width * CGFloat(place.lane), y: y(entry.plannedStart, first))
-                .accessibilityLabel("予定 \(ClockText.text(entry.plannedStart))から\(ClockText.text(entry.plannedEnd)) \(entry.item.title)")
-            }
+    /// 離脱の区間を、出している時間の範囲に切りとる
+    private func clipped(_ blocks: [ActualBlock], _ first: Int, _ last: Int) -> [ActualBlock] {
+        blocks.compactMap { block in
+            var block = block
+            block.start = max(first, block.start)
+            block.end = min(last, block.end)
+            return block.end > block.start ? block : nil
         }
-        .frame(maxWidth: .infinity)
     }
 
-    /// 右の列: 実際(青。のびた分はオレンジ)と、このままなら始まる時刻(点線)
-    private func actualColumn(_ pace: DayPace, actual: [ActualBlock], first: Int, nowMinute: Int?) -> some View {
-        let future = pace.entries.filter { $0.state == .waiting && $0.start >= (nowMinute ?? 0) }
-        let running = pace.entries.filter { $0.state == .running || $0.state == .paused }
-        let lanes = Lanes.assign(actual.map { ($0.id, $0.start, $0.end) } + future.map { ($0.id, $0.start, $0.end) })
+    /// 予定と実際。
+    /// 左の列 = もう時間がすぎた予定・動いている予定、右の列 = 実際、横いっぱい = これからの予定
+    private func columns(_ pace: DayPace, actual: [ActualBlock], away: [ActualBlock], first: Int, nowMinute: Int?) -> some View {
+        let now = nowMinute ?? 0
+        let future = pace.entries.filter { $0.state == .waiting && $0.start >= now }
+        let past = pace.entries.filter { !($0.state == .waiting && $0.start >= now) }
+        // 右の列で、今から先に続く分(動いているタイマーの、のこりの時間)
+        let rests = nowMinute == nil ? [] : past.filter { [.running, .paused, .waiting].contains($0.state) && $0.end > now }
+        let pastLanes = Lanes.assign(past.map { ($0.id, $0.plannedStart, $0.plannedEnd) })
+        let actualLanes = Lanes.assign(actual.map { ($0.id, $0.start, $0.end) })
+        let futureLanes = Lanes.assign(future.map { ($0.id, $0.start, $0.end) })
         let heldIndex = future.firstIndex { $0.id == dragging } ?? 0
         return GeometryReader { geometry in
-            // のこりの時間(タイマーの下に続く点線)
-            if let nowMinute {
-                ForEach(running) { entry in
-                    if entry.end > nowMinute {
-                        RestShape(radius: 10)
-                            .stroke(Color.appLink, style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
-                            .padding(1)
-                            .frame(width: geometry.size.width - 3, height: height(nowMinute, entry.end))
-                            .overlay(alignment: .bottomLeading) {
-                                if height(nowMinute, entry.end) > 30 {
-                                    Text("\(ClockText.text(entry.end))まで").font(.system(size: 12).monospacedDigit())
-                                        .foregroundStyle(Color.appDone).padding(8)
-                                }
-                            }
-                            .offset(y: y(nowMinute, first))
-                            .accessibilityLabel("\(entry.item.title) このままなら\(ClockText.text(entry.end))に終わります")
+            let gap: CGFloat = 8
+            let half = max(20, (geometry.size.width - gap) / 2)
+            // 離脱がある日は、右の列の左のはしに、細い線の場所を取る
+            let gutter: CGFloat = away.isEmpty ? 0 : 8
+            let right = half + gap + gutter, rightWidth = half - gutter
+
+            ForEach(past) { entry in
+                let place = pastLanes[entry.id] ?? (0, 1)
+                let width = half / CGFloat(place.count)
+                planBox(entry, isNow: entry.state == .running || entry.state == .paused || (entry.plannedStart <= now && now < entry.plannedEnd))
+                    .frame(width: max(8, width - 2), height: height(entry.plannedStart, entry.plannedEnd))
+                    .offset(x: width * CGFloat(place.lane), y: y(entry.plannedStart, first))
+            }
+
+            ForEach(away) { block in
+                let isCovered = actual.contains { $0.start < block.end && block.start < $0.end }
+                HStack(alignment: .top, spacing: 6) {
+                    Capsule().fill(Color.appYellow).frame(width: 4)
+                    if height(block.start, block.end) >= 18, !isCovered {
+                        Text("離脱").font(.system(size: 12, weight: .medium)).foregroundStyle(Color.appYellow)
                     }
                 }
+                .frame(height: height(block.start, block.end), alignment: .top)
+                .offset(x: half + gap, y: y(block.start, first))
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("離脱 \(ClockText.text(block.start))から\(ClockText.text(block.end))")
             }
+
+            ForEach(rests) { entry in
+                TintedBlock(color: SubjectStyle.color(for: entry.item.displaySubject), radius: 10, bar: 0)
+                    .overlay(alignment: .bottomLeading) {
+                        if height(now, entry.end) > 22 {
+                            Text("\(ClockText.text(entry.end))まで").font(.system(size: 12, weight: .medium).monospacedDigit())
+                                .foregroundStyle(Theme.text).padding(.horizontal, 8).padding(.vertical, 4)
+                        }
+                    }
+                    .frame(width: rightWidth, height: height(now, entry.end))
+                    .offset(x: right, y: y(now, first))
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("\(entry.item.title) このままなら\(ClockText.text(entry.end))に終わります")
+            }
+
             ForEach(Array(actual.enumerated()), id: \.element.id) { index, block in
-                let place = lanes[block.id] ?? (0, 1)
-                let width = geometry.size.width / CGFloat(place.count)
+                let place = actualLanes[block.id] ?? (0, 1)
+                let width = rightWidth / CGFloat(place.count)
                 actualBox(block)
-                    .frame(width: max(8, width - 3), height: height(block.start, block.end), alignment: .topLeading)
+                    .frame(width: max(8, width - 2), height: height(block.start, block.end), alignment: .topLeading)
                     .clipShape(shape(block.start, block.end))
                     // 開いたとき: 上から下へ、順番に伸びる
                     .scaleEffect(y: shown ? 1 : 0.001, anchor: .top)
                     .animation(shown && !reduceMotion ? .easeOut(duration: 0.7).delay(Double(min(index, 5)) * 0.35) : nil, value: shown)
-                    .offset(x: width * CGFloat(place.lane), y: y(block.start, first))
+                    .offset(x: right + width * CGFloat(place.lane), y: y(block.start, first))
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("実際 \(ClockText.text(block.start))から\(ClockText.text(block.end)) \(block.title)\(block.overMinutes > 0 ? " 予定より\(block.overMinutes)分のびた" : "")\(block.isLive ? " タイマー中" : "")")
             }
+
             ForEach(Array(future.enumerated()), id: \.element.id) { index, entry in
-                let place = lanes[entry.id] ?? (0, 1)
-                let width = geometry.size.width / CGFloat(place.count)
-                let isHeld = dragging == entry.id
-                BlockText(title: entry.item.title, time: range(entry.start, entry.end),
-                          color: isHeld ? Theme.text : Theme.soft, timeColor: entry.shift > 0 ? .appNow : (entry.shift < 0 ? .appDone : Theme.secondary),
-                          height: height(entry.start, entry.end), strikes: false, weight: .medium)
-                    .frame(width: max(8, width - 3), height: height(entry.start, entry.end), alignment: .topLeading)
-                    .background(isHeld ? Theme.currentFill : Theme.bg.opacity(0.85), in: shape(entry.start, entry.end))
-                    .overlay {
-                        if isHeld {
-                            shape(entry.start, entry.end).strokeBorder(Color.appLink, lineWidth: 2)
-                        } else {
-                            Color.clear.dashedBorder(entry.shift != 0 ? .appLink.opacity(0.7) : Theme.dim,
-                                                     radius: radius(entry.start, entry.end), width: 1.5)
-                        }
-                    }
-                    // 合わせる時刻の線(つかんでいるあいだだけ)
-                    .overlay(alignment: .top) {
-                        if isHeld {
-                            Capsule().fill(Color.appDone).frame(height: 3).shadow(color: .appLink, radius: 6).offset(y: -4)
-                        }
-                    }
-                    .overlay { holdDrag(entry) }
-                    .shadow(color: isHeld ? Color.appBlue.opacity(0.6) : .clear, radius: 16, y: 6)
-                    .scaleEffect(isHeld ? 1.03 : 1)
-                    .offset(x: width * CGFloat(place.lane), y: y(entry.start, first))
-                    .zIndex(isHeld ? 2 : 1)
+                let place = futureLanes[entry.id] ?? (0, 1)
+                let area = futureArea(entry, past: past, rests: rests, now: now, half: half, right: right, rightWidth: rightWidth, full: geometry.size.width)
+                let width = area.width / CGFloat(place.count)
+                futureBox(entry, isHeld: dragging == entry.id)
+                    .frame(width: max(8, width - (place.count > 1 ? 2 : 0)), height: height(entry.start, entry.end))
+                    .shadow(color: dragging == entry.id ? Color.appBlue.opacity(0.5) : .clear, radius: 16, y: 6)
+                    .scaleEffect(dragging == entry.id ? 1.02 : 1)
+                    .offset(x: area.x + width * CGFloat(place.lane), y: y(entry.start, first))
+                    .zIndex(dragging == entry.id ? 2 : 1)
                     // つかんだ予定は指についてくる。うしろの予定は、上から順番に押されて動く
-                    .animation(reduceMotion ? nil : (isHeld ? .snappy(duration: 0.15)
+                    .animation(reduceMotion ? nil : (dragging == entry.id ? .snappy(duration: 0.15)
                                : .spring(response: 0.4, dampingFraction: 0.62).delay(Double(max(0, min(index - heldIndex, 6))) * 0.09)),
                                value: entry.start)
-                    .animation(reduceMotion ? nil : .pop(0.25), value: isHeld)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("\(entry.item.title) \(ClockText.text(entry.start))から\(entry.shift != 0 ? " 予定より\(ClockText.difference(entry.shift))" : "")")
-                    .accessibilityHint("上下にスワイプすると5分ずつずらせます")
-                    .accessibilityAdjustableAction { direction in
-                        moves[entry.id] = clamp(entry.start + (direction == .increment ? 5 : -5), entry)
-                    }
+                    .animation(reduceMotion ? nil : .pop(0.25), value: dragging == entry.id)
             }
         }
         .frame(maxWidth: .infinity)
     }
 
-    /// 実際の箱の中身
+    /// これからの予定を置く横の場所。ふつうは横いっぱい。動いているタイマーの「のこり」などと時間が重なるときだけ、あいている列に置く
+    private func futureArea(_ entry: DayPace.Entry, past: [DayPace.Entry], rests: [DayPace.Entry], now: Int,
+                            half: CGFloat, right: CGFloat, rightWidth: CGFloat, full: CGFloat) -> (x: CGFloat, width: CGFloat) {
+        let hitsRight = rests.contains { entry.start < $0.end }
+        let hitsLeft = past.contains { entry.start < $0.plannedEnd && $0.plannedStart < entry.end }
+        switch (hitsLeft, hitsRight) {
+        case (true, false): return (right, rightWidth)
+        case (false, true): return (0, half)
+        default: return (0, full)
+        }
+    }
+
+    /// 時間がすぎた予定・動いている予定(左の列)
+    private func planBox(_ entry: DayPace.Entry, isNow: Bool) -> some View {
+        let color = SubjectStyle.color(for: entry.item.displaySubject)
+        let total = height(entry.plannedStart, entry.plannedEnd)
+        return Button { editing = entry.item } label: {
+            TintedBlock(color: color, radius: radius(entry.plannedStart, entry.plannedEnd), bar: 4)
+                .overlay(alignment: .topLeading) {
+                    BlockText(title: entry.item.title, time: range(entry.plannedStart, entry.plannedEnd),
+                              color: Theme.text, timeColor: Theme.soft, height: total, strikes: entry.state == .done)
+                        .padding(.leading, 4)
+                }
+                .overlay {
+                    if isNow { shape(entry.plannedStart, entry.plannedEnd).strokeBorder(color, lineWidth: 2) }
+                }
+                .clipShape(shape(entry.plannedStart, entry.plannedEnd))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("予定 \(ClockText.text(entry.plannedStart))から\(ClockText.text(entry.plannedEnd)) \(entry.item.title)")
+    }
+
+    /// これからの予定。題名の右に時刻を書く(長押しで、上下にずらせる。短く押すと直す画面)
+    private func futureBox(_ entry: DayPace.Entry, isHeld: Bool) -> some View {
+        let color = SubjectStyle.color(for: entry.item.displaySubject)
+        let total = height(entry.start, entry.end)
+        let isMoved = isHeld || moves[entry.id] != nil
+        return TintedBlock(color: color, radius: radius(entry.start, entry.end), bar: 4)
+            .overlay(alignment: .topLeading) {
+                if total >= 11 {
+                    let isSmall = total < 28
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(entry.item.title)
+                            .font(.system(size: isSmall ? min(12, total - 2) : 15, weight: .semibold))
+                            .foregroundStyle(Theme.text)
+                            .lineLimit(isSmall ? 1 : max(1, Int((total - 10) / 19)))
+                        Spacer(minLength: 0)
+                        Text(range(entry.start, entry.end))
+                            .font(.system(size: isSmall ? min(11, total - 2) : 13, weight: isMoved ? .semibold : .regular).monospacedDigit())
+                            .foregroundStyle(isMoved ? Color.appNow : Theme.soft)
+                            .fixedSize()
+                    }
+                    .padding(.leading, 12)
+                    .padding(.trailing, 10)
+                    .padding(.vertical, isSmall ? 0 : 6)
+                    .frame(maxHeight: total < 34 ? .infinity : nil)
+                }
+            }
+            .overlay {
+                if isHeld { shape(entry.start, entry.end).strokeBorder(Color.appLink, lineWidth: 2) }
+            }
+            .overlay { holdDrag(entry) }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("これから \(entry.item.title) \(ClockText.text(entry.start))から\(entry.shift != 0 ? " 予定より\(ClockText.difference(entry.shift))" : "")")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { editing = entry.item }
+            .accessibilityHint("上下にスワイプすると5分ずつずらせます")
+            .accessibilityAdjustableAction { direction in
+                moves[entry.id] = clamp(entry.start + (direction == .increment ? 5 : -5), entry)
+            }
+    }
+
+    /// 実際の箱の中身(科目の、こい色)
     private func actualBox(_ block: ActualBlock) -> some View {
         let total = height(block.start, block.end)
         let over = min(total, CGFloat(Double(block.overMinutes) * minuteHeight))
         return ZStack(alignment: .bottom) {
-            block.isAway ? Theme.raised : Color.appBlue
+            SubjectStyle.fill(for: block.subject)
             if over > 0 {
-                Color.appNow.frame(height: max(3, over))
+                Color(hex: 0xFF8A3D).frame(height: max(3, over))
             }
-            BlockText(title: block.title, time: block.isAway && total < 40 ? "" : range(block.start, block.end) + (block.isPaused ? "・停止中" : ""),
-                      color: block.isAway ? Theme.soft : .white, timeColor: block.isAway ? Theme.secondary : Theme.onBlue,
-                      height: total - (over < total - 20 ? over : 0), strikes: false)
+            BlockText(title: block.title, time: range(block.start, block.end) + (block.isPaused ? "・停止中" : ""),
+                      color: .white, timeColor: Theme.onBlue, height: total - (over < total - 20 ? over : 0), strikes: false)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             if over > 0, total >= 18 {
                 Text("+\(block.overMinutes)分").font(.system(size: 11, weight: .bold).monospacedDigit()).foregroundStyle(.black)
                     .padding(.horizontal, 6).padding(.vertical, 1)
-                    .background(Color.appNow, in: Capsule())
+                    .background(Color(hex: 0xFF8A3D), in: Capsule())
                     .padding(3)
                     .frame(maxWidth: .infinity, alignment: .trailing)
             }
@@ -525,7 +611,7 @@ private struct CalendarDayView: View {
 
     /// 長押ししてから上下に動かす(5分ずつ)。ふつうに指をすべらせたときは、画面のスクロールになる
     private func holdDrag(_ entry: DayPace.Entry) -> some View {
-        HoldDragView(isEnabled: entry.canMove) {
+        HoldDragView(isEnabled: entry.canMove, onTap: { editing = entry.item }) {
             dragging = entry.id
             dragMinutes = 0
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
@@ -643,19 +729,20 @@ struct LiveTimeText: View {
     }
 }
 
-/// 上の辺が無い点線(タイマーの「のこり」の部分)
-private struct RestShape: Shape {
+/// 予定のブロックの下地: 科目のうすい色と、左のこい線(後ろの時刻の線が透けないように、背景の色も敷く)
+private struct TintedBlock: View {
+    let color: Color
     let radius: CGFloat
+    /// 左の線の太さ(0 なら出さない)
+    let bar: CGFloat
+    @Environment(\.colorScheme) private var scheme
 
-    func path(in rect: CGRect) -> Path {
-        let r = min(radius, rect.height / 2, rect.width / 2)
-        var path = Path()
-        path.move(to: CGPoint(x: rect.minX, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY - r))
-        path.addQuadCurve(to: CGPoint(x: rect.minX + r, y: rect.maxY), control: CGPoint(x: rect.minX, y: rect.maxY))
-        path.addLine(to: CGPoint(x: rect.maxX - r, y: rect.maxY))
-        path.addQuadCurve(to: CGPoint(x: rect.maxX, y: rect.maxY - r), control: CGPoint(x: rect.maxX, y: rect.maxY))
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
-        return path
+    var body: some View {
+        ZStack(alignment: .leading) {
+            Theme.bg
+            color.opacity(scheme == .dark ? 0.3 : 0.18)
+            if bar > 0 { color.frame(width: bar) }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
     }
 }

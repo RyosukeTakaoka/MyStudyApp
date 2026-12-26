@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 日ごとの棒グラフ: 左に予定(点線)、右に実際(青。のびた分は上にオレンジ)。アプリとウィジェットで同じ見た目
+/// 日ごとの棒グラフ: 左に予定(灰色)、右に実際(青。のびた分は上にオレンジ)。アプリとウィジェットで同じ見た目
 struct PaceBars: View {
     let pace: WeekPace
     let today: String
@@ -22,7 +22,7 @@ struct PaceBars: View {
                     VStack(spacing: 8) {
                         HStack(alignment: .bottom, spacing: 4) {
                             RoundedRectangle(cornerRadius: 4)
-                                .strokeBorder(Theme.dim, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+                                .fill(Theme.dim.opacity(0.55))
                                 .frame(width: barWidth, height: day.planned > 0 ? max(6, area * Double(day.planned) / top) : 0)
                             VStack(spacing: 0) {
                                 Color.appNow.frame(height: over)

@@ -147,15 +147,26 @@ private struct PaceFrame<Content: View>: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .darkWidget()
+        .themedWidget()
     }
 }
 
 extension View {
-    /// ウィジェットを、アプリと同じ暗い色にする
-    func darkWidget() -> some View {
-        environment(\.colorScheme, .dark)
-            .containerBackground(Theme.card, for: .widget)
+    /// ウィジェットを、アプリの「画面の明るさ」と同じ色にする
+    func themedWidget() -> some View { modifier(ThemedWidget()) }
+
+    /// ダイナミックアイランドは、いつも黒なので、中の色もダークにそろえる
+    func onIsland() -> some View { environment(\.colorScheme, .dark) }
+}
+
+private struct ThemedWidget: ViewModifier {
+    @Environment(\.colorScheme) private var device
+
+    func body(content: Content) -> some View {
+        let scheme = AppAppearance.current.scheme(device: device)
+        content
+            .environment(\.colorScheme, scheme)
+            .containerBackground(for: .widget) { Theme.card.environment(\.colorScheme, scheme) }
     }
 }
 

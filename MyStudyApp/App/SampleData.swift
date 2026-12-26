@@ -138,6 +138,32 @@ struct SampleData: Sendable {
             }
         }
 
+        #if DEBUG
+        func addDenseDay() {
+            items.removeAll { $0.date == today }
+            sessions.removeAll { $0.itemDate == today }
+            let plan: [(Int, Int, String, String, Int?)] = [
+                (420, 455, "予備・朝ごはん(7:35になったら、途中でもシャワーへ)", "生活", nil), (455, 495, "シャワー・用意(8:15まで)", "生活", 41),
+                (495, 505, "家を出る用意(8:25に家を出る)", "生活", nil), (505, 545, "家→TAC:経済Anki 約15枚(残りはTACで)", "経済", nil),
+                (545, 560, "TAC:まず民法 ミニテスト② 1問", "民法", nil), (560, 575, "TAC:民法 直し", "民法", nil),
+                (575, 595, "TAC:基準Anki 今日の7枚", "鑑定理論", nil), (595, 670, "TAC:基準Anki 約30枚(もう一度は最後に。残り約22枚は18:15の枠で)", "鑑定理論", nil),
+                (670, 710, "昼ごはん(TACの近く)", "生活", nil), (710, 730, "TAC:論点Anki ① 約15枚", "鑑定理論", nil),
+                (730, 750, "TAC:論点Anki ② 約15枚", "鑑定理論", nil), (750, 775, "TAC:論点Anki ③ 約15枚", "鑑定理論", nil),
+                (775, 790, "調べ物15分(紙にメモしたものだけ)", "鑑定理論", nil), (790, 850, "TAC:マスター問題集 答案構成", "鑑定理論", nil),
+                (850, 870, "会計 計算", "会計", nil), (870, 895, "民法 論証", "民法", nil), (900, 960, "英語の宿題", "学校", nil),
+                (960, 1040, "行政法規 過去問", "行政法規", nil), (1040, 1080, "TAC→家", "生活", nil), (1095, 1200, "基準Anki 残り", "鑑定理論", nil),
+                (1200, 1240, "夕ごはん", "生活", nil), (1240, 1360, "経済 ミクロ", "経済", nil),
+            ]
+            for (start, end, title, subject, actual) in plan { _ = add(today, start, end, title, subject, actual: actual, late: 29) }
+            for (from, to) in [(0.0, 190.0), (191, 484), (525.5, 526.2), (526.4, 543), (546, 570)] where to < Double(minute) {
+                guard let day = DayKey.date(dayKey: today, minutes: 0) else { continue }
+                sessions.append(StudySession(itemId: UUID(), itemDate: today, title: "離脱", subject: "離脱", startedAt: day.addingTimeInterval(from * 60),
+                                             endedAt: day.addingTimeInterval(to * 60), endReason: "away"))
+            }
+            lastEnd = 1360
+        }
+        #endif
+
         // 前後の日
         let monday = DayKey.mondayOfWeek(today)
         let first = CalendarMath.monthStart(of: today)
@@ -151,6 +177,14 @@ struct SampleData: Sendable {
             _ = add(day, 14 * 60, 15 * 60, "ジム", "生活", actual: done(60))
             _ = add(day, 20 * 60, 22 * 60, "アプリ開発", "その他", actual: done(120), late: late)
         }
+
+        #if DEBUG
+        // 開発用: 予定が多い日の見え方を確かめる(起動の引数 -guest.dense YES)
+        let isDense = UserDefaults.standard.bool(forKey: "guest.dense")
+        if isDense { addDenseDay() }
+        #else
+        let isDense = false
+        #endif
 
         let started = now.addingTimeInterval(TimeInterval(-elapsed * 60 - 18))
         let running = RunningTimer(itemId: english.id, title: english.title, subject: english.subject, startedAt: started,
@@ -174,7 +208,7 @@ struct SampleData: Sendable {
         let term = TermPlan(id: UUID(), title: "アプリを公開する", startDate: first, endDate: CalendarMath.monthEnd(first),
                             overviewTitle: nil, stats: [], overviewNote: nil, phases: [])
         let week = WeekPlan(weekStart: monday, label: nil, color: "blue", subtitle: nil, events: [], buffer: nil)
-        return SampleData(box: SampleBox(items: items, goals: goals, target: 360), sessions: sessions, running: [running],
+        return SampleData(box: SampleBox(items: items, goals: goals, target: 360), sessions: sessions, running: isDense ? [] : [running],
                           terms: [term], weeks: [week], dayEnd: lastEnd)
     }
 }

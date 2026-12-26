@@ -98,7 +98,7 @@ struct WeekPaceView: View {
             }
             .frame(height: 224)
             HStack(spacing: 14) {
-                legend("予定") { Color.clear.dashedBorder(radius: 3, width: 1.5) }
+                legend("予定") { RoundedRectangle(cornerRadius: 3).fill(Theme.dim.opacity(0.55)) }
                 legend("実際") { RoundedRectangle(cornerRadius: 3).fill(Color.appBlue) }
                 legend("のびた分") { RoundedRectangle(cornerRadius: 3).fill(Color.appNow) }
                 Spacer(minLength: 0)

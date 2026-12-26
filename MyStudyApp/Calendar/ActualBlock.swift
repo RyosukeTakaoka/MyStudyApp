@@ -63,6 +63,12 @@ struct ActualBlock: Identifiable, Equatable {
         for timer in timers where timer.isPaused {
             if let index = blocks.lastIndex(where: { $0.itemId == timer.itemId }) { blocks[index].isPaused = true }
         }
+        // 終わりは分に切り上げているので、すぐ次を始めると1〜2分だけ重なって見える。横にならべず、縦にぴったりつなげる
+        for index in blocks.indices {
+            let next = blocks.indices.filter { $0 != index && blocks[$0].start > blocks[index].start && blocks[$0].start < blocks[index].end }
+                .map { blocks[$0].start }.min()
+            if let next, blocks[index].end - next <= 2 { blocks[index].end = next }
+        }
         return blocks
     }
 

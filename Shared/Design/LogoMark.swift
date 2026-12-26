@@ -16,7 +16,7 @@ struct LogoMark: View {
             let radius = 44 * unit
             ZStack {
                 Circle()
-                    .stroke(Color(hex: 0x48484A), style: isSmall
+                    .stroke(Color(light: 0xB4B4BC, dark: 0x48484A), style: isSmall
                             ? StrokeStyle(lineWidth: 4 * unit)
                             : StrokeStyle(lineWidth: 6 * unit, lineCap: .round, dash: [6 * unit, 8 * unit]))
                     .frame(width: radius * 2, height: radius * 2)

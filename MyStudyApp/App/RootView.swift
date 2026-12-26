@@ -9,6 +9,11 @@ struct RootView: View {
     @State private var showsLogo = !OpenMotion.shared.logoDone
 
     var body: some View {
+        page.background { AppearanceApplier() }
+    }
+
+    @ViewBuilder
+    private var page: some View {
         #if DEBUG
         if let screen = DebugScreen.requested {
             screen

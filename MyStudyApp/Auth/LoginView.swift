@@ -7,6 +7,8 @@ struct LoginView: View {
     /// 「サインインしないで見てみる」
     let onGuest: () -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Spacer()
@@ -32,7 +34,8 @@ struct LoginView: View {
             } onCompletion: { result in
                 Task { await auth.handleAppleCompletion(result) }
             }
-            .signInWithAppleButtonStyle(.white)
+            .signInWithAppleButtonStyle(colorScheme == .dark ? .white : .black)
+            .id(colorScheme)   // 色は、作り直さないと変わらない
             .frame(height: 50)
             .clipShape(Capsule())
             .disabled(auth.isWorking || !AppConfig.isConfigured)
