@@ -31,6 +31,7 @@ struct DebugScreen: View {
         case "logo": LogoReveal {}
         case "focustimer": TimerFocusView(hub: Self.guest.hub, launch: TimerLaunch(itemId: timer.timers.first?.itemId ?? UUID(),
                                                                                   from: CGRect(x: 16, y: 520, width: 361, height: 50)))
+        case "live": DebugLiveActivity()
         case "summary": DaySummaryView(store: store, timer: timer) {}
         case "timers": TimersScreen(store: store, timer: timer, onTogglePause: { _ in }, onStop: { _, _ in }, onStart: { _ in })
         case "tomorrow": DayEndEditor(dayKey: DayKey.adding(1, to: DayKey.today()))
@@ -56,6 +57,39 @@ struct DebugScreen: View {
             } else {
                 Text("知らない画面: \(name)")
             }
+        }
+    }
+}
+
+/// 開発用: ライブアクティビティを、見本のタイマーで出す(-live.case normal / long / over / soon / paused / open / away)
+private struct DebugLiveActivity: View {
+    @State private var message = "準備中"
+
+    var body: some View {
+        Text(message).task {
+            LiveActivityController.endAll()
+            AnkiAwayActivityController.endAll()
+            try? await Task.sleep(for: .seconds(1))
+            let kind = UserDefaults.standard.string(forKey: "live.case") ?? "normal"
+            // 予定の長さ(分)と、もう勉強した秒数
+            let (planned, worked): (Int?, Double) = switch kind {
+            case "long": (120, 600)
+            case "over": (60, 3792)
+            case "soon": (60, 3585)
+            case "open": (nil, 754)
+            default: (60, 754)
+            }
+            var timer = RunningTimer(itemId: UUID(), title: "経済ミクロ 演習", subject: "経済", startedAt: Date().addingTimeInterval(-worked),
+                                     plannedEnd: nil, isAuto: false)
+            if kind == "paused" {
+                timer.accumulatedSeconds = worked
+                timer.pausedAt = Date()
+            }
+            if kind != "away" {
+                LiveActivityController.start(timer, nextTitle: "会計 計算", nextStart: Date().addingTimeInterval(7200), plannedMinutes: planned,
+                                             dayEnd: Date().addingTimeInterval(8 * 3600), lateMinutes: 5)
+            }
+            message = kind
         }
     }
 }

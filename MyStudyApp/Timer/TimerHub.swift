@@ -102,6 +102,7 @@ final class TimerHub {
             itemDate: item.date
         )
         timer.start(running)
+        pausePrompt = nil   // また始めたら、「止めた理由」はもう聞かない
         showLiveActivity(for: running)
         updateFocusForTimers()
     }
@@ -132,6 +133,7 @@ final class TimerHub {
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         if running.isPaused {
             timer.resume(itemId: itemId, now: Date())
+            pausePrompt = nil
         } else {
             // 一時停止までの区間を記録に残す
             let session = timer.pause(itemId: itemId, now: Date())
