@@ -304,7 +304,8 @@ final class AnkiStore {
                 }
                 let roots = self.snapshot.decks.filter { $0.depth == 0 }
                 return roots.isEmpty ? nil : roots.reduce(0) { $0 + queue.counts(for: $1).total }
-            })
+            },
+            again: { target, hidden in queue.againToday(target, hidden: hidden).count })
         let lines = PlanItem.sortedForDisplay(items).filter { !$0.done }.flatMap { item in
             (progress[item.id]?.parts ?? []).filter { !$0.isDone }
                 .map { AnkiPlanLine(itemId: item.id, title: item.title, part: $0) }

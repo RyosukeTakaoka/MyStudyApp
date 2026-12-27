@@ -14,6 +14,8 @@ import Foundation
 //   (数えると、予定の枚数に入っていた別のカードが残ったまま終わってしまうため)
 // ・出すカードが決まっている予定(「価格時点と時点修正」の 10 枚など): そのカードは、いつ答えてもその予定の 1 枚。
 //   ほかの「基準 30枚」の予定には数えない。決まっているカードを全部答えたら終わり
+// ・どの予定も、赤い数字(学習中 = 「もう一度」「難しい」などで今日また出るカード)が残っているあいだは終わりにしない。
+//   時間のデッキの数字が全部 0 になったときに終わる(枚数そのものは、上の数え方のまま増えない)
 struct AnkiPlanProgress: Equatable {
     struct Part: Equatable {
         var target: AnkiPlanTarget
@@ -21,10 +23,20 @@ struct AnkiPlanProgress: Equatable {
         var answered = 0
         /// その種類の、今日の残り(デッキ一覧の数と同じ)。デッキが見つからなければ nil
         var remaining: Int?
+        /// 今日もう答えて、今日のうちにまた出るカード(赤い数字)の枚数。0 になるまで終わりにしない
+        var again = 0
         var isDone = false
 
-        /// 「論点 12/30枚」「経済 あと 5枚」
-        var text: String {
+        /// 「論点 12/30枚」「経済 あと 5枚」。枚数がそろっても赤いカードが残っていれば「論点 30/30枚(学習中 あと2枚)」
+        var text: String { firstPassDone && again > 0 ? "\(countText)(学習中 あと\(again)枚)" : countText }
+
+        /// 赤いカードのほかは、もう全部答えたか
+        private var firstPassDone: Bool {
+            if target.cards == nil, let count = target.count, answered >= count { return true }
+            return remaining == 0
+        }
+
+        private var countText: String {
             if target.cards != nil {
                 guard let remaining else { return target.text }
                 return "\(target.deckLabel) \(answered)/\(answered + remaining)枚"
@@ -43,8 +55,10 @@ struct AnkiPlanProgress: Equatable {
     ///   - items: その日(Anki の日。4:00 区切り)の予定
     ///   - reviews: 今日の答え(取り消したものを除いたもの)
     ///   - remaining: その種類の、今日の残りの枚数(2 つ目は、もっとあとの予定に決めてあるので数えないカード)
+    ///   - again: その種類の、今日もう答えて、今日のうちにまた出るカードの枚数
     static func compute(items: [PlanItem], reviews: [AnkiTodayReview], cards: [AnkiCard], decks: [AnkiDeck],
-                        remaining: (AnkiPlanTarget, Set<UUID>) -> Int?) -> [UUID: AnkiPlanProgress] {
+                        remaining: (AnkiPlanTarget, Set<UUID>) -> Int?,
+                        again: (AnkiPlanTarget, Set<UUID>) -> Int) -> [UUID: AnkiPlanProgress] {
         let plans = PlanItem.sortedForDisplay(items).filter { !($0.ankiTargets ?? []).isEmpty }
         guard !plans.isEmpty else { return [:] }
         let deckNames = Dictionary(decks.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
@@ -97,26 +111,24 @@ struct AnkiPlanProgress: Equatable {
             var cards: [UUID]?
             var hidden: Set<UUID>
         }
-        var left: [LeftKey: Int?] = [:]
+        var left: [LeftKey: (rest: Int?, again: Int)] = [:]
         for p in result.indices {
             for i in result[p].parts.indices {
                 let part = result[p].parts[i]
-                let rest: Int?
                 let skip = part.target.cards == nil ? hidden[plans[p].id] ?? [] : []
                 let key = LeftKey(deck: part.target.deck, cards: part.target.cards, hidden: skip)
-                if let known = left[key] { rest = known } else {
-                    rest = remaining(part.target, skip)
-                    left[key] = .some(rest)
-                }
+                let (rest, back) = left[key] ?? (remaining(part.target, skip), again(part.target, skip))
+                left[key] = (rest, back)
                 result[p].parts[i].remaining = rest
+                result[p].parts[i].again = back
                 // 今日その種類を 1 枚も答えていないときは、残り 0 でも終わりにしない(まだ読みこめていないときなど)
                 if let ids = part.target.cards {
-                    result[p].parts[i].isDone = rest == 0 && ids.contains(where: answeredIds.contains)
+                    result[p].parts[i].isDone = rest == 0 && back == 0 && ids.contains(where: answeredIds.contains)
                     continue
                 }
                 let finishedDeck = rest == 0 && answeredDecks.contains { part.target.includes(deckNamed: $0) }
                 let reached = part.target.count.map { part.answered >= $0 } ?? false
-                result[p].parts[i].isDone = reached || finishedDeck
+                result[p].parts[i].isDone = (reached || finishedDeck) && back == 0
             }
         }
         return Dictionary(uniqueKeysWithValues: zip(plans.map(\.id), result))
