@@ -13,6 +13,8 @@ struct AnkiTodayNewView: View {
     /// これがあると、そのカード 1 枚だけを穴抜きで出す(勉強の画面の「穴抜きで見る」から開いたとき)。
     /// ★ はノートにつくので、「今日覚えるカード」の一覧と同じ ★ が見える・つけられる
     var focusCardId: UUID? = nil
+    /// これがあると、そのカードだけを出す(時間のデッキの「先に覚える」から開いたとき)
+    var onlyCardIds: Set<UUID>? = nil
 
     enum Mode: String, CaseIterable, Identifiable {
         case full, cloze
@@ -72,7 +74,7 @@ struct AnkiTodayNewView: View {
     private var mode: Mode { isFocus ? .cloze : (Mode(rawValue: modeRaw) ?? .cloze) }
     private var shownItems: [Item] {
         // 1 枚だけのときは、しぼり込みをかけない(今日終わったカードでも出す)
-        if isFocus { return items }
+        if isFocus || onlyCardIds != nil { return items }
         return items.filter { item in
             (filter.map { item.kind == $0 } ?? true) && (subjectFilter.map { item.subject == $0 } ?? true)
                 && (!onlyMarked || !store.clozeMarks(noteId: item.noteId).isEmpty)
@@ -81,7 +83,7 @@ struct AnkiTodayNewView: View {
     }
     /// 「今日終わったカードを除く」だけをかけたカード(メニューの数字は、これで数える)
     private var baseItems: [Item] {
-        hideFinished ? items.filter { !finishedInAnki.contains($0.id) } : items
+        hideFinished && onlyCardIds == nil ? items.filter { !finishedInAnki.contains($0.id) } : items
     }
     /// 科目の一覧(出てくる順)。記憶している科目は、今日のカードが無くても「0」で出す(何を選んでいるか分かるように)
     private var subjects: [String] {
@@ -191,6 +193,7 @@ struct AnkiTodayNewView: View {
                 Text("今日出る \(shownItems.count)枚")
                     .font(.headline)
                 Spacer()
+                if onlyCardIds == nil {
                 Menu {
                     Section("種類") {
                         Picker("種類", selection: $filter) {
@@ -221,6 +224,7 @@ struct AnkiTodayNewView: View {
                           ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
                         .font(.subheadline.weight(.semibold))
                 }
+                }
             }
             HStack {
                 Text(kindSummary)
@@ -248,10 +252,11 @@ struct AnkiTodayNewView: View {
 
     /// 「新規 5・学習中 3・復習 40」(しぼった科目の中で数える)
     private var kindSummary: String {
-        [AnkiQueue.TodayKind.new, .learning, .review]
-            .map { kind in
-                "\(kind.title) \(baseItems.filter { item in item.kind == kind && (subjectFilter.map { item.subject == $0 } ?? true) }.count)"
-            }
+        // 時間のデッキから開いたときは、記憶しているしぼり込みをかけない
+        let subject = onlyCardIds == nil ? subjectFilter : nil
+        let shown = baseItems.filter { item in subject.map { item.subject == $0 } ?? true }
+        return [AnkiQueue.TodayKind.new, .learning, .review]
+            .map { kind in "\(kind.title) \(shown.filter { $0.kind == kind }.count)" }
             .joined(separator: "・")
     }
 
@@ -630,7 +635,7 @@ struct AnkiTodayNewView: View {
             }
             return
         }
-        let list: [Item] = todayCards.compactMap { makeItem($0.card, $0.kind) }
+        let list: [Item] = todayCards.filter { onlyCardIds?.contains($0.card.id) ?? true }.compactMap { makeItem($0.card, $0.kind) }
         // Anki で今日の分がもう終わったカード(しぼり込み「今日終わったカードを除く」用)
         finishedInAnki = queue.finishedToday()
         // 長いカード(120字以上)を先に。ほかは Anki に出る順のまま

@@ -148,23 +148,27 @@ struct ItemEditorSheet: View {
     private var ankiSection: some View {
         Section {
             ForEach($draft.ankiTargets) { $target in
-                VStack(alignment: .leading, spacing: 8) {
-                    Picker("種類", selection: $target.deck) {
-                        Text("全部").tag("")
-                        ForEach(deckChoices(including: target.deck), id: \.self) { name in
-                            Text(AnkiPlanTarget(deck: name, count: nil).deckLabel).tag(name)
+                if let fixed = target.fixed {
+                    Text("\(fixed.text)(出すカードが決まっています)")
+                } else {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Picker("種類", selection: $target.deck) {
+                            Text("全部").tag("")
+                            ForEach(deckChoices(including: target.deck), id: \.self) { name in
+                                Text(AnkiPlanTarget(deck: name, count: nil).deckLabel).tag(name)
+                            }
                         }
-                    }
-                    Toggle("残りが 0 になるまで", isOn: $target.untilZero)
-                    if !target.untilZero {
-                        HStack {
-                            Text("枚数")
-                            Spacer()
-                            TextField("例 30", text: $target.countText)
-                                .keyboardType(.numberPad)
-                                .multilineTextAlignment(.trailing)
-                                .frame(maxWidth: 80)
-                            Text("枚")
+                        Toggle("残りが 0 になるまで", isOn: $target.untilZero)
+                        if !target.untilZero {
+                            HStack {
+                                Text("枚数")
+                                Spacer()
+                                TextField("例 30", text: $target.countText)
+                                    .keyboardType(.numberPad)
+                                    .multilineTextAlignment(.trailing)
+                                    .frame(maxWidth: 80)
+                                Text("枚")
+                            }
                         }
                     }
                 }

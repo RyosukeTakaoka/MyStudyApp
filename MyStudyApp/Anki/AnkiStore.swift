@@ -211,6 +211,10 @@ final class AnkiStore {
     private(set) var planProgress: [UUID: AnkiPlanProgress] = [:]
     /// まだ終わっていない Anki の予定(早い順)。勉強の画面に「予定 論点 12/30枚」と出す
     private(set) var planLines: [AnkiPlanLine] = []
+    /// 今日の時間のデッキ(Anki の予定 1 つにつき 1 つ。早い順)
+    private(set) var timeSlots: [AnkiTimeSlot] = []
+    /// 進み具合を計算したときの予定(答えた直後に、計算し直すため)
+    private var planItems: [PlanItem] = []
 
     private let api: AnkiAPI
     private let fileURL: URL?
@@ -287,10 +291,14 @@ final class AnkiStore {
 
     /// 今日の Anki の予定の進み具合を計算し直す(画面のむだな描き直しをしないように、変わったときだけ入れる)
     func updatePlanProgress(items: [PlanItem], at date: Date) {
+        planItems = items
         let queue = queue(at: date)
         let progress = AnkiPlanProgress.compute(
             items: items, reviews: queue.validToday, cards: snapshot.cards, decks: snapshot.decks,
-            remaining: { target in
+            remaining: { target, hidden in
+                if let ids = target.cards { return queue.firstPass(of: ids).count }
+                var queue = queue
+                queue.waitingIds.formUnion(hidden)
                 if let name = target.deck {
                     return self.snapshot.decks.first { $0.name == name }.map { queue.counts(for: $0).total }
                 }
@@ -303,6 +311,21 @@ final class AnkiStore {
         }
         if progress != planProgress { planProgress = progress }
         if lines != planLines { planLines = lines }
+        let slots = AnkiTimeSlot.make(items: items, progress: progress, cards: snapshot.cards)
+        if slots != timeSlots { timeSlots = slots }
+    }
+
+    // MARK: 時間のデッキ
+
+    func timeSlot(id: UUID) -> AnkiTimeSlot? { timeSlots.first { $0.id == id } }
+
+    /// 時間のデッキの、これから出るカード(先頭が次のカード)
+    func slotCards(_ slot: AnkiTimeSlot) -> [AnkiCard] { queue().slotCards(slot.parts, hidden: slot.hidden) }
+
+    /// 時間のデッキで次に出すカード。今の答えを枚数に入れてから決める(「30枚」を 31 枚にしないため)
+    func nextSlotCard(slotId: UUID) -> AnkiCard? {
+        updatePlanProgress(items: planItems, at: now())
+        return timeSlot(id: slotId).flatMap { slotCards($0).first }
     }
 
     /// そのデッキを勉強しているときに進む予定(いちばん早いもの)

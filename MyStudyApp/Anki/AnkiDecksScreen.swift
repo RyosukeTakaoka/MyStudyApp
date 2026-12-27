@@ -1,10 +1,18 @@
 import SwiftUI
 
 // 「Anki」タブ: デッキの一覧(Anki のメイン画面と同じく、新規・学習中・復習の数を出す)。
+// 上に、今日の時間のデッキ(「16:30〜16:50 基準」。今日の Anki の予定から作る)を出す。
+
+/// 時間のデッキを開く
+struct AnkiSlotRoute: Hashable { var slotId: UUID }
+
 struct AnkiDecksScreen: View {
     let store: AnkiStore
     /// 自分で開いた・閉じたデッキ(端末が覚えているので、アプリを開き直しても同じ)
     @State private var folding = AnkiDeckFolding.load()
+    /// 「先に覚える」を開いている時間のデッキ
+    @State private var learningSlot: AnkiTimeSlot?
+    @State private var showDoneSlots = false
     @AppStorage("anki.suggestHardWhenSlow") private var suggestHardWhenSlow = false
 
     var body: some View {
@@ -30,6 +38,9 @@ struct AnkiDecksScreen: View {
             .navigationDestination(for: UUID.self) { deckId in
                 AnkiStudyView(store: store, deckId: deckId)
             }
+            .navigationDestination(for: AnkiSlotRoute.self) { route in
+                AnkiStudyView(store: store, slotId: route.slotId)
+            }
             .navigationDestination(for: AnkiTodayRoute.self) { _ in
                 AnkiTodayNewView(store: store)
             }
@@ -51,6 +62,16 @@ struct AnkiDecksScreen: View {
                 }
             }
             .refreshable { await store.sync() }
+            .sheet(item: $learningSlot) { slot in
+                NavigationStack {
+                    AnkiTodayNewView(store: store, onlyCardIds: learnIds(slot))
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("閉じる") { learningSlot = nil }
+                            }
+                        }
+                }
+            }
         }
         .task {
             store.suggestHardWhenSlow = suggestHardWhenSlow
@@ -92,6 +113,55 @@ struct AnkiDecksScreen: View {
         }
     }
 
+    // MARK: 時間のデッキ
+
+    /// 「先に覚える」に出すカード(決まっているカードと、これから出るカード)
+    private func learnIds(_ slot: AnkiTimeSlot) -> Set<UUID> {
+        Set(slot.parts.flatMap { $0.target.cards ?? [] } + store.slotCards(slot).map(\.id))
+    }
+
+    @ViewBuilder
+    private func slotSection(queue: AnkiQueue) -> some View {
+        let slots = store.timeSlots
+        if !slots.isEmpty {
+            let done = slots.filter(\.done)
+            Section("今日の時間のデッキ") {
+                ForEach(slots.filter { !$0.done }) { slotRow($0, queue: queue) }
+                if !done.isEmpty {
+                    DisclosureGroup("終わった予定 \(done.count)", isExpanded: $showDoneSlots) {
+                        ForEach(done) { slotRow($0, queue: queue) }
+                    }
+                    .font(.subheadline)
+                }
+            }
+        }
+    }
+
+    private func slotRow(_ slot: AnkiTimeSlot, queue: AnkiQueue) -> some View {
+        let isNow = slot.isNow(minutes: DayKey.minutesOfDay(queue.now))
+        return HStack(spacing: 8) {
+            NavigationLink(value: AnkiSlotRoute(slotId: slot.id)) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(slot.title)
+                            .font(.subheadline.weight(isNow ? .bold : .regular))
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text((isNow ? "いま・" : "") + slot.progressText)
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(isNow ? Color.appBlue : Color.secondary)
+                    }
+                    Spacer()
+                    AnkiCountsView(counts: AnkiQueue.counts(of: queue.slotCards(slot.parts, hidden: slot.hidden)))
+                }
+            }
+            Button { learningSlot = slot } label: {
+                Image(systemName: "text.book.closed").font(.subheadline)
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("\(slot.title)のカードを先に覚える")
+        }
+    }
+
     private var deckList: some View {
         let queue = store.queue()
         let names = Set(store.snapshot.decks.map(\.name))
@@ -99,6 +169,7 @@ struct AnkiDecksScreen: View {
             if let problem = store.problem {
                 Text(problem).font(.footnote).foregroundStyle(.appOrange)
             }
+            slotSection(queue: queue)
             // Anki を始める前に、今日出るカード(新規・学習中・復習)をまとめて覚える場所
             NavigationLink(value: AnkiTodayRoute()) {
                 Label {

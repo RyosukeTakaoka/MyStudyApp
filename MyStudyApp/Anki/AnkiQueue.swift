@@ -238,21 +238,133 @@ struct AnkiQueue {
            let card = intradayLearning(in: ids, until: now).first(where: { !skip.contains($0.id) }) { return card }
         let reviews = dueReviews(in: selected, ids: ids, byId: byId).filter { !skip.contains($0.id) }
         let news = newCards(in: selected, ids: ids, byId: byId).filter { !skip.contains($0.id) }
-        let mix = preset(for: selected).newMix
-        let main: AnkiCard? = {
-            switch mix {
-            case 1: return reviews.first ?? news.first           // 復習のあと
-            case 2: return news.first ?? reviews.first           // 復習の前
-            default:                                             // 混ぜる: 残りの多いほうから
-                if news.isEmpty { return reviews.first }
-                if reviews.isEmpty { return news.first }
-                return reviews.count >= news.count ? reviews.first : news.first
-            }
-        }()
-        if let main { return main }
+        if let main = Self.mixed(reviews: reviews, news: news, mix: preset(for: selected).newMix).first { return main }
         // 1 周目が終わったら(またはオフなら)学習中のカード。時刻の早い順(= 「もう一度」を押した順)
         return intradayLearning(in: ids, until: now.addingTimeInterval(AnkiQueue.learnAheadSeconds))
             .first { !skip.contains($0.id) }
+    }
+
+    /// 今日の復習と新規を、出す順にならべる(プリセットの newMix)
+    private static func mixed(reviews: [AnkiCard], news: [AnkiCard], mix: Int) -> [AnkiCard] {
+        switch mix {
+        case 1: return reviews + news                            // 復習のあと
+        case 2: return news + reviews                            // 復習の前
+        default:                                                 // 混ぜる: 残りの多いほうから
+            var out: [AnkiCard] = []
+            var r = reviews[...], n = news[...]
+            while !r.isEmpty || !n.isEmpty {
+                if r.count >= n.count, let card = r.popFirst() { out.append(card) } else if let card = n.popFirst() { out.append(card) }
+            }
+            return out
+        }
+    }
+
+    // MARK: 時間のデッキ(予定 1 つ分のカード)
+
+    /// 時間のデッキの、これから出るカード(先頭が次のカード)。
+    /// 種類が 2 つ以上あるとき(会計 → 民法)は、書いてある順に 1 つずつ終わらせる。
+    /// 「もう一度」で戻ったカードは、枚数(「約30枚」)に数えずに、その種類の最後に出す
+    func slotCards(_ parts: [AnkiPlanProgress.Part], hidden: Set<UUID> = []) -> [AnkiCard] {
+        var seen = Set<UUID>()
+        return parts.flatMap { slotCards($0, hidden: hidden) }.filter { seen.insert($0.id).inserted }
+    }
+
+    private func slotCards(_ part: AnkiPlanProgress.Part, hidden: Set<UUID>) -> [AnkiCard] {
+        if let ids = part.target.cards { return listedCards(ids) }
+        var queue = self
+        queue.waitingIds.formUnion(hidden)       // もっとあとの時間に決めてあるカードは、先に出さない
+        let selected = decks.filter { deck in part.target.deck.map { deck.name == $0 } ?? (deck.parentName == nil) }
+            .sorted { $0.name < $1.name }
+        let answered = Set(validToday.compactMap(\.cardId))
+        var left = part.target.count.map { max($0 - part.answered, 0) }
+        var out: [AnkiCard] = []
+        for deck in selected {
+            let (ids, byId) = queue.scope(deck)
+            let again = queue.intradayLearning(in: ids, until: now.addingTimeInterval(Self.learnAheadSeconds))
+            // 前の日から続いている学習中のカードは、今日の 1 枚として数える
+            let carried = again.filter { !answered.contains($0.id) }
+            let main = Self.mixed(reviews: queue.dueReviews(in: deck, ids: ids, byId: byId),
+                                  news: queue.newCards(in: deck, ids: ids, byId: byId), mix: preset(for: deck).newMix)
+            let isDue = { (card: AnkiCard) in (card.state.dueAt ?? now) <= now }
+            /// 「1 周目は Again を最後に」がオフなら、時刻の来た学習中のカードが先(ふつうのデッキと同じ)
+            let learningFirst = !preset(for: deck).againAfterFirstPass
+            // 枚数が決まっているときは、出す順に数えて、その枚数で止める(戻ったカードは数えない)
+            var once = learningFirst ? carried.filter(isDue) + main + carried.filter { !isDue($0) } : main + carried
+            if let rest = left {
+                once = Array(once.prefix(rest))
+                left = rest - once.count
+            }
+            let allowed = Set(once.map(\.id))
+            let learning = again.filter { answered.contains($0.id) || allowed.contains($0.id) }
+            if learningFirst { out += learning.filter(isDue) }
+            out += main.filter { allowed.contains($0.id) }
+            out += learningFirst ? learning.filter { !isDue($0) } : learning
+        }
+        return out
+    }
+
+    /// カードが決まっている分。書いてある順に出し、戻ったカード(と、途中で分けた子カード)は最後に出す
+    private func listedCards(_ ids: [UUID]) -> [AnkiCard] {
+        let listed = Set(ids)
+        let answered = Set(validToday.compactMap(\.cardId))
+        let children = cards.filter { !listed.contains($0.id) && ($0.parentCardId.map { listed.contains($0) } ?? false) }
+            .filter { isDueToday($0, answered: answered) }
+            .sorted { ($0.childOrder ?? Int.max, $0.id.uuidString) < ($1.childOrder ?? Int.max, $1.id.uuidString) }
+        let ahead = now.addingTimeInterval(Self.learnAheadSeconds)
+        let back = cards.filter {
+            (listed.contains($0.id) || ($0.parentCardId.map { listed.contains($0) } ?? false))
+                && isAvailable($0) && ($0.state.dueAt.map { $0 <= ahead } ?? false)
+        }
+        .sorted { ($0.state.dueAt ?? .distantPast) < ($1.state.dueAt ?? .distantPast) }
+        return firstPass(of: ids) + children + back
+    }
+
+    /// 決まっているカードのうち、今日まだ答えていないもの(書いてある順)。
+    /// 出る日が先のカードは出さない(出る日や覚え具合を変えないため)
+    func firstPass(of ids: [UUID]) -> [AnkiCard] {
+        let byId = Dictionary(cards.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let answered = Set(validToday.compactMap(\.cardId))
+        var seen = Set<UUID>()
+        return ids.compactMap { byId[$0] }.filter { seen.insert($0.id).inserted && isDueToday($0, answered: answered) }
+    }
+
+    /// 今日まだ答えていなくて、今日出るカードか(新規・期日が今日までの復習・前の日から続いている学習中)
+    private func isDueToday(_ card: AnkiCard, answered: Set<UUID>) -> Bool {
+        guard isAvailable(card) else { return false }
+        if let due = card.state.dueAt {
+            return !answered.contains(card.id) && due <= now.addingTimeInterval(Self.learnAheadSeconds)
+        }
+        return card.state.stage == .new || (card.state.dueDay.map { $0 <= todayKey } ?? false)
+    }
+
+    /// カードのならびを、新規・学習中・復習の数にする
+    static func counts(of cards: [AnkiCard]) -> Counts {
+        cards.reduce(into: Counts()) { counts, card in
+            switch card.state.stage {
+            case .new: counts.new += 1
+            case .learning, .relearning: counts.learning += 1
+            case .review: counts.review += 1
+            }
+        }
+    }
+
+    /// 時間のデッキで、まだ時刻が来ていない学習中のカードのいちばん早い時刻
+    func nextLearningDue(inSlot parts: [AnkiPlanProgress.Part]) -> Date? {
+        parts.compactMap { part -> Date? in
+            if let ids = part.target.cards {
+                let listed = Set(ids)
+                let today = AnkiDay.number(of: now)
+                return cards.filter {
+                    (listed.contains($0.id) || ($0.parentCardId.map { listed.contains($0) } ?? false)) && isAvailable($0)
+                }
+                .compactMap(\.state.dueAt)
+                .filter { $0 > now && AnkiDay.number(of: $0) == today }
+                .min()
+            }
+            return decks.filter { deck in part.target.deck.map { deck.name == $0 } ?? (deck.parentName == nil) }
+                .compactMap { nextLearningDue(in: $0) }.min()
+        }
+        .min()
     }
 
     /// まだ時刻が来ていない学習中のカードのうち、いちばん早い時刻(「◯分後にまた出ます」用)
