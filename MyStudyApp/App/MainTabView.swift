@@ -220,7 +220,7 @@ struct MainTabView: View {
         defer {
             // まとめて終わったら、知らせも1つにまとめる
             PlanBannerPresenter.shared.show(
-                PlanEndNotice.completed(completed, items: dayStore.savedItems(on: DayKey.today(now: now)), now: now))
+                PlanNotice.completed(completed, items: dayStore.savedItems(on: DayKey.today(now: now)), now: now))
         }
         let queue = ankiStore.queue(at: now)
         guard !queue.todayReviews.isEmpty else { return }

@@ -44,14 +44,15 @@ struct DebugScreen: View {
         case "day": GuestTabView(auth: auth, session: Self.guest, tab: .day) {}
         case "plans": GuestTabView(auth: auth, session: Self.guest, tab: .plans) {}
         case "planbanner":
-            // 予定が終わった知らせ(時間が来た → 完了 の順に出る)
+            // 予定の知らせ(始まり → 休み時間の始まり → 完了 の順に出る)
             GuestTabView(auth: auth, session: Self.guest, tab: .day) {}
                 .onAppear {
-                    PlanBannerPresenter.shared.show(PlanEndNotice(kind: .timeUp, heading: "終わりの時間です(10:00)",
-                                                                  title: "TAC:基準Anki まず価格時点と時点修正の10枚を音読→暗唱",
-                                                                  next: "つぎ 10:00〜 TAC:基準Anki 回答 約30枚"))
-                    PlanBannerPresenter.shared.show(PlanEndNotice(kind: .completed, heading: "予定が完了しました",
-                                                                  title: "TAC:論点Anki ① 30枚", next: "つぎ 11:20〜 昼ごはん"))
+                    PlanBannerPresenter.shared.show(PlanNotice(kind: .start, heading: "10:00 次の予定です",
+                                                               title: "TAC:基準Anki 回答 約30枚(もう一度は最後)", detail: "11:15まで"))
+                    PlanBannerPresenter.shared.show(PlanNotice(kind: .restStart, heading: "11:15 休み時間です",
+                                                               title: "昼ごはん(TACの近く)", detail: "11:55まで"))
+                    PlanBannerPresenter.shared.show(PlanNotice(kind: .completed, heading: "予定が完了しました",
+                                                               title: "TAC:論点Anki ① 30枚", detail: "つぎ 11:20〜 昼ごはん"))
                 }
         case "logo": LogoReveal {}
         case "focustimer": TimerFocusView(hub: Self.guest.hub, launch: TimerLaunch(itemId: timer.timers.first?.itemId ?? UUID(),

@@ -21,8 +21,8 @@ struct DayWatch: ViewModifier {
             .fullScreenCover(item: $hub.openTimer) { launch in
                 TimerFocusView(hub: hub, launch: launch)
             }
-            // 予定の終了時刻が来たら、画面の上に知らせる
-            .modifier(PlanEndWatch(store: store))
+            // 予定が始まる時刻になったら、画面の上に知らせる
+            .modifier(PlanStartWatch(store: store))
             // ログアウトしたら、同期を止める
             .onAppear { store.setActive(true) }
             .onDisappear { store.setActive(false) }
@@ -34,6 +34,8 @@ struct DayWatch: ViewModifier {
             // 開いたときに同期する(Claude が書きこんだ新しい予定がすぐ出るように)
             .task {
                 guard !isGuest else { return }
+                // オンにすると、下の onChange が通知の許可を確かめて、予約する
+                if AppSettings.shouldTurnOnRemindersOnce() { remindersEnabled = true }
                 hub.network.start()
                 hub.watchSnapshot()
                 hub.applyWidgetToggles()

@@ -1,10 +1,10 @@
 import SwiftUI
 import UIKit
 
-// 「予定が終わった」知らせを、アプリの画面のいちばん上に出す係。
+// 予定が始まる・完了した知らせを、アプリの画面のいちばん上に出す係。
 //
-// iPhone の通知は使わない(おやすみモード・集中モードのあいだは気づけないため)。
-// かわりに、アプリの中にもう1枚、透明な窓(UIWindow)を重ねて、そこに出す。
+// iPhone のふつうの通知は、おやすみモード・集中モードのあいだは気づけないので、アプリを開いているときはこちらで知らせる。
+// アプリの中にもう1枚、透明な窓(UIWindow)を重ねて、そこに出す。
 // こうすると、Anki・大きなタイマー・シートなど、どの画面を開いていても、その上に見える。
 // 窓は知らせを出しているあいだだけ作り、指でさわったことは全部下の画面に通す(勉強のじゃまをしない)。
 @MainActor
@@ -13,11 +13,11 @@ final class PlanBannerPresenter {
     /// 出しておく秒数
     static let seconds = 6.0
 
-    private var waiting: [PlanEndNotice] = []
+    private var waiting: [PlanNotice] = []
     private var isRunning = false
 
     /// 知らせを出す(出している最中なら、終わってから順番に出す)
-    func show(_ notice: PlanEndNotice?) {
+    func show(_ notice: PlanNotice?) {
         guard let notice else { return }
         waiting.append(notice)
         guard !isRunning else { return }
@@ -40,7 +40,7 @@ final class PlanBannerPresenter {
             .first { $0.activationState == .foregroundActive }
     }
 
-    private func present(_ notice: PlanEndNotice, in scene: UIWindowScene) async {
+    private func present(_ notice: PlanNotice, in scene: UIWindowScene) async {
         let window = UIWindow(windowScene: scene)
         window.windowLevel = .alert
         window.backgroundColor = .clear
@@ -52,7 +52,7 @@ final class PlanBannerPresenter {
 
         UINotificationFeedbackGenerator().notificationOccurred(notice.kind == .completed ? .success : .warning)
         UIAccessibility.post(notification: .announcement,
-                             argument: [notice.heading, notice.title, notice.next].compactMap { $0 }.joined(separator: "。"))
+                             argument: [notice.heading, notice.title, notice.detail].compactMap { $0 }.joined(separator: "。"))
 
         // 消える動き(0.3秒)が終わってから、窓を片づける
         try? await Task.sleep(for: .seconds(Self.seconds + 0.5))
@@ -62,11 +62,11 @@ final class PlanBannerPresenter {
 
 /// 知らせの窓の中身。時計や電池の行(ステータスバー)は、下の画面のときのまま変えない
 private final class PlanBannerController: UIViewController {
-    private let notice: PlanEndNotice
+    private let notice: PlanNotice
     private let hidesStatusBar: Bool
     private let statusBarStyle: UIStatusBarStyle
 
-    init(notice: PlanEndNotice, statusBar: UIStatusBarManager?) {
+    init(notice: PlanNotice, statusBar: UIStatusBarManager?) {
         self.notice = notice
         hidesStatusBar = statusBar?.isStatusBarHidden ?? false
         statusBarStyle = statusBar?.statusBarStyle ?? .default
@@ -94,7 +94,7 @@ private final class PlanBannerController: UIViewController {
 
 /// 知らせを、画面の題名のすぐ下に出して、数秒で引っこめる
 private struct PlanBannerHost: View {
-    let notice: PlanEndNotice
+    let notice: PlanNotice
     @State private var isShown = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -122,21 +122,35 @@ private struct PlanBannerHost: View {
     }
 }
 
-/// 知らせの見た目(「円グラフ入り!」と同じ仲間)。時間が来た = 青、完了 = 緑
+/// 知らせの見た目(「円グラフ入り!」と同じ仲間)。始まり = 青、休み時間の始まり = オレンジ、完了 = 緑
 struct PlanBannerView: View {
-    let notice: PlanEndNotice
+    let notice: PlanNotice
 
-    private var color: Color { notice.kind == .completed ? .appGreen : .appBlue }
+    private var color: Color {
+        switch notice.kind {
+        case .start: .appBlue
+        case .restStart: .orange
+        case .completed: .appGreen
+        }
+    }
+
+    private var icon: String {
+        switch notice.kind {
+        case .start: "clock.fill"
+        case .restStart: "cup.and.saucer.fill"
+        case .completed: "checkmark.circle.fill"
+        }
+    }
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: notice.kind == .completed ? "checkmark.circle.fill" : "clock.fill")
+            Image(systemName: icon)
                 .font(.title2.weight(.heavy))
             VStack(alignment: .leading, spacing: 2) {
                 Text(notice.heading).font(.headline.weight(.heavy))
                 Text(notice.title).font(.subheadline.weight(.semibold))
-                if let next = notice.next {
-                    Text(next).font(.footnote.weight(.semibold)).opacity(0.9)
+                if let detail = notice.detail {
+                    Text(detail).font(.footnote.weight(.semibold)).opacity(0.9)
                 }
             }
             .lineLimit(1)
@@ -150,17 +164,17 @@ struct PlanBannerView: View {
     }
 }
 
-/// 予定の終了時刻が来たかを見張る。タブ全体の見張り(DayWatch)に付けるので、どの画面を見ていても動く
-struct PlanEndWatch: ViewModifier {
+/// 予定が始まる時刻になったかを見張る。タブ全体の見張り(DayWatch)に付けるので、どの画面を見ていても動く
+struct PlanStartWatch: ViewModifier {
     let store: DayStore
     @Environment(\.scenePhase) private var scenePhase
     /// 最後に確かめた時刻(アプリを閉じて開き直しても、同じ予定を2回知らせないように端末に残す)
-    private static let checkedKey = "planEnd.checkedAt"
+    private static let checkedKey = "planStart.checkedAt"
 
     func body(content: Content) -> some View {
         content
-            // アプリが前に出ているあいだ、毎分 0 秒に確かめる(予定の終わりは分ちょうどなので)。
-            // 開き直したときは、閉じているあいだに終わった予定をまず知らせる
+            // アプリが前に出ているあいだ、毎分 0 秒に確かめる(予定の始まりは分ちょうどなので)。
+            // 開き直したときは、閉じているあいだに始まった予定をまず知らせる
             .task(id: scenePhase) {
                 guard scenePhase == .active else { return }
                 // ウィジェットで付けたチェックを取りこむのを待つ
@@ -177,10 +191,7 @@ struct PlanEndWatch: ViewModifier {
         let defaults = UserDefaults.standard
         let from = defaults.object(forKey: Self.checkedKey) as? Date ?? now
         defaults.set(now, forKey: Self.checkedKey)
-        // 夜 0:00 ちょうどに終わる予定は前の日の分なので、きのうの予定も見る
-        let today = DayKey.today(now: now)
-        let items = store.savedItems(on: DayKey.adding(-1, to: today)) + store.savedItems(on: today)
-        let ended = PlanEndNotice.due(items: items, from: from, now: now)
-        PlanBannerPresenter.shared.show(PlanEndNotice.timeUp(ended, items: items, now: now))
+        let items = store.savedItems(on: DayKey.today(now: now))
+        PlanBannerPresenter.shared.show(PlanNotice.started(PlanNotice.due(items: items, from: from, now: now), now: now))
     }
 }
