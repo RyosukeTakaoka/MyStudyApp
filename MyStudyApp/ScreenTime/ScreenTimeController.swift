@@ -10,8 +10,8 @@ import Observation
 final class ScreenTimeController {
     /// スクリーンタイムの使用が許可されているか
     private(set) var isAuthorized = false
-    /// 使ってよいアプリの選択
-    var selection = FocusSelectionStore.load() {
+    /// 使ってよいアプリの選択(変えるのは changeSelection から)
+    private(set) var selection = FocusSelectionStore.load() {
         didSet {
             FocusSelectionStore.save(selection)
             FocusShield.sync()   // かかっている最中なら、新しい選択ですぐかけ直す
@@ -45,6 +45,22 @@ final class ScreenTimeController {
 
     func isActive(now: Date = Date()) -> Bool { flags.shouldShield(now: now) }
     var activeUntil: Date? { isActive() ? flags.windowEnd : nil }
+    /// 今かかっているのが「今すぐ集中モード」か(自分で途中で終えられるのは、これだけ)
+    var isManualActive: Bool {
+        isActive() && flags.windowName.flatMap(FocusPlan.kind(fromName:)) == "manual"
+    }
+
+    /// 使ってよいアプリを選び直す。集中モードを外す抜け道にならないように、
+    /// 集中モード中は減らすことだけでき、全部外す(= 集中モードがかからなくなる)ことはできない
+    func changeSelection(_ new: FamilyActivitySelection) {
+        var next = new
+        if isActive() {
+            next.applicationTokens.formIntersection(selection.applicationTokens)
+            next.webDomainTokens.formIntersection(selection.webDomainTokens)
+        }
+        guard !next.applicationTokens.isEmpty || selection.applicationTokens.isEmpty else { return }
+        selection = next
+    }
 
     // MARK: - 許可
 
@@ -73,8 +89,12 @@ final class ScreenTimeController {
         flags = FocusFlagsStore.load(AppGroup.defaults)
         // 終わりの時刻を過ぎていたら外す(拡張機能が動かなかったときの保険)。
         // まだ続いている自動の時間帯があれば、そちらに切りかえる
-        if let end = flags.windowEnd, end <= Date() {
-            flags.finish(name: flags.windowName, now: Date(), blocks: FocusBlockStore.load(AppGroup.defaults))
+        let now = Date()
+        let blocks = FocusBlockStore.load(AppGroup.defaults)
+        // 前の版でかかった自動の集中モードは 23:59 まで続く形なので、予定の終了時刻で終える
+        let end = blocks.first { $0.name == flags.windowName }?.plannedEnd ?? flags.windowEnd
+        if let end, end <= now {
+            flags.finish(name: flags.windowName, now: now, blocks: blocks)
             save()
         }
         // 予定の時間になっているのに、まだかかっていなければかける
@@ -87,22 +107,9 @@ final class ScreenTimeController {
         LeaveLockController.shared.refresh()   // 出発ロックも、時刻に合わせてかけ外しする(保険)
     }
 
-    /// 自分で「完了・一時停止・記録して終了」を押したとき: 自動の集中モードを終える(押したほうを優先)。
-    /// 次の勉強の予定の時間になれば、また自動で入る
-    func endAutoByUser(now: Date = Date()) {
-        let blocks = FocusBlockStore.load(AppGroup.defaults)
-        let active = flags.windowName
-        flags.endBlocksByUser(now: now, blocks: blocks)
-        if let active, FocusPlan.kind(fromName: active) == "block" {
-            DeviceActivityQueue.async { $0.stopMonitoring([DeviceActivityName(active)]) }
-        }
-        save()
-        FocusShield.sync()
-    }
-
-    /// 今の時刻をふくむ自動の時間帯があり、まだかかっていなければかける(自動がオンのときだけ)
+    /// 今の時刻をふくむ自動の時間帯があり、まだかかっていなければかける
     private func beginCoveringBlockIfNeeded(now: Date = Date()) {
-        guard isReady, UserDefaults.standard.object(forKey: AppSettings.focusAutoBlocksKey) as? Bool ?? true else { return }
+        guard isReady else { return }
         if flags.beginCoveringBlock(now: now, blocks: FocusBlockStore.load(AppGroup.defaults)) {
             save()
         }
@@ -249,6 +256,10 @@ final class ScreenTimeController {
     /// タイマーを始めたとき
     func startForTimer(plannedEnd: Date?) {
         let now = Date()
+        // 予定の時間の集中モードが、この予定の終わりまで続いているなら足さない
+        // (終わりまで15分を切ってから始めると1時間になり、次の生活の予定に食いこむため)
+        if isActive(now: now), let name = flags.windowName, FocusPlan.kind(fromName: name) == "block",
+           let plannedEnd, plannedEnd > now, let end = flags.windowEnd, end >= plannedEnd { return }
         startWindow(kind: "timer", end: FocusPlan.timerWindowEnd(plannedEnd: plannedEnd, now: now), now: now)
     }
 
@@ -262,22 +273,12 @@ final class ScreenTimeController {
         FocusShield.sync()
     }
 
-    /// 今かかっている集中モードを、今すぐ終える
-    func endNow() {
-        if let name = flags.windowName {
-            DeviceActivityQueue.async { $0.stopMonitoring([DeviceActivityName(name)]) }
-            if FocusPlan.kind(fromName: name) == "block" {
-                flags.dismissed.append(name)
-            }
-        }
-        // 自分で終えたので、今の時刻をふくむ自動の時間帯にも、もう戻らないようにする
-        let now = Date()
-        for window in FocusBlockStore.load(AppGroup.defaults)
-        where window.start <= now && now < window.end && !flags.dismissed.contains(window.name) {
-            flags.dismissed.append(window.name)
-        }
-        flags.windowEnd = nil
-        flags.windowName = nil
+    /// 「今すぐ集中モード」を途中で終える。予定の時間・タイマー中の集中モードは、自分では終えられない。
+    /// 予定の時間の集中モード(自動)がまだ続いていれば、そちらに切りかえる
+    func endManual() {
+        guard isManualActive, let name = flags.windowName else { return }
+        DeviceActivityQueue.async { $0.stopMonitoring([DeviceActivityName(name)]) }
+        flags.finish(name: name, now: Date(), blocks: FocusBlockStore.load(AppGroup.defaults))
         save()
         FocusShield.sync()
     }
@@ -307,7 +308,7 @@ final class ScreenTimeController {
             do {
                 try center.startMonitoring(DeviceActivityName(name), during: schedule)
             } catch {
-                let message = "終わりの時刻の自動解除を登録できませんでした。アプリを開いて「今すぐ終える」で解除してください。\n\(error.localizedDescription)"
+                let message = "終わりの時刻の自動解除を登録できませんでした。時間を過ぎたら、このアプリを開くと外れます。\n\(error.localizedDescription)"
                 Task { @MainActor [weak self] in self?.errorMessage = message }
             }
         }
@@ -315,42 +316,36 @@ final class ScreenTimeController {
 
     // MARK: - 予定ブロックの自動の集中モード
 
-    /// 予定に合わせて、自動の集中モードを登録しなおす(同期のたびに呼ぶ)
-    func rescheduleBlocks(items: [PlanItem], enabled: Bool) {
+    /// 予定に合わせて、自動の集中モードを登録しなおす(同期のたびに呼ぶ)。
+    /// オン・オフの設定は無く、いつもオン(12/27 本人の希望)
+    func rescheduleBlocks(items: [PlanItem]) {
+        // 許可や使ってよいアプリの選択がまだなら、何もしない。
+        // (起動してすぐは、許可してあっても「まだ」と返ることがあるので、登録ずみのものも消さない)
+        guard isReady else { return }
         let now = Date()
-        flags.dismissed = flags.dismissed.filter { (FocusPlan.endDate(fromName: $0) ?? .distantPast) > now }
-        let windows = (enabled && isReady)
-            ? FocusPlan.blockWindows(items: items, now: now, dismissed: flags.dismissed)
-            : []
-        var newNames = windows.map(\.name)
-        // 今かかっている自動の時間帯は、予定の終わりを過ぎても(自分で押すまで)続けるので、止めずに残す
-        var keptWindows: [FocusPlan.Window] = []
-        if let active = flags.windowName, FocusPlan.kind(fromName: active) == "block",
-           flags.shouldShield(now: now), !newNames.contains(active), !flags.dismissed.contains(active),
-           let saved = FocusBlockStore.load(AppGroup.defaults).first(where: { $0.name == active }) {
-            newNames.append(active)
-            keptWindows.append(saved)
-        }
+        // もう始まっている時間帯は、予定を消したり直したりしても、元の終了時刻まで残す
+        let windows = FocusPlan.keepingStarted(FocusPlan.blockWindows(items: items, now: now),
+                                               saved: FocusBlockStore.load(AppGroup.defaults), now: now)
+        let newNames = windows.map(\.name)
 
         // 監視の登録は裏の列で行う(係の返事を画面で待たない)。ここでは、登録できたものとして先に進める。
         // 登録できなかったものがあれば、あとで(列の中で)記録から外し、理由を画面に出す
-        let registeredWindows = windows + keptWindows
-        FocusBlockStore.save(registeredWindows, AppGroup.defaults)
-        let newNamesForQueue = newNames
+        FocusBlockStore.save(windows, AppGroup.defaults)
         DeviceActivityQueue.async { center in
             // 前に登録した名前は、列の中で読む・書く(続けて呼ばれても、前の登録の結果を見てから決められる)
             let oldNames = AppGroup.defaults.stringArray(forKey: Self.scheduledKey) ?? []
             // なくなったものは止め、増えたものだけ登録する(登録済みのものはそのまま)
-            let removed = oldNames.filter { !newNamesForQueue.contains($0) }
+            let removed = oldNames.filter { !newNames.contains($0) }
             if !removed.isEmpty {
                 center.stopMonitoring(removed.map { DeviceActivityName($0) })
             }
-            var registered = oldNames.filter { newNamesForQueue.contains($0) }
+            var registered = oldNames.filter { newNames.contains($0) }
             var failed: [String] = []
             var problems: [String] = []
             for window in windows where !oldNames.contains(window.name) {
                 do {
-                    try center.startMonitoring(DeviceActivityName(window.name), during: Self.schedule(start: window.start, end: window.end))
+                    let start = FocusPlan.registrationStart(window, now: now)
+                    try center.startMonitoring(DeviceActivityName(window.name), during: Self.schedule(start: start, end: window.end))
                     registered.append(window.name)
                 } catch {
                     failed.append(window.name)
@@ -374,33 +369,38 @@ final class ScreenTimeController {
             }
         }
 
-        // 予定がチェックされたり消されたりして、かかっている予定ブロックの集中モードが不要になったら外す
-        // (ほかに今かかるべき自動の時間帯があれば、そちらに切りかえる)
+        // 前の版でかかった自動の集中モード(23:59 まで続く形)は、今の形の時間帯に切りかえる
         if let active = flags.windowName, FocusPlan.kind(fromName: active) == "block", !newNames.contains(active) {
-            flags.finish(name: active, now: now, blocks: registeredWindows)
+            flags.finish(name: active, now: now, blocks: windows)
         }
         // すでに始まっている時間帯は、iPhone が「始まり」を知らせてくれないことがあるので、ここでかける
-        if enabled && isReady {
-            flags.beginCoveringBlock(now: now, blocks: registeredWindows)
-        }
-        registeredBlocks = registeredWindows.filter { $0.end > now }
+        flags.beginCoveringBlock(now: now, blocks: windows)
+        registeredBlocks = windows
         save()
         FocusShield.sync()
     }
 
     // MARK: - ログアウト
 
-    /// 全部の集中モードを止めて、記録を消す
+    /// 集中モードを止めて、記録を消す。
+    /// もう始まっている予定の時間の集中モードだけは、終了時刻まで残す(ログアウトが抜け道にならないように)
     static func resetAll() {
-        // 監視を全部止めて、登録した名前の記録を消す(裏の列で。rescheduleBlocks と順番が入れかわらないように、記録もこの列で消す)
+        let now = Date()
+        let kept = FocusPlan.startedWindows(FocusBlockStore.load(AppGroup.defaults), now: now)
+        let keptNames = kept.map(\.name)
+        // 残すもの以外の監視を止めて、登録した名前の記録を直す(裏の列で。rescheduleBlocks と順番が入れかわらないように、記録もこの列で直す)
         DeviceActivityQueue.async { center in
-            center.stopMonitoring()
-            AppGroup.defaults.removeObject(forKey: scheduledKey)
+            let stopped = center.activities.filter { !keptNames.contains($0.rawValue) }
+            // 空の一覧を渡すと「全部止める」の意味になるので、あるときだけ
+            if !stopped.isEmpty { center.stopMonitoring(stopped) }
+            AppGroup.defaults.set(keptNames, forKey: scheduledKey)
         }
-        FocusFlagsStore.save(FocusFlags(), AppGroup.defaults)
-        FocusBlockStore.save([], AppGroup.defaults)
-        FocusShield.clear()
-        // 1日の使用上限: 監視は上の stopMonitoring() で止まる。止め方を外し、次の refresh() で登録しなおされるようにする。
+        var flags = FocusFlags()
+        flags.beginCoveringBlock(now: now, blocks: kept)
+        FocusFlagsStore.save(flags, AppGroup.defaults)
+        FocusBlockStore.save(kept, AppGroup.defaults)
+        FocusShield.sync()
+        // 1日の使用上限: 監視は上の stopMonitoring で止まる。止め方を外し、次の refresh() で登録しなおされるようにする。
         // 決まりそのものは消さない(常時ブロックと同じ考え)
         DailyLimitShield.clear()
         DailyLimitStore.forgetRegistration()

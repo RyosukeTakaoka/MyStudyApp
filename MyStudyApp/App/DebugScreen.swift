@@ -62,7 +62,7 @@ struct DebugScreen: View {
         case "settings": AppSettingsView()
         case "connector": NavigationStack { ConnectorSettingsView() }
         case "focus": FocusSettingsView(screenTime: ScreenTimeController(), items: store.items)
-        case "focusnow": FocusNowView(screenTime: ScreenTimeController(), item: store.items.first) {}
+        case "focusnow": FocusNowView(screenTime: ScreenTimeController(), item: store.items.first)
         case "alarm":
             AlarmLockView(session: AlarmSession(kind: .wake, day: DayKey.today(), fireDates: [Date()]),
                           today: .make(store: store), nap: nap) {}

@@ -4,7 +4,6 @@ import SwiftUI
 /// 前は「今日」の画面の中にあったが、画面の外に出したので、どのタブを見ていても止まらない
 struct DayWatch: ViewModifier {
     @Bindable var hub: TimerHub
-    @AppStorage(AppSettings.focusAutoBlocksKey) private var focusAutoBlocks = true
     @AppStorage(AppSettings.calendarSyncKey) private var calendarSyncEnabled = false
     @AppStorage(AppSettings.autoTimerKey) private var autoTimerEnabled = false
     @AppStorage(AppSettings.remindersKey) private var remindersEnabled = false
@@ -105,10 +104,8 @@ struct DayWatch: ViewModifier {
                     hub.calendarVersion += 1
                 }
             }
-            .onChange(of: focusAutoBlocks) { _, _ in hub.rescheduleFocus() }
-            // 予定をチェックしたら、その予定の自動の集中モードを外す
+            // (予定をチェックしても、自動の集中モードは予定の終了時刻まで続く)
             .onChange(of: store.doneCount) { _, _ in
-                hub.rescheduleFocus()
                 hub.exportToCalendar()   // チェックを付けたら、カレンダーの題名にも ✓ を付ける
             }
             // 予定・タイマー・通知の設定が変わったら、通知を予約し直す
@@ -153,14 +150,6 @@ struct DayWatch: ViewModifier {
             // ウィジェットのボタンでタイマーが一時停止・終了されたとき
             .onReceive(NotificationCenter.default.publisher(for: .studyTimerChangedFromWidget)) { _ in
                 hub.applyWidgetTimerEvents()
-            }
-            // Anki の予定の時間に Anki タブで勉強していて、アプリを閉じたとき:
-            // 勉強のタイマーが動いていなければ、自動の集中モードを終える(ほかのアプリを開けるように)
-            .onReceive(NotificationCenter.default.publisher(for: .ankiStudyLeftApp)) { _ in
-                let studying = timer.activeTimers.contains { StudyKind.isStudy(subject: $0.subject, title: $0.title) }
-                guard !studying else { return }
-                hub.screenTime.refresh()
-                hub.screenTime.endAutoByUser()
             }
             // 電波がつながった/切れたとき(つながった瞬間に、たまっていた変更を送る)
             .onChange(of: hub.network.isOnline) { _, online in

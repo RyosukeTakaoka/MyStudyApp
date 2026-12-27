@@ -45,8 +45,6 @@ final class TimerHub {
     private func flag(_ key: String, _ fallback: Bool) -> Bool {
         UserDefaults.standard.object(forKey: key) as? Bool ?? fallback
     }
-    private var focusDuringTimer: Bool { flag(AppSettings.focusDuringTimerKey, true) }
-    private var focusAutoBlocks: Bool { flag(AppSettings.focusAutoBlocksKey, true) }
     private var calendarSyncEnabled: Bool { flag(AppSettings.calendarSyncKey, false) }
     private var autoTimerEnabled: Bool { flag(AppSettings.autoTimerKey, false) }
     private var remindersEnabled: Bool { flag(AppSettings.remindersKey, false) }
@@ -110,13 +108,14 @@ final class TimerHub {
         updateFocusForTimers()
     }
 
-    /// タイマー中の集中モード: 動いているタイマーが1つでもあればかけ、全部止まったら外す
+    /// タイマー中の集中モード: 動いているタイマーが1つでもあればかけ、全部止まったら外す(いつもオン)。
+    /// 予定の時間の集中モードは、タイマーを止めても終了時刻まで続く
     func updateFocusForTimers() {
         // 勉強のタイマーだけを見る(食事などのタイマーでは集中モードにしない)
         let active = timer.activeTimers.filter { StudyKind.isStudy(subject: $0.subject, title: $0.title) }
         if active.isEmpty {
             screenTime.endForTimer()
-        } else if focusDuringTimer && screenTime.isReady {
+        } else if screenTime.isReady {
             // いちばん遅く終わる予定に合わせる
             screenTime.startForTimer(plannedEnd: active.compactMap(\.plannedEnd).max())
         }
@@ -142,10 +141,6 @@ final class TimerHub {
             let session = timer.pause(itemId: itemId, now: Date())
             store.recordSession(session)
             askPauseReason(session)
-            // 自動の集中モードは、一時停止を押したら終える(押したほうを優先)
-            if StudyKind.isStudy(subject: running.subject, title: running.title) {
-                screenTime.endAutoByUser()
-            }
         }
         updateFocusForTimers()
         // ライブアクティビティも、止まった時間/続きの時間に出し直す
@@ -157,16 +152,11 @@ final class TimerHub {
     /// タイマーを止めて、勉強時間を記録する。
     /// reason: 記録に残す止めた理由(省略すると、完了なら done、そうでなければ stop)
     func stopTimer(_ itemId: UUID, markDone: Bool, reason: String? = nil) {
-        let stopped = timer.timer(for: itemId)
         guard let result = timer.stop(itemId: itemId, now: Date(), reason: reason ?? (markDone ? "done" : "stop")) else { return }
         store.recordSession(result.session)
         // 「記録して終了」のときだけ、止めた理由を聞く(完了・自動で止まったときは聞かない)
         if !markDone, reason == nil { askPauseReason(result.session) }
         LiveActivityController.end(itemId: itemId)
-        // 自分で「完了」「記録して終了」を押したら、自動の集中モードも終える(自動タイマーが止まったときは別)
-        if reason != "auto", let stopped, StudyKind.isStudy(subject: stopped.subject, title: stopped.title) {
-            screenTime.endAutoByUser()
-        }
         updateFocusForTimers()
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         store.recordStudy(itemId: result.itemId, minutes: result.minutes, markDone: markDone)
@@ -217,14 +207,9 @@ final class TimerHub {
         updateFocusForTimers()
     }
 
-    /// ウィジェットでのチェックを取りこむ。勉強の予定を完了にしていたら、自動の集中モードを終える
+    /// ウィジェットでのチェックを取りこむ
     func applyWidgetToggles() {
-        let toggles = SharedStore.takePendingToggles()
-        let studyIds = Set(store.items.filter(\.isStudy).map(\.id))
-        if toggles.contains(where: { $0.done && studyIds.contains($0.itemId) }) {
-            screenTime.endAutoByUser()
-        }
-        store.applyWidgetToggles(toggles)
+        store.applyWidgetToggles(SharedStore.takePendingToggles())
     }
 
     /// ウィジェットのボタンで変わったタイマーを読み直し、止めた区間・勉強時間を記録に取りこむ
@@ -237,9 +222,6 @@ final class TimerHub {
             case .stop:
                 LiveActivityController.end(itemId: event.itemId)
                 store.recordStudy(itemId: event.itemId, minutes: event.minutes ?? 0, markDone: event.markDone)
-                if let session = event.session, StudyKind.isStudy(subject: session.subject, title: session.title) {
-                    screenTime.endAutoByUser()
-                }
             case .pause, .resume:
                 if let updated = timer.timer(for: event.itemId) {
                     LiveActivityController.update(updated)
@@ -329,7 +311,7 @@ final class TimerHub {
     /// 予定ブロックの自動の集中モードを登録しなおす
     func rescheduleFocus() {
         guard !isGuest else { return }
-        screenTime.rescheduleBlocks(items: store.upcomingItems(days: 1), enabled: focusAutoBlocks)
+        screenTime.rescheduleBlocks(items: store.upcomingItems(days: 1))
     }
 
     /// 通知を予約し直すきっかけ(設定・動いているタイマー・チェック・予定の時刻)

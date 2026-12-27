@@ -3,11 +3,9 @@ import SwiftUI
 
 // 集中モード(スクリーンタイム)の設定画面。
 struct FocusSettingsView: View {
-    @Bindable var screenTime: ScreenTimeController
+    let screenTime: ScreenTimeController
     /// 今日の予定(いちばん上の帯に、止める時間を出す)
     var items: [PlanItem] = []
-    @AppStorage(AppSettings.focusDuringTimerKey) private var duringTimer = true
-    @AppStorage(AppSettings.focusAutoBlocksKey) private var autoBlocks = true
     @State private var showsPicker = false
     /// 常時ブロックのアプリを選ぶ画面
     @State private var showsPermanentPicker = false
@@ -27,11 +25,11 @@ struct FocusSettingsView: View {
                 Section {
                     VStack(alignment: .leading, spacing: 16) {
                         Text("予定の時間だけ、\nほかのアプリを止めます").headline()
-                        FocusStrip(items: items, isOn: autoBlocks)
+                        FocusStrip(items: items)
                         VStack(alignment: .leading, spacing: 12) {
                             VStack(alignment: .leading, spacing: 5) {
-                                ValueRow(title: "予定ブロックの時間", value: autoBlocks ? "オン" : "オフ", valueColor: autoBlocks ? .appDone : Theme.secondary)
-                                Text("15分未満の予定は対象外です。チェックを付けると、その予定の集中モードは終わります。").note()
+                                ValueRow(title: "予定ブロックの時間", value: "いつもオン", valueColor: .appDone)
+                                Text("勉強の予定の終了時刻まで続きます。チェックを付けても、途中では終わりません。").note()
                             }
                             ValueRow(title: "使ってよいアプリ", value: "\(screenTime.allowedAppCount)個")
                             ValueRow(title: "いつでも止めるサイト", value: "\(screenTime.permanentDomains.count)件")
@@ -55,27 +53,27 @@ struct FocusSettingsView: View {
 
                 Section {
                     Button("使ってよいアプリを選ぶ") { showsPicker = true }
-                        .disabled(!screenTime.isAuthorized)
+                        .disabled(!screenTime.isAuthorized || screenTime.isActive())
                     LabeledContent("選んだアプリ", value: "\(screenTime.allowedAppCount) 個")
                 } header: {
                     Text("2. 使ってよいアプリ")
                 } footer: {
-                    Text("必ず「Anki」と、この「MyStudy」アプリを選んでください。MyStudy を選ばないと、集中モード中にこのアプリも開けなくなります。「教育」などのカテゴリごとの選択は反映されないので、アプリを1つずつ選んでください。")
+                    Text("必ず「Anki」と、この「MyStudy」アプリを選んでください。MyStudy を選ばないと、集中モード中にこのアプリも開けなくなります。「教育」などのカテゴリごとの選択は反映されないので、アプリを1つずつ選んでください。集中モード中は変えられません(全部外すこともできません)。")
                 }
 
                 Section {
-                    Toggle("タイマー中", isOn: $duringTimer)
-                    Toggle("予定ブロックの時間(自動)", isOn: $autoBlocks)
+                    lockedRow("タイマー中")
+                    lockedRow("予定ブロックの時間(自動)")
                 } header: {
                     Text("3. いつ集中モードにするか")
                 } footer: {
-                    Text("「予定ブロックの時間」をオンにすると、アプリを閉じていても予定の開始時刻に始まり、終了時刻に解除されます。チェックを付けると、その予定の集中モードは終わります。15分未満の予定は対象外です。")
+                    Text("どちらもいつもオンで、オフにはできません。予定ブロックの時間は、アプリを閉じていても勉強の予定の開始時刻に始まり、終了時刻に外れます。チェックを付けても、一時停止しても、予定を消しても、途中では外れません。生活・食事・睡眠の予定の時間にはかかりません。15分未満の勉強の予定は、すぐ前も勉強の予定のときだけかかります。")
                 }
 
                 // 登録してある自動の時間帯(予定の時間になると、自動で集中モードになる)
                 Section {
                     if screenTime.registeredBlocks.isEmpty {
-                        Text(autoBlocks ? "登録してある時間帯はありません(今日・明日の勉強の予定が無いか、まだ同期していません)" : "自動はオフです")
+                        Text("登録してある時間帯はありません(今日・明日の勉強の予定が無いか、まだ同期していません)")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     } else {
@@ -92,13 +90,16 @@ struct FocusSettingsView: View {
                 } header: {
                     Text("自動で集中モードになる時間帯")
                 } footer: {
-                    Text("時間になると、アプリを閉じていても集中モードになります。もしならなかったときも、アプリを開けばすぐにかかります。")
+                    Text("時間になると、アプリを閉じていても集中モードになります。もしならなかったとき・終了時刻を過ぎても外れないときは、このアプリを開くと、すぐに合わせ直します。")
                 }
 
                 Section("今すぐ集中モード") {
                     if let until = screenTime.activeUntil {
                         Label("集中モード中(\(until.formatted(date: .omitted, time: .shortened)) まで)", systemImage: "lock.fill")
-                        Button("今すぐ終える", role: .destructive) { screenTime.endNow() }
+                        // 予定の時間・タイマー中の集中モードは、ここでは終えられない
+                        if screenTime.isManualActive {
+                            Button("今すぐ終える", role: .destructive) { screenTime.endManual() }
+                        }
                     } else {
                         ForEach([25, 50, 90], id: \.self) { minutes in
                             Button("\(minutes)分 集中する") { screenTime.startManual(minutes: minutes) }
@@ -121,7 +122,8 @@ struct FocusSettingsView: View {
             }
             .themedList()
             // Apple が用意しているアプリ選択画面(このアプリには、選んだアプリの名前は見えない仕組み)
-            .familyActivityPicker(isPresented: $showsPicker, selection: $screenTime.selection)
+            .familyActivityPicker(isPresented: $showsPicker, selection: Binding(
+                get: { screenTime.selection }, set: { screenTime.changeSelection($0) }))
             // ニコニコ動画のアプリ・サイトを選ぶ画面(1日の使用上限と常時ブロックの、両方のボタンから開く)
             .familyActivityPicker(isPresented: $showsNiconicoPicker, selection: $niconicoSelection)
             .onChange(of: niconicoSelection) { _, selection in
@@ -142,6 +144,13 @@ struct FocusSettingsView: View {
                 }
             }
             .onAppear { screenTime.refresh() }
+        }
+    }
+
+    /// いつもオンで、変えられない設定の1行
+    private func lockedRow(_ title: String) -> some View {
+        LabeledContent(title) {
+            Label("いつもオン", systemImage: "lock.fill").foregroundStyle(.appDone)
         }
     }
 
@@ -324,11 +333,10 @@ struct FocusSettingsView: View {
 /// 今日の、アプリを止める時間の帯(7時〜22時。予定がはみ出す日は広げる)
 struct FocusStrip: View {
     let items: [PlanItem]
-    let isOn: Bool
 
     var body: some View {
         let blocks = items.filter { $0.isStudy && PaceMath.planned($0) >= 15 }.compactMap { item in
-            item.startMinutes.map { (id: item.id, start: $0, end: $0 + PaceMath.planned(item), done: item.done, subject: item.displaySubject) }
+            item.startMinutes.map { (id: item.id, start: $0, end: $0 + PaceMath.planned(item), subject: item.displaySubject) }
         }
         let first = min(7 * 60, (blocks.map(\.start).min() ?? 7 * 60) / 60 * 60)
         let last = max(22 * 60, ((blocks.map(\.end).max() ?? 22 * 60) + 59) / 60 * 60)
@@ -339,7 +347,7 @@ struct FocusStrip: View {
                     RoundedRectangle(cornerRadius: 8).fill(Theme.line)
                     ForEach(blocks, id: \.id) { block in
                         RoundedRectangle(cornerRadius: 5)
-                            .fill(isOn && !block.done ? SubjectStyle.color(for: block.subject) : Theme.dim)
+                            .fill(SubjectStyle.color(for: block.subject))
                             .frame(width: max(3, geometry.size.width * Double(block.end - block.start) / length))
                             .offset(x: geometry.size.width * Double(block.start - first) / length)
                     }
@@ -363,7 +371,7 @@ struct FocusStrip: View {
             .foregroundStyle(Theme.dim)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("今日、アプリを止める予定は\(blocks.filter { !$0.done }.count)つです")
+        .accessibilityLabel("今日、アプリを止める予定は\(blocks.count)つです")
     }
 }
 
@@ -372,8 +380,6 @@ struct FocusNowView: View {
     let screenTime: ScreenTimeController
     /// いまの予定
     let item: PlanItem?
-    /// 「今日の予定を早く終える」を押したとき
-    let onEndEarly: () -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var confirms = false
 
@@ -387,12 +393,15 @@ struct FocusNowView: View {
                 Text("\(ClockText.text(DayKey.minutesOfDay(until))) まで")
                     .font(.system(size: 44, weight: .bold)).monospacedDigit().foregroundStyle(Theme.text)
             }
-            Text("使ってよいアプリのほかは、予定が終わると自動で開けるようになります。")
+            Text("使ってよいアプリのほかは、終わりの時刻に自動で開けるようになります。")
                 .font(.system(size: 13)).lineSpacing(5).multilineTextAlignment(.center).foregroundStyle(Theme.secondary)
             Spacer()
             Button("MyStudyに戻る") { dismiss() }.buttonStyle(PrimaryButtonStyle(height: 54))
-            Button("いまの集中モードを早く終える") { confirms = true }
-                .font(.system(size: 13)).foregroundStyle(Theme.secondary).frame(minHeight: 40)
+            // 自分で終えられるのは「今すぐ集中モード」だけ
+            if screenTime.isManualActive {
+                Button("いまの集中モードを早く終える") { confirms = true }
+                    .font(.system(size: 13)).foregroundStyle(Theme.secondary).frame(minHeight: 40)
+            }
         }
         .padding(24)
         .frame(maxWidth: 480)
@@ -400,7 +409,7 @@ struct FocusNowView: View {
         .presentationBackground(Theme.deepBG)
         .alert("集中モードを終えますか?", isPresented: $confirms) {
             Button("終える", role: .destructive) {
-                onEndEarly()
+                screenTime.endManual()
                 dismiss()
             }
             Button("キャンセル", role: .cancel) {}

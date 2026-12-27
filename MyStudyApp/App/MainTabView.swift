@@ -30,8 +30,6 @@ struct MainTabView: View {
         return store
     }()
     @Environment(\.scenePhase) private var scenePhase
-    /// アプリが前から下がったときに、Anki の予定の時間の記録をしていたら、その予定(閉じたら集中モードを終えるため)
-    @State private var ankiLinkedWhenLeaving: UUID?
     /// 鳴っているアラーム(パスワードを入れるまで、画面をふさぐ)
     @State private var alarmLock: AlarmSession?
     /// その日はじめて開いたときの、前の日のまとめを出しているか
@@ -98,17 +96,11 @@ struct MainTabView: View {
             updateAnkiRecording()
             // 離れたら知らせる通知: 裏に回ったら予約し、前に戻ったら取り消す
             if phase == .background {
-                // (通知センターを下ろしただけ(inactive)では終えない。本当に閉じたときだけ)
-                if ankiLinkedWhenLeaving != nil {
-                    NotificationCenter.default.post(name: .ankiStudyLeftApp, object: nil)
-                }
-                ankiLinkedWhenLeaving = nil
                 scheduleIdleNudges()
                 // 予定のタイマーが動いていなければ、離脱として数え始める
                 AnkiAwayActivityController.left(place: currentPlace)
             } else if phase == .active {
                 IdleNudgeScheduler.cancelAll()
-                ankiLinkedWhenLeaving = nil
                 // 離脱していたら、離れていた分を記録に入れてサーバーに送る(勉強画面が「おかえりなさい」を出す)。
                 // ほかの端末で閉じた離脱も、ここで終わりにする
                 AnkiAwayActivityController.becameActive()
@@ -199,12 +191,6 @@ struct MainTabView: View {
         // 今日・ウィジェット・ほかの端末で動かしているタイマーも、保存してある場所から読む
         let timerStart = AnkiTimeRecorder.studyTimerStart(TimerWidgetKind.savedTimers())
         guard isOpen, timerStart == nil else {
-            // Anki の予定の時間に Anki タブで勉強していて、アプリを閉じたとき:
-            // タイマーを使っていないので「完了・一時停止」を押す場面がなく、自動の集中モードが夜まで続いてしまう。
-            // アプリを閉じたら勉強をやめたとみて、自動の集中モードを終える(次の勉強の予定でまた入る)
-            if !appIsActive, timerStart == nil, let linked = ankiRecorder.linkedItemId {
-                ankiLinkedWhenLeaving = linked
-            }
             // タイマーが途中で始まっていたら、そこまでを記録にする(重なる分は残さない)
             let end = timerStart.map { min($0, now) } ?? now
             if let session = ankiRecorder.finish(at: end) { dayStore.recordSession(session) }

@@ -6,7 +6,6 @@ struct FeatureToggles: View {
     @AppStorage(AppSettings.remindBeforeKey) private var before = false
     @AppStorage(AppSettings.remindLateKey) private var late = false
     @AppStorage(AppSettings.liveActivityKey) private var liveActivity = true
-    @AppStorage(AppSettings.focusAutoBlocksKey) private var focus = true
     @AppStorage(AppSettings.calendarSyncKey) private var calendar = false
     @State private var screenTime = ScreenTimeController()
     @State private var message: String?
@@ -33,18 +32,17 @@ struct FeatureToggles: View {
                     liveActivity = on
                     if !on { LiveActivityController.endAll() }
                 }))
-            row("集中モード", "予定の時間だけ、ほかのアプリを止めます。", isOn: Binding(
-                // 許可と「使ってよいアプリ」の両方がそろっているときだけ、オンに見せる
-                get: { focus && screenTime.isAuthorized },
+            row("集中モード", "勉強の予定の時間とタイマー中は、ほかのアプリを止めます。一度許可すると、いつもオンです(アプリの中からオフにはできません)。", isOn: Binding(
+                get: { screenTime.isAuthorized },
                 set: { on in
-                    focus = on
-                    guard on, !screenTime.isAuthorized else { return }
+                    guard on else { return }
                     Task {
                         await screenTime.requestAuthorization()
                         if !screenTime.isAuthorized { message = screenTime.errorMessage ?? "スクリーンタイムが許可されませんでした。" }
                     }
                 }))
-            if focus, screenTime.isAuthorized, !screenTime.isReady {
+                .disabled(screenTime.isAuthorized)
+            if screenTime.isAuthorized, !screenTime.isReady {
                 Text("「今日」の … メニュー →「集中モード」で、使ってよいアプリ(MyStudy をふくむ)を選ぶと動き始めます。").note()
             }
             // 許可の確認と書き出しは、「今日」の画面がする
