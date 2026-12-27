@@ -303,6 +303,29 @@ struct AnkiQueue {
         return out
     }
 
+    /// その種類のカードのうち、今日もう答えて、今日のうちに(次の日の 4:00 までに)また出るもの。
+    /// 時間のデッキの赤い数字。これが残っているあいだは、予定を完了にしない。
+    /// カードが決まっている分では、途中で分けた子カードの、まだ答えていない分もふくむ(それも同じ時間に出すため)
+    func againToday(_ target: AnkiPlanTarget, hidden: Set<UUID> = []) -> [AnkiCard] {
+        let answered = Set(validToday.compactMap(\.cardId))
+        let endOfDay = Date(timeIntervalSince1970: Double(AnkiDay.number(of: now) + 1) * 86400 - 5 * 3600)
+        let isBack = { (card: AnkiCard) in
+            answered.contains(card.id) && (card.state.stage == .learning || card.state.stage == .relearning)
+                && (card.state.dueAt.map { $0 < endOfDay } ?? false)
+        }
+        if let ids = target.cards {
+            let listed = Set(ids)
+            return cards.filter { card in
+                guard isAvailable(card) else { return false }
+                if listed.contains(card.id) { return isBack(card) }
+                guard card.parentCardId.map({ listed.contains($0) }) ?? false else { return false }
+                return isBack(card) || isDueToday(card, answered: answered)
+            }
+        }
+        let deckIds = Set(decks.filter { target.includes(deckNamed: $0.name) }.map(\.id))
+        return cards.filter { deckIds.contains($0.deckId) && !hidden.contains($0.id) && isAvailable($0) && isBack($0) }
+    }
+
     /// カードが決まっている分。書いてある順に出し、戻ったカード(と、途中で分けた子カード)は最後に出す
     private func listedCards(_ ids: [UUID]) -> [AnkiCard] {
         let listed = Set(ids)
