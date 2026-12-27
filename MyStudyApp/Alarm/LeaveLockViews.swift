@@ -153,9 +153,8 @@ struct LeaveLockSettingsSection: View {
             // かかっているあいだに、使ってよいアプリを増やして抜け出せないようにする
             Button("使ってよいアプリを選ぶ(MyStudy)") { Task { await openPicker() } }
                 .disabled(lock.activeWindow != nil)
-                .familyActivityPicker(isPresented: $showsPicker, selection: $lock.selection)
-                .onChange(of: showsPicker) { _, shown in
-                    if !shown { Task { await AlarmCoordinator.shared.reschedule() } }
+                .sheet(isPresented: $showsPicker, onDismiss: { Task { await AlarmCoordinator.shared.reschedule() } }) {
+                    AppPickerSheet(title: "使ってよいアプリ", selection: lock.selection) { lock.selection = $0 }
                 }
             LabeledContent("選んだアプリ", value: "\(lock.selection.applicationTokens.count) 個")
             if lockEnabled && !lock.isReady {

@@ -72,6 +72,31 @@ final class ScreenTimeController {
         selection = next
     }
 
+    /// 使ってよいアプリを選んで「決定」を押したときの答え(決める・確かめる・決められない)
+    func checkSelection(_ new: FamilyActivitySelection) -> AppPickerSheet.Check {
+        let count = new.applicationTokens.count
+        guard hasChosenApps else {
+            guard count > 0 else {
+                return .reject("アプリがまだ選ばれていません。「教育」などのカテゴリの印だけでは反映されないので、カテゴリを開いて、アプリを1つずつ選んでください。")
+            }
+            return .confirm(title: "この\(count)個で決めますか?",
+                            message: "あとから増やすことはできません。MyStudy・Anki・電話などの必要なアプリを選んだか、確かめてください。",
+                            button: "決める")
+        }
+        let next = allowedSelection(from: new)
+        if next.applicationTokens.isEmpty {
+            return .reject("使ってよいアプリを、全部外すことはできません。")
+        }
+        if next == selection {
+            let adds = !new.applicationTokens.isSubset(of: selection.applicationTokens)
+                || !new.webDomainTokens.isSubset(of: selection.webDomainTokens)
+            return adds ? .reject("使ってよいアプリは、あとから増やせません。減らすことだけできます。") : .accept
+        }
+        return .confirm(title: "使ってよいアプリを減らしますか?",
+                        message: "使ってよいアプリは \(next.applicationTokens.count)個になります。減らしたものは、あとから戻せません。MyStudy・Anki・電話などの必要なアプリを外していないか、確かめてください。",
+                        button: "減らす")
+    }
+
     // MARK: - 許可
 
     func requestAuthorization() async {

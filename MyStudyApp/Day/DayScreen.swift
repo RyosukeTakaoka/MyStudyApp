@@ -482,6 +482,16 @@ struct DayScreen: View {
     @ViewBuilder
     private var focusSection: some View {
         LeaveLockSection { leaveSkip = $0 }
+        // 許可したのにアプリを選んでいない端末では、何も止まらない。気づけるように出す
+        if !isGuest, !DeviceKind.isMac, screenTime.isAuthorized, !screenTime.hasChosenApps {
+            Section {
+                Button { showsFocusSettings = true } label: {
+                    Label("この端末では、集中モードがまだ動きません。使ってよいアプリを選んでください", systemImage: "exclamationmark.triangle")
+                        .font(.footnote)
+                        .foregroundStyle(Color.appNow)
+                }
+            }
+        }
         if let until = screenTime.activeUntil {
             Section {
                 Button { showsFocusNow = true } label: {

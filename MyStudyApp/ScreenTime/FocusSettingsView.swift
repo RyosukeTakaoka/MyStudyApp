@@ -7,14 +7,9 @@ struct FocusSettingsView: View {
     /// 今日の予定(いちばん上の帯に、止める時間を出す)
     var items: [PlanItem] = []
     @State private var showsPicker = false
-    /// 使ってよいアプリの、選んでいる途中のもの(減らすときは、確かめてから反映する)
-    @State private var pickedApps = FamilyActivitySelection()
-    @State private var confirmsReduction = false
     /// 常時ブロックのアプリを選ぶ画面
     @State private var showsPermanentPicker = false
-    @State private var permanentSelection = PermanentBlockStore.apps()
     @State private var showsNiconicoPicker = false
-    @State private var niconicoSelection = PermanentBlockStore.niconicoApps()
     /// 1日の使用上限の決まりを足す・直す画面
     @State private var editingLimit: DailyLimitDraft?
     /// 自分で足すサイトの入力欄
@@ -56,11 +51,16 @@ struct FocusSettingsView: View {
 
                 Section {
                     Button(screenTime.hasChosenApps ? "使ってよいアプリを減らす" : "使ってよいアプリを選ぶ") {
-                        pickedApps = screenTime.selection
                         showsPicker = true
                     }
                     .disabled(!screenTime.isAuthorized)
                     LabeledContent("選んだアプリ", value: "\(screenTime.allowedAppCount) 個")
+                    if screenTime.isAuthorized && !screenTime.hasChosenApps {
+                        Label("この端末では、集中モードがまだ動きません。上のボタンでアプリを選んでください(iPhone と iPad は、それぞれで選びます)。",
+                              systemImage: "exclamationmark.triangle")
+                            .font(.footnote)
+                            .foregroundStyle(.appNow)
+                    }
                 } header: {
                     Text("2. 使ってよいアプリ")
                 } footer: {
@@ -128,21 +128,18 @@ struct FocusSettingsView: View {
             }
             .themedList()
             // Apple が用意しているアプリ選択画面(このアプリには、選んだアプリの名前は見えない仕組み)
-            .familyActivityPicker(isPresented: $showsPicker, selection: $pickedApps)
-            // 画面が閉じるのと、選んだものが届くのは、どちらが先になるか決まっていないので、両方で見る
-            .onChange(of: showsPicker) { _, isShown in if !isShown { reviewPickedApps() } }
-            .onChange(of: pickedApps) { _, _ in if !showsPicker { reviewPickedApps() } }
-            .alert("使ってよいアプリを減らしますか?", isPresented: $confirmsReduction) {
-                Button("減らす", role: .destructive) { screenTime.changeSelection(pickedApps) }
-                Button("やめる", role: .cancel) {}
-            } message: {
-                Text("使ってよいアプリは \(reducedSelection.applicationTokens.count)個になります。減らしたものは、あとから戻せません。MyStudy・Anki・電話などの必要なアプリを外していないか、確かめてください。")
+            .sheet(isPresented: $showsPicker) {
+                AppPickerSheet(title: "使ってよいアプリ", selection: screenTime.selection,
+                               check: { screenTime.checkSelection($0) }, onDone: { screenTime.changeSelection($0) })
             }
             // ニコニコ動画のアプリ・サイトを選ぶ画面(1日の使用上限と常時ブロックの、両方のボタンから開く)
-            .familyActivityPicker(isPresented: $showsNiconicoPicker, selection: $niconicoSelection)
-            .onChange(of: niconicoSelection) { _, selection in
-                screenTime.addNiconicoApps(selection)
-                niconicoSelection = PermanentBlockStore.niconicoApps()
+            .sheet(isPresented: $showsNiconicoPicker) {
+                AppPickerSheet(title: "ニコニコ動画", selection: PermanentBlockStore.niconicoApps(),
+                               onDone: { screenTime.addNiconicoApps($0) })
+            }
+            .sheet(isPresented: $showsPermanentPicker) {
+                AppPickerSheet(title: "いつでも止めるアプリ", selection: PermanentBlockStore.apps(),
+                               onDone: { screenTime.addPermanentApps($0) })
             }
             .sheet(item: $editingLimit) { draft in
                 DailyLimitEditorView(draft: draft,
@@ -158,18 +155,6 @@ struct FocusSettingsView: View {
                 }
             }
             .onAppear { screenTime.refresh() }
-        }
-    }
-
-    /// 選び直したものを反映したときの、使ってよいアプリ(増やした分は入らない)
-    private var reducedSelection: FamilyActivitySelection { screenTime.allowedSelection(from: pickedApps) }
-
-    /// アプリを選ぶ画面を閉じたとき。最初の1回はそのまま決まり、そのあとは減らすときだけ確かめる(増やした分は入らない)
-    private func reviewPickedApps() {
-        if !screenTime.hasChosenApps {
-            screenTime.changeSelection(pickedApps)
-        } else if !reducedSelection.applicationTokens.isEmpty, reducedSelection != screenTime.selection {
-            confirmsReduction = true
         }
     }
 
@@ -339,7 +324,6 @@ struct FocusSettingsView: View {
             }
             Button("止めるアプリを足す(YouTube・X・Instagram・TikTok)") { showsPermanentPicker = true }
                 .disabled(!screenTime.isAuthorized)
-                .familyActivityPicker(isPresented: $showsPermanentPicker, selection: $permanentSelection)
             LabeledContent("止めているアプリ", value: "\(screenTime.permanentAppCount) 個")
             niconicoButton
             LabeledContent("1月5日から止めるもの",
@@ -348,10 +332,6 @@ struct FocusSettingsView: View {
             Text("常時ブロック(365日24時間)")
         } footer: {
             Text("集中モードとは別に、いつでも止めます。このアプリの中には外すボタンがありません(アプリは足すことだけできます。選ぶ画面で外しても、外れません)。サイトは Safari などのブラウザで開けなくなります。アプリは Apple の画面で1つずつ選んでください(このアプリには、アプリの名前は見えない仕組みです)。")
-        }
-        .onChange(of: permanentSelection) { _, selection in
-            screenTime.addPermanentApps(selection)
-            permanentSelection = PermanentBlockStore.apps()
         }
     }
 }
