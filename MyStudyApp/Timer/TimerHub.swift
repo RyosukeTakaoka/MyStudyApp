@@ -111,8 +111,8 @@ final class TimerHub {
     /// タイマー中の集中モード: 動いているタイマーが1つでもあればかけ、全部止まったら外す(いつもオン)。
     /// 予定の時間の集中モードは、タイマーを止めても終了時刻まで続く
     func updateFocusForTimers() {
-        // 勉強のタイマーだけを見る(食事などのタイマーでは集中モードにしない)
-        let active = timer.activeTimers.filter { StudyKind.isStudy(subject: $0.subject, title: $0.title) }
+        // 勉強のタイマーだけを見る(食事・学校の授業などのタイマーでは集中モードにしない)
+        let active = timer.activeTimers.filter { StudyKind.usesFocus(subject: $0.subject, title: $0.title) }
         if active.isEmpty {
             screenTime.endForTimer()
         } else if screenTime.isReady {

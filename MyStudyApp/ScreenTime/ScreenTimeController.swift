@@ -50,15 +50,25 @@ final class ScreenTimeController {
         isActive() && flags.windowName.flatMap(FocusPlan.kind(fromName:)) == "manual"
     }
 
-    /// 使ってよいアプリを選び直す。集中モードを外す抜け道にならないように、
-    /// 集中モード中は減らすことだけでき、全部外す(= 集中モードがかからなくなる)ことはできない
+    /// 使ってよいアプリを、もう選んであるか(選んだあとは、減らすことしかできない)
+    var hasChosenApps: Bool { allowedAppCount > 0 }
+
+    /// 選び直したとき、実際に使ってよいアプリになるもの。
+    /// 最初の1回は自由に選べる。選んだあとは、集中モード中でなくても減らすことだけできる
+    /// (12/27 本人の希望。増やせると、さぼれてしまうため)
+    func allowedSelection(from new: FamilyActivitySelection) -> FamilyActivitySelection {
+        guard hasChosenApps else { return new }
+        var next = selection
+        next.applicationTokens.formIntersection(new.applicationTokens)
+        next.webDomainTokens.formIntersection(new.webDomainTokens)
+        return next
+    }
+
+    /// 使ってよいアプリを選び直す(増やした分は入らない)。
+    /// 全部外す(= 集中モードがかからなくなる)ことはできない
     func changeSelection(_ new: FamilyActivitySelection) {
-        var next = new
-        if isActive() {
-            next.applicationTokens.formIntersection(selection.applicationTokens)
-            next.webDomainTokens.formIntersection(selection.webDomainTokens)
-        }
-        guard !next.applicationTokens.isEmpty || selection.applicationTokens.isEmpty else { return }
+        let next = allowedSelection(from: new)
+        guard !next.applicationTokens.isEmpty, next != selection else { return }
         selection = next
     }
 
@@ -260,7 +270,13 @@ final class ScreenTimeController {
         // (終わりまで15分を切ってから始めると1時間になり、次の生活の予定に食いこむため)
         if isActive(now: now), let name = flags.windowName, FocusPlan.kind(fromName: name) == "block",
            let plannedEnd, plannedEnd > now, let end = flags.windowEnd, end >= plannedEnd { return }
-        startWindow(kind: "timer", end: FocusPlan.timerWindowEnd(plannedEnd: plannedEnd, now: now), now: now)
+        // 学校の授業中はかけない。授業の前に始めたときは、授業の始まりで終える
+        guard let end = FocusPlan.timerWindowEnd(plannedEnd: plannedEnd, now: now,
+                                                 classes: FocusClassStore.load(AppGroup.defaults)) else {
+            endForTimer()
+            return
+        }
+        startWindow(kind: "timer", end: end, now: now)
     }
 
     /// タイマーを止めたとき(タイマーでかけた集中モードだけを終える)
@@ -302,7 +318,7 @@ final class ScreenTimeController {
 
         // 前の手動・タイマーの監視は止める(予定ブロックの監視は残す)。
         // 終わりの時刻に、アプリを閉じていても拡張機能が制限を外せるように登録する(どちらも裏の列で)
-        let schedule = Self.schedule(start: now, end: end)
+        let schedule = Self.schedule(start: FocusPlan.registrationStart(end: end, now: now), end: end)
         DeviceActivityQueue.async { center in
             if let stopOld { center.stopMonitoring([DeviceActivityName(stopOld)]) }
             do {
@@ -319,6 +335,7 @@ final class ScreenTimeController {
     /// 予定に合わせて、自動の集中モードを登録しなおす(同期のたびに呼ぶ)。
     /// オン・オフの設定は無く、いつもオン(12/27 本人の希望)
     func rescheduleBlocks(items: [PlanItem]) {
+        FocusClassStore.save(FocusPlan.classTimes(items: items), AppGroup.defaults)
         // 許可や使ってよいアプリの選択がまだなら、何もしない。
         // (起動してすぐは、許可してあっても「まだ」と返ることがあるので、登録ずみのものも消さない)
         guard isReady else { return }
@@ -399,6 +416,7 @@ final class ScreenTimeController {
         flags.beginCoveringBlock(now: now, blocks: kept)
         FocusFlagsStore.save(flags, AppGroup.defaults)
         FocusBlockStore.save(kept, AppGroup.defaults)
+        FocusClassStore.save([], AppGroup.defaults)
         FocusShield.sync()
         // 1日の使用上限: 監視は上の stopMonitoring で止まる。止め方を外し、次の refresh() で登録しなおされるようにする。
         // 決まりそのものは消さない(常時ブロックと同じ考え)
