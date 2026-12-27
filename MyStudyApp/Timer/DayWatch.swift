@@ -21,6 +21,8 @@ struct DayWatch: ViewModifier {
             .fullScreenCover(item: $hub.openTimer) { launch in
                 TimerFocusView(hub: hub, launch: launch)
             }
+            // 予定の終了時刻が来たら、画面の上に知らせる
+            .modifier(PlanEndWatch(store: store))
             // ログアウトしたら、同期を止める
             .onAppear { store.setActive(true) }
             .onDisappear { store.setActive(false) }

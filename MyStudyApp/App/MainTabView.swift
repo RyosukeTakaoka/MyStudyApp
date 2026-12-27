@@ -216,24 +216,26 @@ struct MainTabView: View {
         // 「今日」は Anki の日(4:00 区切り)。夜 0 時をすぎて勉強していても、前の日の予定が進む
         let items = dayStore.savedItems(on: AnkiDay.key(of: now))
         ankiStore.updatePlanProgress(items: items, at: now)
-        for item in items where !item.done && ankiStore.planProgress[item.id]?.isDone == true {
-            completeByAnki(item)
+        var completed = items.filter { !$0.done && ankiStore.planProgress[$0.id]?.isDone == true && completeByAnki($0) }
+        defer {
+            // まとめて終わったら、知らせも1つにまとめる
+            PlanBannerPresenter.shared.show(
+                PlanEndNotice.completed(completed, items: dayStore.savedItems(on: DayKey.today(now: now)), now: now))
         }
         let queue = ankiStore.queue(at: now)
         guard !queue.todayReviews.isEmpty else { return }
         let roots = ankiStore.snapshot.decks.filter { $0.depth == 0 }
         guard !roots.isEmpty, roots.allSatisfy({ queue.counts(for: $0).total == 0 }) else { return }
-        for item in AnkiTimeRecorder.blocksToComplete(items: dayStore.savedItems(on: AnkiDay.key(of: now)), now: now) {
-            completeByAnki(item)
-        }
+        completed += AnkiTimeRecorder.blocksToComplete(items: dayStore.savedItems(on: AnkiDay.key(of: now)), now: now)
+            .filter { completeByAnki($0) }
     }
 
-    /// Anki が終わったので、予定を完了にして、勉強の画面に知らせる(自分でチェックを外した予定はそのまま)
-    private func completeByAnki(_ item: PlanItem) {
-        guard !AnkiTimeRecorder.wasAutoCompleted(item.id) else { return }
+    /// Anki が終わったので、予定を完了にする。完了にしたら true(自分でチェックを外した予定はそのままで false)
+    private func completeByAnki(_ item: PlanItem) -> Bool {
+        guard !AnkiTimeRecorder.wasAutoCompleted(item.id) else { return false }
         AnkiTimeRecorder.markAutoCompleted(item.id)
         dayStore.recordStudy(itemId: item.id, minutes: 0, markDone: true)
-        NotificationCenter.default.post(name: .ankiPlanCompleted, object: nil, userInfo: ["title": item.title])
+        return true
     }
 
     private func updateAlarmLock() {
