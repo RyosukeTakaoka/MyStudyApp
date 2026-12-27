@@ -10,6 +10,13 @@ import Foundation
 //
 // block は、本人が途中で終えることはできません(12/27 本人の希望。勉強中に自分で外せないように)。
 // 予定のチェック・タイマーの一時停止・終了・予定の編集や削除をしても、予定の終了時刻まで続きます。
+//
+// 学校の授業の時間には、block も timer もかけません(12/27 本人の希望)。
+// 勉強の予定やタイマーが授業と重なったら、授業の始まりで終わり、授業のあとに残りがあればまたかかります。
+//
+// 本人がアプリで「生活」「授業」などを足しても、Claude が入れた予定を直しても、制限は外れません(12/27 本人の希望)。
+//   ・授業として除くのは、Claude が入れた授業だけ
+//   ・Claude が入れた予定をアプリで直した・消したときは、直す前の内容(FocusOriginal)で時間を決める
 
 /// いま集中モードがかかっているかの記録。アプリと監視用の拡張機能の両方が読み書きします。
 struct FocusFlags: Codable, Equatable {
@@ -86,6 +93,88 @@ enum FocusBlockStore {
     }
 }
 
+/// Claude が入れた予定の、アプリで直す前の内容(集中モードの時間を決めるのに使う分だけ)
+struct FocusOriginal: Codable, Equatable {
+    let id: UUID
+    let date: String
+    let startTime: String?
+    let endTime: String?
+    let title: String
+    let subject: String
+
+    /// Claude が入れた、時間つきの予定だけ(それ以外は nil)
+    init?(_ item: PlanItem) {
+        guard item.isBlock, item.source == "claude" else { return nil }
+        id = item.id
+        date = item.date
+        startTime = item.startTime
+        endTime = item.endTime
+        title = item.title
+        subject = item.subject
+    }
+
+    /// 集中モードの時間を決めるための予定の形
+    var item: PlanItem {
+        PlanItem(id: id, date: date, kind: "block", startTime: startTime, endTime: endTime,
+                 title: title, subject: subject, sortOrder: 0, source: "claude", done: false)
+    }
+}
+
+/// アプリで直した予定の、直す前の内容を取っておく場所
+enum FocusOriginalStore {
+    /// アプリで直した・消した予定の、直す前の内容
+    private static let editedKey = "focus.originals"
+    /// 前に見たときの、Claude が入れた予定(ほかの端末で直されたことに気づくため)
+    private static let knownKey = "focus.knownPlans"
+
+    static func edited(_ defaults: UserDefaults) -> [FocusOriginal] { load(editedKey, defaults) }
+
+    /// この端末で、Claude が入れた予定を直す直前に呼ぶ
+    static func remember(_ item: PlanItem, _ defaults: UserDefaults) {
+        guard let original = FocusOriginal(item) else { return }
+        var saved = edited(defaults)
+        guard !saved.contains(where: { $0.id == original.id }) else { return }
+        saved.append(original)
+        save(saved, editedKey, defaults)
+    }
+
+    /// 同期のたびに呼ぶ。ほかの端末(Mac など)で直された予定も見つけて足し、過ぎた日の分は消す
+    @discardableResult
+    static func update(items: [PlanItem], today: String, _ defaults: UserDefaults) -> [FocusOriginal] {
+        let saved = FocusPlan.originals(saved: edited(defaults), known: load(knownKey, defaults), items: items, today: today)
+        save(saved, editedKey, defaults)
+        save(items.compactMap(FocusOriginal.init), knownKey, defaults)
+        return saved
+    }
+
+    private static func load(_ key: String, _ defaults: UserDefaults) -> [FocusOriginal] {
+        guard let data = defaults.data(forKey: key) else { return [] }
+        return (try? JSONDecoder().decode([FocusOriginal].self, from: data)) ?? []
+    }
+
+    private static func save(_ originals: [FocusOriginal], _ key: String, _ defaults: UserDefaults) {
+        if let data = try? JSONEncoder().encode(originals) {
+            defaults.set(data, forKey: key)
+        }
+    }
+}
+
+/// 学校の授業の時間の一覧(タイマーを始めたときに、授業に食いこまないように見る)
+enum FocusClassStore {
+    private static let key = "focus.classTimes"
+
+    static func load(_ defaults: UserDefaults) -> [DateInterval] {
+        guard let data = defaults.data(forKey: key) else { return [] }
+        return (try? JSONDecoder().decode([DateInterval].self, from: data)) ?? []
+    }
+
+    static func save(_ classes: [DateInterval], _ defaults: UserDefaults) {
+        if let data = try? JSONEncoder().encode(classes) {
+            defaults.set(data, forKey: key)
+        }
+    }
+}
+
 /// FocusFlags の保存場所(App Group の UserDefaults)
 enum FocusFlagsStore {
     private static let key = "focus.flags"
@@ -144,23 +233,32 @@ enum FocusPlan {
     /// 予定ブロックから、自動で集中モードにする時間帯を作る(予定1つにつき1つ。予定の開始〜終了)。
     ///   ・勉強の予定・終わりの時刻がある・まだ終わっていないブロックだけ(生活・食事・睡眠などでは作らない)
     ///   ・チェックが付いていても作る(チェックで集中モードを外せないように)
+    ///   ・学校の授業の時間は除く(重なったら、授業の前とあとに分ける)。本人がアプリで足した授業では除かない
+    ///   ・アプリで直した・消した予定は、直す前の内容(originals)で作る。
+    ///     ただし Claude があとからその時間に生活などの予定を入れたら、その分は除く
     ///   ・15分未満の予定は、すぐ前が勉強の予定で埋まっているときだけ、始まりを前に広げて15分にする
-    ///     (生活の時間に食いこむときは作らない)
+    ///     (生活や授業の時間に食いこむときは作らない)
     ///   ・近いものから maxBlockWindows 個まで
     static func blockWindows(
         items: [PlanItem],
+        originals: [FocusOriginal] = [],
         now: Date,
         calendar: Calendar = DayKey.gregorian()
     ) -> [Window] {
         // 食事・睡眠・移動などの生活の予定では、集中モードにしない
-        let blocks: [(item: PlanItem, start: Date, end: Date)] = items.compactMap { item in
-            guard item.isBlock, item.isStudy,
-                  let startMinutes = item.startMinutes, let endMinutes = item.endMinutes,
-                  let start = DayKey.date(dayKey: item.date, minutes: startMinutes, calendar: calendar),
-                  let end = DayKey.date(dayKey: item.date, minutes: endMinutes, calendar: calendar),
-                  end > start
-            else { return nil }
-            return (item, start, end)
+        let classes = classTimes(items: items, originals: originals, calendar: calendar)
+        let editedIds = Set(originals.map(\.id))
+        // Claude が入れた、勉強ではない予定(アプリで直した予定の時間を、Claude が空けられるように)
+        let breaks = items.filter { item in
+            item.source == "claude" && !editedIds.contains(item.id)
+                && !StudyKind.usesFocus(subject: item.subject, title: item.title)
+        }.compactMap { time(of: $0, calendar: calendar) }
+        let blocks: [(item: PlanItem, start: Date, end: Date)] = focusItems(items, originals: originals).flatMap { item in
+            guard StudyKind.usesFocus(subject: item.subject, title: item.title),
+                  let time = time(of: item, calendar: calendar)
+            else { return [(item: PlanItem, start: Date, end: Date)]() }
+            let free = editedIds.contains(item.id) ? classes + breaks : classes
+            return removing(free, from: time).map { (item: item, start: $0.start, end: $0.end) }
         }
         let spans = blocks.map { (start: $0.start, end: $0.end) }
         let windows: [Window] = blocks.compactMap { block in
@@ -177,6 +275,56 @@ enum FocusPlan {
         return Array(windows.sorted { $0.start < $1.start }.prefix(maxBlockWindows))
     }
 
+    /// 集中モードの時間を決めるのに使う予定。アプリで直した・消した予定は、直す前の内容に戻す
+    static func focusItems(_ items: [PlanItem], originals: [FocusOriginal]) -> [PlanItem] {
+        let editedIds = Set(originals.map(\.id))
+        return items.filter { !editedIds.contains($0.id) } + originals.map(\.item)
+    }
+
+    /// 直す前の内容の一覧を新しくする。
+    /// known(前に見たときの、Claude が入れた予定)が「アプリで入れた予定」に変わっていたら、ほかの端末で直されたので足す
+    static func originals(saved: [FocusOriginal], known: [FocusOriginal], items: [PlanItem], today: String) -> [FocusOriginal] {
+        let savedIds = Set(saved.map(\.id))
+        let editedIds = Set(items.filter { $0.source != "claude" }.map(\.id))
+        let found = known.filter { editedIds.contains($0.id) && !savedIds.contains($0.id) }
+        return (saved + found).filter { $0.date >= today }
+    }
+
+    /// 時刻の決まった予定の、始まり〜終わり(終わりの時刻が無ければ nil)
+    private static func time(of item: PlanItem, calendar: Calendar) -> DateInterval? {
+        guard item.isBlock,
+              let startMinutes = item.startMinutes, let endMinutes = item.endMinutes,
+              let start = DayKey.date(dayKey: item.date, minutes: startMinutes, calendar: calendar),
+              let end = DayKey.date(dayKey: item.date, minutes: endMinutes, calendar: calendar),
+              end > start
+        else { return nil }
+        return DateInterval(start: start, end: end)
+    }
+
+    /// 学校の授業の時間(始まりの順)。Claude が入れた授業だけ(本人が足した授業で制限を外せないように)
+    static func classTimes(
+        items: [PlanItem],
+        originals: [FocusOriginal] = [],
+        calendar: Calendar = DayKey.gregorian()
+    ) -> [DateInterval] {
+        focusItems(items, originals: originals)
+            .filter { $0.source == "claude" && StudyKind.isClassTime(subject: $0.subject, title: $0.title) }
+            .compactMap { time(of: $0, calendar: calendar) }
+            .sorted { $0.start < $1.start }
+    }
+
+    /// time から others(授業など)の時間を除いた残り(始まりの順)
+    private static func removing(_ others: [DateInterval], from time: DateInterval) -> [DateInterval] {
+        var rest: [DateInterval] = []
+        var start = time.start
+        for other in others.sorted(by: { $0.start < $1.start }) where other.end > start && other.start < time.end {
+            if other.start > start { rest.append(DateInterval(start: start, end: other.start)) }
+            start = other.end
+        }
+        if start < time.end { rest.append(DateInterval(start: start, end: time.end)) }
+        return rest
+    }
+
     /// from〜to が、spans(勉強の予定の時間)ですき間なく埋まっているか
     private static func isCovered(from: Date, to: Date, by spans: [(start: Date, end: Date)]) -> Bool {
         var reached = from
@@ -186,9 +334,14 @@ enum FocusPlan {
         return reached >= to
     }
 
+    /// まだ終わっていない自動の時間帯(これから始まるものも)。前の版の形のものは入れない
+    static func remainingWindows(_ saved: [Window], now: Date) -> [Window] {
+        saved.filter { $0.plannedEnd == nil && kind(fromName: $0.name) == "block" && now < $0.end }
+    }
+
     /// もう始まっている自動の時間帯(まだ終わっていないもの)。前の版の形のものは入れない
     static func startedWindows(_ saved: [Window], now: Date) -> [Window] {
-        saved.filter { $0.plannedEnd == nil && kind(fromName: $0.name) == "block" && $0.canBegin(at: now) }
+        remainingWindows(saved, now: now).filter { $0.canBegin(at: now) }
     }
 
     /// 新しく作った時間帯に、もう始まっている時間帯を足す。
@@ -202,16 +355,25 @@ enum FocusPlan {
 
     /// スクリーンタイムに登録するときの始まり。もう始まっていれば今にする(ただし、終わりまで15分以上になるように)
     static func registrationStart(_ window: Window, now: Date) -> Date {
-        max(window.start, min(now, window.end.addingTimeInterval(-minimumSeconds)))
+        max(window.start, registrationStart(end: window.end, now: now))
+    }
+
+    /// 今から end までの時間帯を登録するときの始まり(授業がすぐ始まるときなど、15分より短ければ前に広げる)
+    static func registrationStart(end: Date, now: Date) -> Date {
+        min(now, end.addingTimeInterval(-minimumSeconds))
     }
 
     /// タイマー中の集中モードの終わりの時刻。
-    /// 予定の終了時刻があればそこまで(短すぎれば1時間)、最長3時間
-    static func timerWindowEnd(plannedEnd: Date?, now: Date) -> Date {
+    /// 予定の終了時刻があればそこまで(短すぎれば1時間)、最長3時間。
+    /// 学校の授業(classes)が始まる時刻には必ず終える。今が授業中なら nil(かけない)
+    static func timerWindowEnd(plannedEnd: Date?, now: Date, classes: [DateInterval] = []) -> Date? {
+        guard !classes.contains(where: { $0.start <= now && now < $0.end }) else { return nil }
         var end = now.addingTimeInterval(60 * 60)
         if let plannedEnd, plannedEnd.timeIntervalSince(now) >= minimumSeconds {
             end = plannedEnd
         }
-        return min(end, now.addingTimeInterval(3 * 60 * 60))
+        end = min(end, now.addingTimeInterval(3 * 60 * 60))
+        let nextClass = classes.map(\.start).filter { $0 > now }.min()
+        return min(end, nextClass ?? end)
     }
 }

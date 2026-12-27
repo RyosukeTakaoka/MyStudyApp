@@ -7,6 +7,9 @@ struct FocusSettingsView: View {
     /// 今日の予定(いちばん上の帯に、止める時間を出す)
     var items: [PlanItem] = []
     @State private var showsPicker = false
+    /// 使ってよいアプリの、選んでいる途中のもの(減らすときは、確かめてから反映する)
+    @State private var pickedApps = FamilyActivitySelection()
+    @State private var confirmsReduction = false
     /// 常時ブロックのアプリを選ぶ画面
     @State private var showsPermanentPicker = false
     @State private var permanentSelection = PermanentBlockStore.apps()
@@ -25,7 +28,7 @@ struct FocusSettingsView: View {
                 Section {
                     VStack(alignment: .leading, spacing: 16) {
                         Text("予定の時間だけ、\nほかのアプリを止めます").headline()
-                        FocusStrip(items: items)
+                        FocusStrip(items: screenTime.focusItems(items))
                         VStack(alignment: .leading, spacing: 12) {
                             VStack(alignment: .leading, spacing: 5) {
                                 ValueRow(title: "予定ブロックの時間", value: "いつもオン", valueColor: .appDone)
@@ -52,13 +55,16 @@ struct FocusSettingsView: View {
                 }
 
                 Section {
-                    Button("使ってよいアプリを選ぶ") { showsPicker = true }
-                        .disabled(!screenTime.isAuthorized || screenTime.isActive())
+                    Button(screenTime.hasChosenApps ? "使ってよいアプリを減らす" : "使ってよいアプリを選ぶ") {
+                        pickedApps = screenTime.selection
+                        showsPicker = true
+                    }
+                    .disabled(!screenTime.isAuthorized)
                     LabeledContent("選んだアプリ", value: "\(screenTime.allowedAppCount) 個")
                 } header: {
                     Text("2. 使ってよいアプリ")
                 } footer: {
-                    Text("必ず「Anki」と、この「MyStudy」アプリを選んでください。MyStudy を選ばないと、集中モード中にこのアプリも開けなくなります。「教育」などのカテゴリごとの選択は反映されないので、アプリを1つずつ選んでください。集中モード中は変えられません(全部外すこともできません)。")
+                    Text("必ず「Anki」と、この「MyStudy」アプリを選んでください。MyStudy を選ばないと、集中モード中にこのアプリも開けなくなります。「教育」などのカテゴリごとの選択は反映されないので、アプリを1つずつ選んでください。一度選んだあとは、減らすことしかできません。あとから増やすことも、全部外すこともできません(集中モード中でないときも同じです)。")
                 }
 
                 Section {
@@ -67,7 +73,7 @@ struct FocusSettingsView: View {
                 } header: {
                     Text("3. いつ集中モードにするか")
                 } footer: {
-                    Text("どちらもいつもオンで、オフにはできません。予定ブロックの時間は、アプリを閉じていても勉強の予定の開始時刻に始まり、終了時刻に外れます。チェックを付けても、一時停止しても、予定を消しても、途中では外れません。生活・食事・睡眠の予定の時間にはかかりません。15分未満の勉強の予定は、すぐ前も勉強の予定のときだけかかります。")
+                    Text("どちらもいつもオンで、オフにはできません。予定ブロックの時間は、アプリを閉じていても勉強の予定の開始時刻に始まり、終了時刻に外れます。チェックを付けても、一時停止しても、予定を消しても、途中では外れません。生活・食事・睡眠の予定と、学校の授業の時間にはかかりません(勉強の予定やタイマーと重なっていても、授業の時間は外れます)。外れるのは Claude が入れた予定だけで、自分で足した授業や生活の予定では外れません。Claude が入れた予定をアプリで直しても、制限は元の時刻のままです。15分未満の勉強の予定は、すぐ前も勉強の予定のときだけかかります。")
                 }
 
                 // 登録してある自動の時間帯(予定の時間になると、自動で集中モードになる)
@@ -122,8 +128,16 @@ struct FocusSettingsView: View {
             }
             .themedList()
             // Apple が用意しているアプリ選択画面(このアプリには、選んだアプリの名前は見えない仕組み)
-            .familyActivityPicker(isPresented: $showsPicker, selection: Binding(
-                get: { screenTime.selection }, set: { screenTime.changeSelection($0) }))
+            .familyActivityPicker(isPresented: $showsPicker, selection: $pickedApps)
+            // 画面が閉じるのと、選んだものが届くのは、どちらが先になるか決まっていないので、両方で見る
+            .onChange(of: showsPicker) { _, isShown in if !isShown { reviewPickedApps() } }
+            .onChange(of: pickedApps) { _, _ in if !showsPicker { reviewPickedApps() } }
+            .alert("使ってよいアプリを減らしますか?", isPresented: $confirmsReduction) {
+                Button("減らす", role: .destructive) { screenTime.changeSelection(pickedApps) }
+                Button("やめる", role: .cancel) {}
+            } message: {
+                Text("使ってよいアプリは \(reducedSelection.applicationTokens.count)個になります。減らしたものは、あとから戻せません。MyStudy・Anki・電話などの必要なアプリを外していないか、確かめてください。")
+            }
             // ニコニコ動画のアプリ・サイトを選ぶ画面(1日の使用上限と常時ブロックの、両方のボタンから開く)
             .familyActivityPicker(isPresented: $showsNiconicoPicker, selection: $niconicoSelection)
             .onChange(of: niconicoSelection) { _, selection in
@@ -144,6 +158,18 @@ struct FocusSettingsView: View {
                 }
             }
             .onAppear { screenTime.refresh() }
+        }
+    }
+
+    /// 選び直したものを反映したときの、使ってよいアプリ(増やした分は入らない)
+    private var reducedSelection: FamilyActivitySelection { screenTime.allowedSelection(from: pickedApps) }
+
+    /// アプリを選ぶ画面を閉じたとき。最初の1回はそのまま決まり、そのあとは減らすときだけ確かめる(増やした分は入らない)
+    private func reviewPickedApps() {
+        if !screenTime.hasChosenApps {
+            screenTime.changeSelection(pickedApps)
+        } else if !reducedSelection.applicationTokens.isEmpty, reducedSelection != screenTime.selection {
+            confirmsReduction = true
         }
     }
 
@@ -335,7 +361,7 @@ struct FocusStrip: View {
     let items: [PlanItem]
 
     var body: some View {
-        let blocks = items.filter { $0.isStudy && PaceMath.planned($0) >= 15 }.compactMap { item in
+        let blocks = items.filter { StudyKind.usesFocus(subject: $0.subject, title: $0.title) && PaceMath.planned($0) >= 15 }.compactMap { item in
             item.startMinutes.map { (id: item.id, start: $0, end: $0 + PaceMath.planned(item), subject: item.displaySubject) }
         }
         let first = min(7 * 60, (blocks.map(\.start).min() ?? 7 * 60) / 60 * 60)

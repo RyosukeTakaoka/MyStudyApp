@@ -31,7 +31,7 @@ struct MyStudyAppApp: App {
             }
             // 勉強のタイマーがもう動いていなければ、タイマーでかけた集中モードを外す
             // (アプリの画面が開いていないときでも外れるように、ここでも行う)
-            let studying = StudyTimer().activeTimers.contains { StudyKind.isStudy(subject: $0.subject, title: $0.title) }
+            let studying = StudyTimer().activeTimers.contains { StudyKind.usesFocus(subject: $0.subject, title: $0.title) }
             let controller = ScreenTimeController()
             if !studying {
                 controller.endForTimer()

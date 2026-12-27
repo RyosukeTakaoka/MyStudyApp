@@ -78,6 +78,19 @@ struct ItemDraft: Equatable {
         return nil
     }
 
+    /// 勉強ではない、始まりと終わりの決まった予定か(生活・授業・睡眠など。集中モードがかからない時間)
+    private var isTimedBreak: Bool {
+        isBlock && hasEnd && !StudyKind.usesFocus(subject: subject, title: trimmedTitle)
+    }
+
+    /// 本人が「生活」「授業」などの時間つきの予定を足して、集中モードから抜けられないようにする(12/27 本人の希望)。
+    /// 足せない・その形に変えられないときの理由(問題なければ nil)。もともとその形の予定は直せる
+    func breakProblem(original: PlanItem?) -> String? {
+        guard isTimedBreak else { return nil }
+        if let original, ItemDraft(item: original).isTimedBreak { return nil }
+        return "勉強ではない時間つきの予定(生活・授業・睡眠など)は、アプリからは入れられません。必要なときは Claude に頼んでください。時刻のない「やること」なら入れられます。"
+    }
+
     /// データベースに入れる形の時刻("16:30:00")
     var startTimeText: String? { isBlock ? Self.timeText(start) : nil }
     var endTimeText: String? { isBlock && hasEnd ? Self.timeText(end) : nil }

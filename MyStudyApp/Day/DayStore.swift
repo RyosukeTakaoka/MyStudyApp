@@ -45,6 +45,8 @@ final class DayStore {
         }
     }
     private var lastPublishedSnapshot: WidgetSnapshot?
+    /// アプリで予定を直す直前に、直す前の内容を渡す(集中モードの時間を元の予定のままにするため)
+    var onWillEditPlan: ((PlanItem) -> Void)?
     /// 見本の画面(サインインしないで見る)のタイマーの記録。本物のときは nil
     var sampleSessions: [StudySession]?
     /// ふりかえりの入力欄の中身(保存前の下書き)
@@ -249,6 +251,7 @@ final class DayStore {
         item.doneAt = current.item.doneAt
         item.actualMinutes = current.item.actualMinutes
         item.actualOverride = current.item.actualOverride
+        onWillEditPlan?(current.item)
         item.source = "app"
         saveEdited(item, needsSync: current.needsSync)
     }
@@ -291,6 +294,7 @@ final class DayStore {
         }
         // 明日やるので、今日答えた Anki をこの予定の枚数に入れない
         if original.ankiTargets != nil { original.ankiTargets = [] }
+        onWillEditPlan?(current.item)
         original.source = "app"
         saveEdited(original, needsSync: current.needsSync)
     }

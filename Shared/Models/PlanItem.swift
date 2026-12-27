@@ -194,6 +194,21 @@ enum StudyKind {
         return isSchoolClass(title) || title.contains("授業")
     }
 
+    /// 集中モード(スクリーンタイム)をかけない、学校の授業の時間か。
+    /// isClass に加えて、「授業(問題演習)」「学校(演習テスト)」のように、かっこの中に勉強の言葉があるものも授業とみなす。
+    /// 「授業の復習」「学校(数学)の問題集」は、自分でやる勉強なので入れない
+    static func isClassTime(subject: String?, title: String) -> Bool {
+        if isClass(subject: subject, title: title) { return true }
+        let t = title.trimmingCharacters(in: .whitespaces)
+        return ["授業(", "授業（", "学校(", "学校（"].contains(where: { t.hasPrefix($0) })
+            && (t.hasSuffix(")") || t.hasSuffix("）"))
+    }
+
+    /// 集中モードをかける勉強か(学校の授業の時間にはかけない。12/27 本人の希望)
+    static func usesFocus(subject: String?, title: String) -> Bool {
+        isStudy(subject: subject, title: title) && !isClassTime(subject: subject, title: title)
+    }
+
     /// 寝ている時間か(夜の睡眠・仮眠)。
     /// 前は睡眠も科目「生活」で記録していたので、科目が「生活」「その他」や空なら題名でも見分ける
     /// (前の日の円グラフでも、睡眠が「生活」とは別に出るように)。
