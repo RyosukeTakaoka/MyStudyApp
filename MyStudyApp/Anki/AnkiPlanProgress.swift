@@ -100,8 +100,3 @@ struct AnkiPlanLine: Equatable {
     var title: String
     var part: AnkiPlanProgress.Part
 }
-
-extension Notification.Name {
-    /// 枚数が終わって、予定を自動で完了にした(userInfo["title"] = 予定の題名)
-    static let ankiPlanCompleted = Notification.Name("ankiPlanCompleted")
-}
