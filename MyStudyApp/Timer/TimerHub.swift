@@ -75,6 +75,10 @@ final class TimerHub {
 
     /// ウィジェットに渡すデータが変わったら、共有フォルダに書き出す
     func watchSnapshot() {
+        // Claude が入れた予定を直しても集中モードの時間は変わらないように、直す前の内容を取っておく
+        if !isGuest {
+            store.onWillEditPlan = { FocusOriginalStore.remember($0, AppGroup.defaults) }
+        }
         store.onSnapshotChanged = { [weak self] snapshot in
             self?.lastWidgetSnapshot = snapshot
             self?.publishWidget(snapshot)
@@ -311,7 +315,7 @@ final class TimerHub {
     /// 予定ブロックの自動の集中モードを登録しなおす
     func rescheduleFocus() {
         guard !isGuest else { return }
-        screenTime.rescheduleBlocks(items: store.upcomingItems(days: 1))
+        screenTime.rescheduleBlocks(upcoming: store.upcomingItems(days: 7))
     }
 
     /// 通知を予約し直すきっかけ(設定・動いているタイマー・チェック・予定の時刻)

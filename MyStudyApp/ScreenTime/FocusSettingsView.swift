@@ -28,7 +28,7 @@ struct FocusSettingsView: View {
                 Section {
                     VStack(alignment: .leading, spacing: 16) {
                         Text("予定の時間だけ、\nほかのアプリを止めます").headline()
-                        FocusStrip(items: items)
+                        FocusStrip(items: screenTime.focusItems(items))
                         VStack(alignment: .leading, spacing: 12) {
                             VStack(alignment: .leading, spacing: 5) {
                                 ValueRow(title: "予定ブロックの時間", value: "いつもオン", valueColor: .appDone)
@@ -73,7 +73,7 @@ struct FocusSettingsView: View {
                 } header: {
                     Text("3. いつ集中モードにするか")
                 } footer: {
-                    Text("どちらもいつもオンで、オフにはできません。予定ブロックの時間は、アプリを閉じていても勉強の予定の開始時刻に始まり、終了時刻に外れます。チェックを付けても、一時停止しても、予定を消しても、途中では外れません。生活・食事・睡眠の予定と、学校の授業の時間にはかかりません(勉強の予定やタイマーと重なっていても、授業の時間は外れます)。15分未満の勉強の予定は、すぐ前も勉強の予定のときだけかかります。")
+                    Text("どちらもいつもオンで、オフにはできません。予定ブロックの時間は、アプリを閉じていても勉強の予定の開始時刻に始まり、終了時刻に外れます。チェックを付けても、一時停止しても、予定を消しても、途中では外れません。生活・食事・睡眠の予定と、学校の授業の時間にはかかりません(勉強の予定やタイマーと重なっていても、授業の時間は外れます)。外れるのは Claude が入れた予定だけで、自分で足した授業や生活の予定では外れません。Claude が入れた予定をアプリで直しても、制限は元の時刻のままです。15分未満の勉強の予定は、すぐ前も勉強の予定のときだけかかります。")
                 }
 
                 // 登録してある自動の時間帯(予定の時間になると、自動で集中モードになる)

@@ -334,14 +334,20 @@ final class ScreenTimeController {
 
     /// 予定に合わせて、自動の集中モードを登録しなおす(同期のたびに呼ぶ)。
     /// オン・オフの設定は無く、いつもオン(12/27 本人の希望)
-    func rescheduleBlocks(items: [PlanItem]) {
-        FocusClassStore.save(FocusPlan.classTimes(items: items), AppGroup.defaults)
+    /// upcoming は今日から先の予定。登録するのは今日と明日の分だけで、そのほかは、直された予定に気づくために見る
+    func rescheduleBlocks(upcoming: [PlanItem]) {
+        let today = DayKey.today(now: Date())
+        let tomorrow = DayKey.adding(1, to: today)
+        let originals = FocusOriginalStore.update(items: upcoming, today: today, AppGroup.defaults)
+            .filter { $0.date <= tomorrow }
+        let items = upcoming.filter { $0.date <= tomorrow }
+        FocusClassStore.save(FocusPlan.classTimes(items: items, originals: originals), AppGroup.defaults)
         // 許可や使ってよいアプリの選択がまだなら、何もしない。
         // (起動してすぐは、許可してあっても「まだ」と返ることがあるので、登録ずみのものも消さない)
         guard isReady else { return }
         let now = Date()
         // もう始まっている時間帯は、予定を消したり直したりしても、元の終了時刻まで残す
-        let windows = FocusPlan.keepingStarted(FocusPlan.blockWindows(items: items, now: now),
+        let windows = FocusPlan.keepingStarted(FocusPlan.blockWindows(items: items, originals: originals, now: now),
                                                saved: FocusBlockStore.load(AppGroup.defaults), now: now)
         let newNames = windows.map(\.name)
 
@@ -397,13 +403,19 @@ final class ScreenTimeController {
         FocusShield.sync()
     }
 
+    /// 画面に出すための予定(アプリで直した予定は、直す前の内容に戻す。制限は元の時刻のままなので)
+    func focusItems(_ items: [PlanItem]) -> [PlanItem] {
+        let dates = Set(items.map(\.date))
+        return FocusPlan.focusItems(items, originals: FocusOriginalStore.edited(AppGroup.defaults).filter { dates.contains($0.date) })
+    }
+
     // MARK: - ログアウト
 
     /// 集中モードを止めて、記録を消す。
-    /// もう始まっている予定の時間の集中モードだけは、終了時刻まで残す(ログアウトが抜け道にならないように)
+    /// 登録してある予定の時間の集中モードだけは、これから始まる分も、終了時刻まで残す(ログアウトが抜け道にならないように)
     static func resetAll() {
         let now = Date()
-        let kept = FocusPlan.startedWindows(FocusBlockStore.load(AppGroup.defaults), now: now)
+        let kept = FocusPlan.remainingWindows(FocusBlockStore.load(AppGroup.defaults), now: now)
         let keptNames = kept.map(\.name)
         // 残すもの以外の監視を止めて、登録した名前の記録を直す(裏の列で。rescheduleBlocks と順番が入れかわらないように、記録もこの列で直す)
         DeviceActivityQueue.async { center in

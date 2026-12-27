@@ -106,7 +106,7 @@ struct ItemEditorSheet: View {
 
                 if let original, original.source == "claude" {
                     Section {
-                        Text("Claude が入れた予定を直すと「自分で入れた予定」になり、Claude が予定を入れ直しても消えなくなります。")
+                        Text("Claude が入れた予定を直すと「自分で入れた予定」になり、Claude が予定を入れ直しても消えなくなります。時刻や科目を直しても、集中モードの時間は元の予定のまま変わりません。")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
@@ -128,7 +128,7 @@ struct ItemEditorSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存") {
-                        if let problem = draft.problem ?? SessionDraft.problem(sessionDrafts) {
+                        if let problem = draft.problem ?? draft.breakProblem(original: original) ?? SessionDraft.problem(sessionDrafts) {
                             errorMessage = problem
                         } else {
                             onSave(draft)
