@@ -188,13 +188,6 @@ struct AnkiStudyView: View {
                 if !streak.isRunning { startStreak() }
             }
         }
-        // 予定の枚数が終わって、自動で完了になったとき
-        .onReceive(NotificationCenter.default.publisher(for: .ankiPlanCompleted)) { note in
-            guard isVisible, let title = note.userInfo?["title"] as? String else { return }
-            UINotificationFeedbackGenerator().notificationOccurred(.success)
-            showToast(Toast(text: "予定が完了: \(title.prefix(18))\(title.count > 18 ? "…" : "")",
-                            systemImage: "checkmark.circle.fill", color: .appGreen))
-        }
         .onReceive(NotificationCenter.default.publisher(for: .ankiAwayReturned)) { note in
             guard isVisible, let away = note.userInfo?["seconds"] as? TimeInterval, away >= 60 else { return }
             showToast(Toast(text: "おかえりなさい(離脱 \(Int(away) / 60)分)", systemImage: "arrow.uturn.backward.circle",

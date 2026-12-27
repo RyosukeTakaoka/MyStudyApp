@@ -43,6 +43,16 @@ struct DebugScreen: View {
         case "month": GuestTabView(auth: auth, session: Self.guest, showsMonth: true) {}
         case "day": GuestTabView(auth: auth, session: Self.guest, tab: .day) {}
         case "plans": GuestTabView(auth: auth, session: Self.guest, tab: .plans) {}
+        case "planbanner":
+            // 予定が終わった知らせ(時間が来た → 完了 の順に出る)
+            GuestTabView(auth: auth, session: Self.guest, tab: .day) {}
+                .onAppear {
+                    PlanBannerPresenter.shared.show(PlanEndNotice(kind: .timeUp, heading: "終わりの時間です(10:00)",
+                                                                  title: "TAC:基準Anki まず価格時点と時点修正の10枚を音読→暗唱",
+                                                                  next: "つぎ 10:00〜 TAC:基準Anki 回答 約30枚"))
+                    PlanBannerPresenter.shared.show(PlanEndNotice(kind: .completed, heading: "予定が完了しました",
+                                                                  title: "TAC:論点Anki ① 30枚", next: "つぎ 11:20〜 昼ごはん"))
+                }
         case "logo": LogoReveal {}
         case "focustimer": TimerFocusView(hub: Self.guest.hub, launch: TimerLaunch(itemId: timer.timers.first?.itemId ?? UUID(),
                                                                                   from: CGRect(x: 16, y: 520, width: 361, height: 50)))
