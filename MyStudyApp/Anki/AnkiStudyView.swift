@@ -13,7 +13,10 @@ import GameController
 // ・キーボード(外づけ)の 1〜4 で答えを選べる(1 もう一度 / 2 難しい / 3 正解 / 4 簡単。Anki と同じ並び)
 struct AnkiStudyView: View {
     let store: AnkiStore
-    let deckId: UUID
+    /// 開いたデッキ(時間のデッキを開いたときは nil)
+    var deckId: UUID? = nil
+    /// 開いた時間のデッキ(= 予定の id)
+    var slotId: UUID? = nil
 
     /// 1 枚にかける時間の目安(答えを打つ時間と、答えを見る時間の合計)。過ぎたら時間の文字を赤くする
     static let timeLimitSeconds = 180
@@ -67,7 +70,10 @@ struct AnkiStudyView: View {
     }
     @Environment(\.scenePhase) private var scenePhase
 
-    private var deck: AnkiDeck? { store.deck(id: deckId) }
+    private var deck: AnkiDeck? { deckId.flatMap { store.deck(id: $0) } }
+    private var slot: AnkiTimeSlot? { slotId.flatMap { store.timeSlot(id: $0) } }
+    /// 円グラフの科目を決めるデッキ。時間のデッキでは、今のカードが入っているデッキ
+    private var recordDeckId: UUID? { deckId ?? card?.deckId }
 
     var body: some View {
         Group {
@@ -151,7 +157,7 @@ struct AnkiStudyView: View {
                  + "\(store.preset(forCard: s.parent).childAgainThreshold) 回続きました。小さいカードに分けて覚えると、"
                  + "覚えたあとでこのカードに戻ってきます。")
         }
-        .navigationTitle(deck?.shortName ?? "Anki")
+        .navigationTitle(slot?.title ?? deck?.shortName ?? "Anki")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -162,16 +168,20 @@ struct AnkiStudyView: View {
         .onAppear {
             if card == nil { loadNext() }
             // 開いているデッキを覚えておく(Anki タブの時間を円グラフに残すとき、科目を決めるのに使う)
-            store.openDeckId = deckId
+            store.openDeckId = recordDeckId
             isVisible = true
             startStreak()
         }
         .onDisappear {
-            if store.openDeckId == deckId { store.openDeckId = nil }
+            if slotId != nil || store.openDeckId == deckId { store.openDeckId = nil }
             isVisible = false
             stopStreak()
         }
-        .onChange(of: card?.id) { _, _ in highlightSelection = nil }
+        .onChange(of: card?.id) { _, _ in
+            highlightSelection = nil
+            // 時間のデッキは、途中で科目が変わることがある(会計 → 民法)
+            if slotId != nil, isVisible, let id = card?.deckId { store.openDeckId = id }
+        }
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .active, let since = backgroundSince {
                 backgroundMs += Int(Date().timeIntervalSince(since) * 1000)
@@ -199,7 +209,9 @@ struct AnkiStudyView: View {
 
     private var countsHeader: some View {
         HStack {
-            if let deck { AnkiCountsView(counts: store.queue().counts(for: deck), current: currentKind) }
+            if let slot {
+                AnkiCountsView(counts: AnkiQueue.counts(of: store.slotCards(slot)), current: currentKind)
+            } else if let deck { AnkiCountsView(counts: store.queue().counts(for: deck), current: currentKind) }
             Spacer()
             if let card { familyLabel(card) }
             if let card, let note = store.note(for: card), note.tags.contains("leech") {
@@ -217,7 +229,11 @@ struct AnkiStudyView: View {
     /// このデッキで進む予定の枚数(「予定: 論点 12/30枚」)。無ければ何も出さない
     @ViewBuilder
     private var planLabel: some View {
-        if let line = store.planLine(forDeck: deckId) {
+        if let slot {
+            Label("予定: \(slot.progressText)", systemImage: "checklist")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+        } else if let deckId, let line = store.planLine(forDeck: deckId) {
             Label("予定: \(line.part.text)", systemImage: "checklist")
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
@@ -628,12 +644,17 @@ struct AnkiStudyView: View {
     }
 
     private var finishedView: some View {
-        let next = deck.flatMap { store.queue().nextLearningDue(in: $0) }
+        let next = slot.map { store.queue().nextLearningDue(inSlot: $0.parts) }
+            ?? deck.flatMap { store.queue().nextLearningDue(in: $0) }
         return ContentUnavailableView {
-            Label("今日はおしまい", systemImage: "checkmark.seal")
+            Label(slotId == nil ? "今日はおしまい" : "この時間の分はおしまい", systemImage: "checkmark.seal")
         } description: {
-            if let next {
+            if slotId != nil, slot == nil {
+                Text("予定が入れ直されました。前の画面にもどって、新しい時間のデッキを開いてください。")
+            } else if let next {
                 Text("学習中のカードが \(next.formatted(date: .omitted, time: .shortened)) にまた出ます。")
+            } else if slotId != nil {
+                Text("この予定のカードは終わりました。お疲れさまでした。")
             } else {
                 Text("このデッキの今日の分は終わりました。お疲れさまでした。")
             }
@@ -641,7 +662,7 @@ struct AnkiStudyView: View {
         // 学習中のカードの時刻が来たら、また出す
         .task(id: finishedCheckTick) {
             try? await Task.sleep(for: .seconds(15))
-            if let deck, store.queue().nextCard(in: deck) != nil {
+            if nextCard() != nil {
                 loadNext()
             } else {
                 finishedCheckTick += 1
@@ -652,8 +673,12 @@ struct AnkiStudyView: View {
     // MARK: 動き
 
     private func loadNext() {
-        guard let deck else { card = nil; return }
-        show(store.queue().nextCard(in: deck))
+        show(nextCard())
+    }
+
+    private func nextCard() -> AnkiCard? {
+        if let slotId { return store.nextSlotCard(slotId: slotId) }
+        return deck.flatMap { store.queue().nextCard(in: $0) }
     }
 
     private func show(_ next: AnkiCard?) {

@@ -69,7 +69,7 @@ struct ItemDraft: Equatable {
         if trimmedTitle.isEmpty { return "題名を入れてください。" }
         let actual = actualText.trimmingCharacters(in: .whitespaces)
         if !actual.isEmpty && actualOverrideValue == nil { return "実績は 0 以上の数(分)で入れてください。" }
-        if ankiTargets.contains(where: { !$0.untilZero && $0.count == nil }) {
+        if ankiTargets.contains(where: { $0.fixed == nil && !$0.untilZero && $0.count == nil }) {
             return "Anki の枚数は 1〜999 で入れてください。"
         }
         if isBlock && hasEnd && DayKey.minutesOfDay(end) <= DayKey.minutesOfDay(start) {
@@ -166,6 +166,8 @@ struct AnkiTargetDraft: Identifiable, Equatable {
     var countText: String
     /// 残りが 0 になるまで
     var untilZero: Bool
+    /// カードが決まっているもの(Claude が入れる)。ここでは直さず、そのまま残す
+    var fixed: AnkiPlanTarget? = nil
 
     /// 枚数(1〜999)。空・読めないときは nil
     var count: Int? {
@@ -180,10 +182,11 @@ struct AnkiTargetDraft: Identifiable, Equatable {
 
     init(target: AnkiPlanTarget) {
         self.init(deck: target.deck ?? "", countText: target.count.map(String.init) ?? "", untilZero: target.count == nil)
+        if target.cards != nil { fixed = target }
     }
 
     var target: AnkiPlanTarget {
-        AnkiPlanTarget(deck: deck.isEmpty ? nil : deck, count: untilZero ? nil : count)
+        fixed ?? AnkiPlanTarget(deck: deck.isEmpty ? nil : deck, count: untilZero ? nil : count)
     }
 }
 
