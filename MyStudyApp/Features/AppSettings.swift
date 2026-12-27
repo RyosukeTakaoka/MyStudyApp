@@ -30,6 +30,17 @@ enum AppSettings {
     /// 自動タイマーをオフに1回だけ切りかえたか(保存名は、集中モードの設定もいっしょに切りかえていたころのまま)
     private static let focusAutoMigrationKey = "settings.migrated.focusAutoInsteadOfAutoTimer"
 
+    /// 開始時刻の通知を1回だけオンにしたか
+    private static let remindersOnMigrationKey = "settings.migrated.remindersOn"
+
+    /// 開始時刻の通知をオンにするのは、この版で最初に開いたときの1回だけ(12/27 本人の希望)。
+    /// まだなら true を返す。そのあと自分でオフにしたら、オフのままにする
+    static func shouldTurnOnRemindersOnce(_ defaults: UserDefaults = .standard) -> Bool {
+        guard !defaults.bool(forKey: remindersOnMigrationKey) else { return false }
+        defaults.set(true, forKey: remindersOnMigrationKey)
+        return true
+    }
+
     /// 自動タイマーは使わない設定へ、1回だけ切りかえる(ユーザーの希望)。
     /// 集中モード(予定の時間・タイマー中)はいつもオンで、設定は無い(12/27 本人の希望)
     static func turnOffAutoTimerOnce(_ defaults: UserDefaults = .standard) {
