@@ -77,7 +77,9 @@ struct DailyLimitEditorView: View {
                     }
                 }
             }
-            .familyActivityPicker(isPresented: $showsPicker, selection: $draft.selection)
+            .sheet(isPresented: $showsPicker) {
+                AppPickerSheet(title: "数えるアプリ・サイト", selection: draft.selection) { draft.selection = $0 }
+            }
             .themedList()
             .navigationTitle(isNew ? "決まりを足す" : "決まりを直す")
             .navigationBarTitleDisplayMode(.inline)
