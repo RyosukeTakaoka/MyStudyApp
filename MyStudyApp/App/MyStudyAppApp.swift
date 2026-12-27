@@ -6,8 +6,8 @@ import UIKit
 @main
 struct MyStudyAppApp: App {
     init() {
-        // 自動タイマーはオフ・予定の時間は自動で集中モード、に1回だけ切りかえる(ユーザーの希望)
-        AppSettings.applyFocusAutoDefaultsOnce()
+        // 自動タイマーをオフに、1回だけ切りかえる(ユーザーの希望)
+        AppSettings.turnOffAutoTimerOnce()
         // 前の版の起動画面(白)が残っていたら消す
         LaunchImageCache.clearOncePerBuild()
 
@@ -33,11 +33,6 @@ struct MyStudyAppApp: App {
             // (アプリの画面が開いていないときでも外れるように、ここでも行う)
             let studying = StudyTimer().activeTimers.contains { StudyKind.isStudy(subject: $0.subject, title: $0.title) }
             let controller = ScreenTimeController()
-            // ウィジェットで勉強のタイマーを一時停止・終了したら、自動の集中モードも終える(押したほうを優先)
-            if event.action != .resume, let session = event.session,
-               StudyKind.isStudy(subject: session.subject, title: session.title) {
-                controller.endAutoByUser()
-            }
             if !studying {
                 controller.endForTimer()
             }

@@ -43,7 +43,6 @@ struct DayScreen: View {
     @State private var showsFocusSettings = false
     /// 出発ロックの「今日は出かけない」の画面
     @State private var leaveSkip: LeaveLockWindow?
-    @AppStorage(AppSettings.focusAutoBlocksKey) private var focusAutoBlocks = true
     /// iPhone のカレンダー連携
     @AppStorage(AppSettings.calendarSyncKey) private var calendarSyncEnabled = false
     /// 表示中の日の、ほかのカレンダーの予定
@@ -118,12 +117,6 @@ struct DayScreen: View {
             .task(id: "\(store.selectedDate)|\(store.lastSyncSucceededAt?.timeIntervalSince1970 ?? 0)") {
                 await loadDaySleeps()
             }
-            .onChange(of: focusAutoBlocks) { _, enabled in
-                // オンにしたのに、スクリーンタイムの許可や使ってよいアプリの選択がまだなら、設定画面を開く
-                if enabled && !screenTime.isReady {
-                    showsFocusSettings = true
-                }
-            }
             .sheet(item: $leaveSkip) { window in
                 LeaveSkipView(sessionId: window.id)
             }
@@ -161,9 +154,7 @@ struct DayScreen: View {
             .sheet(isPresented: $showsDayEnd) { DayEndEditor(dayKey: store.selectedDate) }
             .sheet(isPresented: $showsFocusNow) {
                 FocusNowView(screenTime: screenTime,
-                             item: NowNext.compute(items: store.upcomingItems(days: 0), nowMinutes: DayKey.minutesOfDay(Date())).current) {
-                    screenTime.endNow()
-                }
+                             item: NowNext.compute(items: store.upcomingItems(days: 0), nowMinutes: DayKey.minutesOfDay(Date())).current)
             }
             .sheet(isPresented: $showsSettings) { AppSettingsView(isGuest: isGuest) }
             // 「今日の終わり」のウィジェットの帯に、今日の記録を渡す
@@ -400,16 +391,11 @@ struct DayScreen: View {
             .accessibilityLabel("予定を足す")
 
             Menu {
-                // 自動タイマーは使わないので、メニューには「予定の時間に自動で集中モード」を出す
-                // (自動タイマーの設定はオフのまま残る)
                 Button("設定(終わる時刻・通知・AI)…", systemImage: "gearshape") {
                     showsSettings = true
                 }
                 Menu("画面の明るさ", systemImage: "circle.lefthalf.filled") { AppearancePicker() }
                 Button("月のカレンダー", systemImage: "calendar", action: onOpenMonth)
-                Toggle(isOn: $focusAutoBlocks) {
-                    Label("予定の時間に自動で集中モード", systemImage: "lock.fill")
-                }
                 Toggle(isOn: $remindersEnabled) {
                     Label("開始時刻に通知", systemImage: "bell")
                 }
@@ -674,10 +660,6 @@ struct DayScreen: View {
     private func toggle(_ item: PlanItem) {
         // 睡眠はチェックしない(長押しでタイマーを使って、実際に寝た時間を測る)
         guard !item.isSleep else { return }
-        // 勉強の予定を「完了」にしたら、自動の集中モードを終える(押したほうを優先。次の予定の時間にまた入る)
-        if !item.done && item.isStudy {
-            screenTime.endAutoByUser()
-        }
         // タップしたときに「コツッ」と軽く振動させる
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         store.toggle(item)

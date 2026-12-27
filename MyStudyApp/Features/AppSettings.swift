@@ -14,10 +14,6 @@ enum AppSettings {
     static let liveActivityKey = "settings.liveActivity"
     /// はじめての設定(7つの画面)を終えたか
     static let onboardedKey = "settings.onboarded"
-    /// タイマー中は集中モード(スクリーンタイム)にするか
-    static let focusDuringTimerKey = "settings.focusDuringTimer"
-    /// 予定ブロックの時間は自動で集中モードにするか
-    static let focusAutoBlocksKey = "settings.focusAutoBlocks"
     /// iPhone のカレンダーと連携するか
     static let calendarSyncKey = "settings.calendarSync"
     /// 「ふりかえり」タブの箱に、番号の代わりに曜日(名前)を出すか
@@ -31,15 +27,14 @@ enum AppSettings {
         defaults.object(forKey: idleNudgeMinutesKey) as? Int ?? IdleNudge.defaultMinutes
     }
 
-    /// 「自動タイマーはオフ・予定の時間は自動で集中モード」に1回だけ切りかえたか
+    /// 自動タイマーをオフに1回だけ切りかえたか(保存名は、集中モードの設定もいっしょに切りかえていたころのまま)
     private static let focusAutoMigrationKey = "settings.migrated.focusAutoInsteadOfAutoTimer"
 
-    /// 自動タイマーは使わず、予定の時間に自動で集中モード(スクリーンタイム)にする設定へ、1回だけ切りかえる。
-    /// (ユーザーの希望。切りかえたあとは、メニューや集中モードの設定で自由に戻せる)
-    static func applyFocusAutoDefaultsOnce(_ defaults: UserDefaults = .standard) {
+    /// 自動タイマーは使わない設定へ、1回だけ切りかえる(ユーザーの希望)。
+    /// 集中モード(予定の時間・タイマー中)はいつもオンで、設定は無い(12/27 本人の希望)
+    static func turnOffAutoTimerOnce(_ defaults: UserDefaults = .standard) {
         guard !defaults.bool(forKey: focusAutoMigrationKey) else { return }
         defaults.set(false, forKey: autoTimerKey)
-        defaults.set(true, forKey: focusAutoBlocksKey)
         defaults.set(true, forKey: focusAutoMigrationKey)
     }
 }
