@@ -176,6 +176,8 @@ struct AnkiAnswerDetails: Sendable {
     var msTotal: Int?
     var msBackground: Int?
     var typing = AnkiTypingStats()
+    /// 今回またした「よくある間違い」の、正しい言葉(「もう一度」なら、くせ直しを始める)
+    var habitWords: [String] = []
 }
 
 // 「Anki」タブのデータを持つ場所。
@@ -557,8 +559,15 @@ final class AnkiStore {
     func outcomes(for card: AnkiCard) -> [AnkiOutcome] {
         let q = queue()
         let preset = deck(id: card.deckId).map(q.preset(for:)) ?? .fallback
-        return AnkiScheduler(preset: preset, now: now(), dueCounts: AnkiQueue.dueCounts(cards: snapshot.cards))
+        let date = now()
+        let outcomes = AnkiScheduler(preset: preset, now: date, dueCounts: AnkiQueue.dueCounts(cards: snapshot.cards))
             .outcomes(for: card)
+        return AnkiHabitDrill.adjust(outcomes, card: card, drill: habitDrill(for: card), preset: preset, now: date)
+    }
+
+    /// このカードが「くせ直し」の途中なら、その続き(正しい言葉を見せる番か、見せない番か)
+    func habitDrill(for card: AnkiCard) -> AnkiHabitDrill? {
+        AnkiHabitDrill.current(for: card, validToday: queue().validToday)
     }
 
     /// 「難しい」をすすめる目安(今日の答えの平均時間の 1.5 倍)。オフなら nil
@@ -577,11 +586,17 @@ final class AnkiStore {
     func answer(card: AnkiCard, outcome: AnkiOutcome, details: AnkiAnswerDetails) -> AnkiAnswerEvent? {
         guard let index = snapshot.cards.firstIndex(where: { $0.id == card.id }) else { return nil }
         let before = snapshot.cards[index].state
+        let drill = habitDrill(for: snapshot.cards[index])
         // 子カードのしくみ: もう一度の回数・親の休み・子の状態(サーバーの列が無いあいだは、何もしない)
-        let family: AnkiFamily.Result = supportsChildren
+        var family: AnkiFamily.Result = supportsChildren
             ? AnkiFamily.afterAnswer(card: snapshot.cards[index], state: outcome.state, rating: outcome.rating,
                                      cards: snapshot.cards, preset: preset(forCard: snapshot.cards[index]), now: now())
             : AnkiFamily.Result(state: outcome.state)
+        // 正しい言葉を見て答えた分では、「もう一度」が続いた回数を 0 にもどさない
+        // (なしで何度もまちがえるカードに、「子カードに分けますか?」を出せるように)
+        if drill?.round == .show, outcome.rating > 1 { family.state.againStreak = before.againStreak }
+        let habit = AnkiHabitDrill.next(current: drill, rating: outcome.rating, marked: details.habitWords,
+                                        after: family.state)
         let note = self.note(for: card)
         let date = now()
         let missing = details.keywordResults.filter { !$0.found }.map(\.keyword)
@@ -604,6 +619,7 @@ final class AnkiStore {
             typedChars: details.typing.typedChars, finalChars: details.typedText.count,
             deletedChars: details.typing.deletedChars,
             kind: kind, before: before, after: family.state, device: deviceName, appVersion: appVersion)
+        upload.note = habit?.note
         if !family.changes.isEmpty { upload.family = family.changes }
         if outcome.leech {
             upload.addTags = ["leech"]
@@ -616,7 +632,8 @@ final class AnkiStore {
         applyFamily(family.changes)
         snapshot.todayReviews.append(AnkiTodayReview(
             id: upload.id, cardId: card.id, deckId: card.deckId, kind: kind, rating: outcome.rating,
-            reviewedAt: date, msTotal: details.msTotal, beforeStage: before.stage, undoesReviewId: nil))
+            reviewedAt: date, msTotal: details.msTotal, beforeStage: before.stage, undoesReviewId: nil,
+            note: upload.note))
         pending.append(upload)
         undoStack.insert(upload.id, at: 0)
         save()
@@ -754,7 +771,7 @@ final class AnkiStore {
                     fresh.todayReviews.append(AnkiTodayReview(
                         id: upload.id, cardId: cardId, deckId: upload.deckId, kind: upload.kind, rating: upload.rating,
                         reviewedAt: upload.reviewedAt, msTotal: upload.msTotal, beforeStage: upload.before?.stage,
-                        undoesReviewId: upload.undoesReviewId))
+                        undoesReviewId: upload.undoesReviewId, note: upload.note))
                 }
             }
             while opIndex < pendingOps.count {

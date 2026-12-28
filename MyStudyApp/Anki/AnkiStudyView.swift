@@ -7,6 +7,8 @@ import GameController
 // ・自動判定のボタンは太い枠で目立たせ、ふつうに押せば決まる
 // ・自動判定とちがうボタンは「長押し」で選ぶ(押しまちがいで判定を変えないため)
 // ・キーワードが無いカードは自動判定なし。どのボタンもふつうに押せる
+// ・よくある間違い(紫)をまたして「もう一度」を押すと、くせ直しが始まる(AnkiHabitDrill):
+//   次は問題文の下に正しい言葉を見せて答える → 見て答えられたら、今日のうちに言葉なしでもう 1 回
 // ・上に 1 枚ごとの時間(答えを打つ時間 + 答えを見る時間)を出す。3 分を過ぎたら赤くなるだけで、止めたり鳴らしたりはしない
 // ・そのさらに上に、この画面を続けて開いている時間(連続記録)を出す。自己ベストを超えると金色になる
 //   (ほかの画面へ移る・アプリを閉じる・3 分さわらない で、ゼロに戻る)
@@ -30,6 +32,10 @@ struct AnkiStudyView: View {
     @State private var results: [AnkiKeywordResult] = []
     /// よくある間違いのうち、今回の答えでまたしたもの(紫)
     @State private var mistakeHits: [AnkiMistakes.Hit] = []
+    /// 打たずに答えを見たとき、「また同じ間違いをした」と自分で押したもの
+    @State private var markedMistakes: Set<UUID> = []
+    /// くせ直しの途中なら、その続き(正しい言葉を見せる番・見せない番)
+    @State private var drill: AnkiHabitDrill?
     @State private var usedAI = false
     @State private var autoRating: Int?
     @State private var outcomes: [AnkiOutcome] = []
@@ -84,6 +90,7 @@ struct AnkiStudyView: View {
                         planLabel
                         deckPathLabel(card)
                         AnkiCardHTML(html: note.front)
+                        if let drill { habitBox(drill) }
                         Divider()
                         if phase == .question {
                             questionArea
@@ -350,6 +357,10 @@ struct AnkiStudyView: View {
         if phase == .answer, !mistakeHits.isEmpty {
             mistakeBox
         }
+        if phase == .answer, isUntyped {
+            let possible = possibleMistakes(note: note)
+            if !possible.isEmpty { mistakeChooser(possible) }
+        }
         if !results.isEmpty {
             AnkiFlowLayout(spacing: 6) {
                 ForEach(results) { r in keywordChip(r) }
@@ -549,6 +560,75 @@ struct AnkiStudyView: View {
         .accessibilityElement(children: .combine)
     }
 
+    private var isUntyped: Bool { typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    private func possibleMistakes(note: AnkiNote) -> [AnkiMistake] {
+        guard let card else { return [] }
+        return AnkiMistakes.possible(answer: AnkiHTML.plain(AnkiHTML.splitMemo(note.back).answer),
+                                     mistakes: store.mistakes(for: card))
+    }
+
+    /// 打たずに答えを見たときは、アプリには間違いがわからない。またした間違いを自分で押してもらう
+    private func mistakeChooser(_ mistakes: [AnkiMistake]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("よくある間違い。またしたら押してください", systemImage: "exclamationmark.bubble")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.appPurple)
+            ForEach(mistakes) { mistake in
+                let on = markedMistakes.contains(mistake.id)
+                Button {
+                    markActivity()
+                    if on { markedMistakes.remove(mistake.id) } else { markedMistakes.insert(mistake.id) }
+                } label: {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Image(systemName: on ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(.appPurple)
+                        Text(Self.choiceText(mistake))
+                            .font(.subheadline)
+                            .foregroundStyle(Color.primary)
+                            .multilineTextAlignment(.leading)
+                        Spacer(minLength: 0)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .padding(8)
+        .background(Color.appPurple.opacity(markedMistakes.isEmpty ? 0.06 : 0.12), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private static func choiceText(_ mistake: AnkiMistake) -> String {
+        if mistake.kind == "missing" { return "「\(mistake.text)」が抜けた" }
+        let correct = mistake.correct.map { "→ 正しくは「\($0)」" } ?? ""
+        return "「\(mistake.text)」と答えた\(correct)"
+    }
+
+    /// くせ直し: 問題文の下に出す、正しい言葉(見せない番なら、そのことだけを知らせる)
+    @ViewBuilder
+    private func habitBox(_ drill: AnkiHabitDrill) -> some View {
+        if drill.round == .show {
+            VStack(alignment: .leading, spacing: 6) {
+                Label("くせ直し。この言葉を使って答える", systemImage: "wand.and.stars")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.appPurple)
+                ForEach(drill.words, id: \.self) { word in
+                    Text(word).font(.title3.weight(.bold)).foregroundStyle(.appPurple)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(10)
+            .background(Color.appPurple.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+            .accessibilityElement(children: .combine)
+        } else {
+            Label("くせ直し。今度は正しい言葉なしで答える", systemImage: "eye.slash")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.appPurple)
+        }
+    }
+
     private static func mistakeText(_ hit: AnkiMistakes.Hit) -> String {
         let words = hit.phrases.map { "「\($0)」" }.joined()
         if hit.isMissing { return "\(words)が抜けています" }
@@ -689,6 +769,8 @@ struct AnkiStudyView: View {
         typing = AnkiTypingStats()
         results = []
         mistakeHits = []
+        markedMistakes = []
+        drill = next.flatMap(store.habitDrill(for:))
         usedAI = false
         autoRating = nil
         checkedAt = nil
@@ -746,7 +828,11 @@ struct AnkiStudyView: View {
         details.msTotal = activeMs(until: now)
         details.msBackground = backgroundMs
         details.typing = typing
+        details.habitWords = AnkiHabitDrill.words(
+            for: mistakeHits.map(\.mistake) + store.mistakes(for: card).filter { markedMistakes.contains($0.id) })
         let event = store.answer(card: card, outcome: outcome, details: details)
+        let previousDrill = drill
+        let nextDrill = store.card(id: card.id).flatMap(store.habitDrill(for:))
         loadNext()
         switch event {
         case .suggestChildren(let parentId, let drafts):
@@ -758,7 +844,18 @@ struct AnkiStudyView: View {
             showToast(Toast(text: "子を全部覚えました。元のカードが明日もどります", systemImage: "arrow.uturn.left.circle.fill",
                             color: .appGreen))
         case nil:
-            break
+            showHabitToast(from: previousDrill, to: nextDrill, rating: outcome.rating)
+        }
+    }
+
+    /// くせ直しが進んだことを知らせる
+    private func showHabitToast(from previous: AnkiHabitDrill?, to next: AnkiHabitDrill?, rating: Int) {
+        if next?.round == .show, rating == 1 {
+            showToast(Toast(text: "くせ直し: 次は正しい言葉を見て答えます", systemImage: "wand.and.stars", color: .appPurple))
+        } else if next?.round == .hidden, previous?.round == .show {
+            showToast(Toast(text: "くせ直し: 今日もう1回、言葉なしで出ます", systemImage: "eye.slash", color: .appPurple))
+        } else if previous?.round == .hidden, next == nil {
+            showToast(Toast(text: "くせ直し: 正しい言葉なしで言えました", systemImage: "checkmark.seal.fill", color: .appGreen))
         }
     }
 

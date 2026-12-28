@@ -23,6 +23,37 @@ struct DebugScreen: View {
         try? JSONEncoder().encode(cache).write(to: url)
         return AnkiStore(fileURL: url)
     }()
+    /// くせ直しの見本(-habit.case show = 正しい言葉を見せる番 / hidden = 見せない番 / 無し = ふつうのカード)
+    private static let sampleHabit: (store: AnkiStore, deckId: UUID) = {
+        let deck = AnkiDeck(id: UUID(), name: "会計::02_一般原則", presetId: nil, newLimit: nil, reviewLimit: nil)
+        let note = AnkiNote(id: UUID(), noteType: "Basic", fields: [
+            "Front": "保守主義の原則とは?",
+            "Back": "企業の財政に不利な影響を及ぼす可能性がある場合には、これに備えて適当に健全な会計処理をしなければならない。",
+        ], tags: [])
+        let round = UserDefaults.standard.string(forKey: "habit.case").flatMap(AnkiHabitDrill.Round.init(rawValue:))
+        var state = AnkiCardState(stage: round == nil ? .new : .relearning)
+        if round != nil { state.dueAt = Date() }
+        let card = AnkiCard(id: UUID(), noteId: note.id, deckId: deck.id, state: state)
+        var cache = AnkiCache()
+        cache.snapshot.decks = [deck]
+        cache.snapshot.notes = [note]
+        cache.snapshot.cards = [card]
+        cache.snapshot.mistakes = [
+            AnkiMistake(id: UUID(), cardId: card.id, kind: "wrong", text: "不利益な影響", aliases: [], correct: "不利な影響",
+                        note: nil, sortOrder: 10),
+            AnkiMistake(id: UUID(), cardId: card.id, kind: "missing", text: "これに備えて", aliases: [], correct: nil,
+                        note: nil, sortOrder: 20),
+        ]
+        if let round {
+            cache.snapshot.todayReviews = [AnkiTodayReview(
+                id: UUID(), cardId: card.id, deckId: deck.id, kind: "review", rating: 1, reviewedAt: Date(), msTotal: nil,
+                beforeStage: .review, undoesReviewId: nil,
+                note: AnkiHabitDrill(round: round, words: ["不利な影響", "これに備えて"]).note)]
+        }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("anki-habit-sample.json")
+        try? JSONEncoder().encode(cache).write(to: url)
+        return (AnkiStore(fileURL: url), deck.id)
+    }()
     private var store: DayStore { Self.guest.dayStore }
     private var timer: StudyTimer { Self.guest.timer }
     private var nap: NapAlarm { Self.guest.nap }
@@ -70,6 +101,8 @@ struct DebugScreen: View {
             .themedList()
             .modifier(DayTimelineLoader(dayKey: store.today, sampleSessions: store.sampleSessions, timeline: $timeline, isLoading: $isLoading))
         case "ankidecks": AnkiDecksScreen(store: Self.sampleAnki)
+        case "ankihabit":
+            NavigationStack { AnkiStudyView(store: Self.sampleHabit.store, deckId: Self.sampleHabit.deckId) }
         case "settings": AppSettingsView()
         case "connector": NavigationStack { ConnectorSettingsView() }
         case "focus": FocusSettingsView(screenTime: ScreenTimeController(), items: store.items)

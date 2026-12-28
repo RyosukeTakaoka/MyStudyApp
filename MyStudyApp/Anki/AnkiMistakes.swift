@@ -65,6 +65,17 @@ enum AnkiMistakes {
         }
     }
 
+    /// このカードの答えで起こりうる「よくある間違い」(打たずに答えを見たとき、自分で選ぶため)。
+    /// 答えに無い「抜ける言葉」はのぞく(親カードの分を子カードで見るとき用)
+    static func possible(answer: String, mistakes: [AnkiMistake]) -> [AnkiMistake] {
+        let answerNorm = AnkiJudge.normalize(answer)
+        return mistakes.filter { mistake in
+            guard mistake.kind == "missing" else { return mistake.kind == "wrong" }
+            let n = AnkiJudge.normalize(mistake.text)
+            return !n.isEmpty && answerNorm.contains(n)
+        }
+    }
+
     /// 打った答えの色分けに、紫(.mistake)を重ねる
     static func mark(_ segments: [AnkiDiff.Segment], phrases: [String]) -> [AnkiDiff.Segment] {
         let units = segments.flatMap { s in AnkiDiff.units(s.text).map { (unit: $0, kind: s.kind) } }
