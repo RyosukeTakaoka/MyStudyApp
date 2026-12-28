@@ -12,7 +12,7 @@ extension RemoteAPI: AnkiAPI {
         async let keywords: [AnkiKeyword] = fetchAllRows("anki_card_keywords")
         async let today: [AnkiTodayReview] = supabase
             .from("anki_reviews")
-            .select("id, card_id, deck_id, kind, rating, reviewed_at, ms_total, undoes_review_id, before_stage:before->>stage")
+            .select("id, card_id, deck_id, kind, rating, reviewed_at, ms_total, undoes_review_id, note, before_stage:before->>stage")
             .eq("anki_day", value: todayKey)
             .execute()
             .value

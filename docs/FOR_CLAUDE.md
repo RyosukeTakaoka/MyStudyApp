@@ -1108,6 +1108,36 @@ group by 1, 2, 3 having count(*) >= 2 order by count(*) desc limit 20;
 - カードの裏を直したら、よくある間違いも見直す。もうしなくなった間違いは、`anki_mistake_report` を見て外す
 - 親カードに入れた分は子カードでも、子カードに入れた分は親カードでも使われる(二重に入れなくてよい)
 
+### くせ直し(よくある間違いをまたしたカードを、その日のうちに直す。12/28 から)
+
+よくある間違いを入れておくと、アプリが次の順で出します。Claude が日付を動かしたり、カードを足したりする必要はありません。
+
+1. よくある間違いをまたして「もう一度」→ 次は、問題文の下に**正しい言葉だけ**を見せて答える(まちがいの言葉は見せない)
+2. 見て答えられたら、「正解」でもその日は終わらず、約10分後に**正しい言葉なし**でもう1回
+3. なしで「正解」なら終わり。まちがえたら 1 にもどる
+
+- 打って答えたときは、アプリが間違いを見つける。**打たずに答えを見たときは、ユーザーが「またした間違い」を押す**
+- `wrong` は `correct` が無いと見せる言葉が無く、くせ直しが始まらない。**`correct` は必ず入れる**
+- 見て答えた分では、覚えぐあい(FSRS)は変わらない。日がかわったら(4:00)終わりで、次の日は正しい言葉を見せずに出る
+- 記録は `anki_reviews.note` に入る。`{"habit":"show","words":["不利な影響"]}` は「次は見せる番」、`hidden` は「次は見せない番」、`done` は「なしで言えた」
+
+```sql
+-- くせ直しをしたカードと、その日の回数・なしで言えたか・次の日の最初の答え(1 もう一度 / 2 難しい / 3 正解 / 4 簡単)
+with v as (
+  select r.* from anki_reviews r
+  where r.user_id = 'ユーザーのid' and r.rating > 0 and r.kind <> 'undo'
+    and not exists (select 1 from anki_reviews u where u.undoes_review_id = r.id)
+), h as (
+  select card_id, anki_day, count(*) as answers, bool_or(note like '{"habit":"done"%') as done
+  from v where note like '{"habit"%' group by 1, 2
+)
+select h.*, anki_plain(n.fields->>'Front') as front,
+       (select v.rating from v where v.card_id = h.card_id and v.anki_day = h.anki_day + 1
+        order by v.reviewed_at limit 1) as next_day
+from h join anki_cards c on c.id = h.card_id join anki_notes n on n.id = c.note_id
+order by h.anki_day desc;
+```
+
 ### キーワードの決め方
 
 - キーワードは「これが書けていれば覚えている」と言える言葉にする(長い文の丸ごとはさける)。1 枚に 2〜5 個くらい

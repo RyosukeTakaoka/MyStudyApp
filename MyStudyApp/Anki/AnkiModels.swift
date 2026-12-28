@@ -365,9 +365,11 @@ struct AnkiTodayReview: Codable, Equatable, Identifiable, Sendable {
     var msTotal: Int?
     var beforeStage: AnkiStage?
     var undoesReviewId: UUID?
+    /// 記録のメモ。「くせ直し」の続き(AnkiHabitDrill)が入っていることがある
+    var note: String? = nil
 
     enum CodingKeys: String, CodingKey {
-        case id, kind, rating
+        case id, kind, rating, note
         case cardId = "card_id"
         case deckId = "deck_id"
         case reviewedAt = "reviewed_at"
