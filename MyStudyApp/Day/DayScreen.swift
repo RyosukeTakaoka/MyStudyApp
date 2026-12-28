@@ -58,6 +58,9 @@ struct DayScreen: View {
     private let planStore: PlanBoardStore
     /// Anki(予定の行に、答えた枚数を出す・予定にデッキを選ぶ)
     private let ankiStore: AnkiStore
+    /// 「Claude に送る」(見本の画面では nil)
+    private let inbox: ClaudeInboxStore?
+    @State private var showsInbox = false
     @State private var showsNap = false
     /// アラーム(朝起きる・TAC)の設定
     @State private var showsAlarm = false
@@ -69,7 +72,7 @@ struct DayScreen: View {
     @State private var dayTimeline = DayTimeline.empty
     @State private var isTimelineLoading = true
     /// store: 予定のデータ。Anki タブからも記録を足す(円グラフ・完了のチェック)ので、外(MainTabView)で作って渡す
-    init(auth: AuthStore, hub: TimerHub, planStore: PlanBoardStore, ankiStore: AnkiStore,
+    init(auth: AuthStore, hub: TimerHub, planStore: PlanBoardStore, ankiStore: AnkiStore, inbox: ClaudeInboxStore? = nil,
          onOpenMonth: @escaping () -> Void, onOpenReview: @escaping () -> Void) {
         self.hub = hub
         self.isGuest = hub.isGuest
@@ -78,6 +81,7 @@ struct DayScreen: View {
         self.auth = auth
         self.planStore = planStore
         self.ankiStore = ankiStore
+        self.inbox = inbox
         // @State の最初の値を、引数を使って作る書き方
         _store = State(initialValue: hub.store)
     }
@@ -125,6 +129,11 @@ struct DayScreen: View {
             }
             .sheet(isPresented: $showsAlarm) {
                 AlarmSettingsView()
+            }
+            .sheet(isPresented: $showsInbox) {
+                if let inbox {
+                    ClaudeSendView(inbox: inbox, items: store.savedItems(on: store.today), focusUntil: screenTime.activeUntil)
+                }
             }
             .sheet(isPresented: $showsIdleNudge) {
                 IdleNudgeSettingsView()
@@ -206,6 +215,7 @@ struct DayScreen: View {
                             NapStatusRows(nap: nap)
                             syncStatusSection
                             focusSection
+                            inboxSection
                             timerSection
                             nowNextSection
                             itemSections
@@ -233,6 +243,7 @@ struct DayScreen: View {
                     NapStatusRows(nap: nap)
                     syncStatusSection
                     focusSection
+                    inboxSection
                     timerSection
                     nowNextSection
                     itemSections
@@ -507,6 +518,14 @@ struct DayScreen: View {
                     }
                 }
             }
+        }
+    }
+
+    /// 「Claude に送る」の入り口(使える人の、今日の画面だけ)
+    @ViewBuilder
+    private var inboxSection: some View {
+        if let inbox, inbox.isAvailable, store.isToday {
+            ClaudeInboxRow(inbox: inbox) { showsInbox = true }
         }
     }
 

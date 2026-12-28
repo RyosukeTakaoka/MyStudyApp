@@ -67,6 +67,7 @@ struct RootView: View {
                         SessionQueue.clearSaved()
                         PauseReasonQueue.clearSaved()
                         NotesStore.clearSaved()
+                        ClaudeInboxStore.clearSaved()
                         AnkiStore.clearSaved()
                         ItemEditQueue.clearSaved()
                         SessionEditQueue.clearSaved()

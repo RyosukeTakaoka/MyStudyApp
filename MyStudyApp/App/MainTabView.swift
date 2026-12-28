@@ -19,6 +19,8 @@ struct MainTabView: View {
     @State private var appIsActive = true
     /// 週・月の計画。タブを開いていなくても読みこんで、「今週の計画」ウィジェットを新しく保つ
     @State private var planStore = PlanBoardStore()
+    /// 「Claude に送る」(制限中でも、文と写真を送れる)
+    @State private var inbox: ClaudeInboxStore
     /// 答練の成績
     @State private var examStore = ExamStore()
     /// Anki(カードと答えの記録)
@@ -42,12 +44,13 @@ struct MainTabView: View {
         self.userId = userId
         let store = DayStore(userId: userId, local: SwiftDataStore.shared)
         _dayStore = State(initialValue: store)
+        _inbox = State(initialValue: ClaudeInboxStore(userId: userId))
         _hub = State(initialValue: TimerHub(store: store, timer: StudyTimer(), nap: NapAlarm(), userId: userId))
     }
 
     var body: some View {
         TabView(selection: $tab) {
-            DayScreen(auth: auth, hub: hub, planStore: planStore, ankiStore: ankiStore,
+            DayScreen(auth: auth, hub: hub, planStore: planStore, ankiStore: ankiStore, inbox: inbox,
                       onOpenMonth: openMonth, onOpenReview: { tab = .plans })
                 .appTab(.day)
             CalendarTab(hub: hub, planStore: planStore, ankiStore: ankiStore, isActive: tab == .calendar, showsMonth: $showsMonth)
@@ -134,6 +137,16 @@ struct MainTabView: View {
         }
         // その日はじめて開いたら、前の日のまとめを出す
         .modifier(MorningSummarySheet(store: dayStore, timer: hub.timer, isPresented: $showsMorning) { tab = .plans })
+        // Claude からの返事を待っているあいだは、10秒ごとに読み直す(アプリが前に出ているあいだだけ)
+        .task(id: scenePhase) {
+            guard scenePhase == .active else { return }
+            inbox.onReplied = showReplies
+            await inbox.refresh()
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(10))
+                if !Task.isCancelled, inbox.isWaiting() { await inbox.refresh() }
+            }
+        }
         // 「今週の予定と実際」のウィジェットに、今週の分を渡す
         .task(id: "\(dayStore.lastSyncSucceededAt?.timeIntervalSince1970 ?? 0)|\(dayStore.today)") {
             guard dayStore.lastSyncSucceededAt != nil else { return }
@@ -151,6 +164,14 @@ struct MainTabView: View {
                 alarmLock = nil
             }
         }
+    }
+
+    /// Claude から返事が届いたことを知らせて、動いた予定を読み直す(通知・集中モードも、新しい予定に合う)
+    private func showReplies(_ replied: [ClaudeMessage]) {
+        guard let first = replied.first else { return }
+        PlanBannerPresenter.shared.show(PlanNotice(kind: .completed, heading: "Claude から返事が届きました",
+                                                   title: first.reply ?? "", detail: nil))
+        if replied.contains(where: { $0.moves?.isEmpty == false }) { dayStore.requestSync() }
     }
 
     private func openMonth() {
