@@ -2,3 +2,7 @@
 # 鍵は URL の中にあり、関数が自分で確かめるので、Supabase のログインの確認(JWT)は使わない
 [functions.mystudy-mcp]
 verify_jwt = false
+
+# 「Claude に送る」の合図係。だれが送ったかは、関数が自分で確かめる(auth/v1/user に聞く)
+[functions.claude-message]
+verify_jwt = false

@@ -13,6 +13,9 @@
 	<!-- カレンダーを使う理由(許可を求める画面に表示される) -->
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>勉強の予定を「MyStudy」カレンダーに書き出し、学校などの予定をアプリに表示するために使います。</string>
+	<!-- カメラを使う理由(「Claude に送る」で答案を撮る) -->
+	<key>NSCameraUsageDescription</key>
+	<string>「Claude に送る」で、答案やノートを撮って送るために使います。</string>
 	<!-- アラーム(朝起きる・TAC に行く)を使う理由 -->
 	<key>NSAlarmKitUsageDescription</key>
 	<string>予定の「起きる」「家を出る」時刻に、マナーモードでも鳴るアラームを鳴らすために使います。</string>

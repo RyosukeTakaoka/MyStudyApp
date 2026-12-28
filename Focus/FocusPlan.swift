@@ -11,6 +11,11 @@ import Foundation
 // block は、本人が途中で終えることはできません(12/27 本人の希望。勉強中に自分で外せないように)。
 // 予定のチェック・タイマーの一時停止・終了・予定の編集や削除をしても、予定の終了時刻まで続きます。
 //
+// Claude が予定を変えたときは、勉強の予定が始まったあとでも、新しい予定に合わせます(12/28 本人の希望。keepingStarted)。
+//   例: 答練が早く終わったので、Claude が終わりを早めて次の予定を前に詰めた → 制限も新しい終わりの時刻で外れる
+//       Claude が、勉強の予定の時間に休憩を入れた → その時間は外れる
+// iPhone に届くのは、アプリを開いて同期したときです(閉じたままだと、前の時刻のまま)。
+//
 // 学校の授業の時間には、block も timer もかけません(12/27 本人の希望)。
 // 勉強の予定やタイマーが授業と重なったら、授業の始まりで終わり、授業のあとに残りがあればまたかかります。
 //
@@ -91,6 +96,21 @@ enum FocusBlockStore {
             defaults.set(data, forKey: key)
         }
     }
+
+    // 時間帯を登録したときの、Claude が入れた予定の id。
+    // 始まった予定が一覧から消えたとき、Claude が入れ直したのか(新しい id の予定がある)、本人が消したのかを見分ける
+    private static let planIdsKey = "focus.blockPlanIds"
+
+    /// まだ保存していなければ nil
+    static func loadPlanIds(_ defaults: UserDefaults) -> Set<UUID>? {
+        defaults.stringArray(forKey: planIdsKey).map { Set($0.compactMap(UUID.init(uuidString:))) }
+    }
+
+    static func savePlanIds(_ items: [PlanItem], _ defaults: UserDefaults) {
+        defaults.set(items.filter { $0.isBlock && $0.source == "claude" }.map(\.id.uuidString), forKey: planIdsKey)
+    }
+
+    static func forgetPlanIds(_ defaults: UserDefaults) { defaults.removeObject(forKey: planIdsKey) }
 }
 
 /// Claude が入れた予定の、アプリで直す前の内容(集中モードの時間を決めるのに使う分だけ)
@@ -234,8 +254,9 @@ enum FocusPlan {
     ///   ・勉強の予定・終わりの時刻がある・まだ終わっていないブロックだけ(生活・食事・睡眠などでは作らない)
     ///   ・チェックが付いていても作る(チェックで集中モードを外せないように)
     ///   ・学校の授業の時間は除く(重なったら、授業の前とあとに分ける)。本人がアプリで足した授業では除かない
-    ///   ・アプリで直した・消した予定は、直す前の内容(originals)で作る。
-    ///     ただし Claude があとからその時間に生活などの予定を入れたら、その分は除く
+    ///   ・アプリで直した・消した予定は、直す前の内容(originals)で作る
+    ///   ・Claude が入れた勉強の予定に、Claude が入れた生活などの予定が重なったら、その時間は除く。
+    ///     (本人が足した勉強の予定からは、授業の時間だけを除く)
     ///   ・15分未満の予定は、すぐ前が勉強の予定で埋まっているときだけ、始まりを前に広げて15分にする
     ///     (生活や授業の時間に食いこむときは作らない)
     ///   ・近いものから maxBlockWindows 個まで
@@ -246,18 +267,17 @@ enum FocusPlan {
         calendar: Calendar = DayKey.gregorian()
     ) -> [Window] {
         // 食事・睡眠・移動などの生活の予定では、集中モードにしない
+        let planned = focusItems(items, originals: originals)
         let classes = classTimes(items: items, originals: originals, calendar: calendar)
-        let editedIds = Set(originals.map(\.id))
-        // Claude が入れた、勉強ではない予定(アプリで直した予定の時間を、Claude が空けられるように)
-        let breaks = items.filter { item in
-            item.source == "claude" && !editedIds.contains(item.id)
-                && !StudyKind.usesFocus(subject: item.subject, title: item.title)
+        // Claude が入れた、勉強ではない予定(授業もふくむ)
+        let breaks = planned.filter { item in
+            item.source == "claude" && !StudyKind.usesFocus(subject: item.subject, title: item.title)
         }.compactMap { time(of: $0, calendar: calendar) }
-        let blocks: [(item: PlanItem, start: Date, end: Date)] = focusItems(items, originals: originals).flatMap { item in
+        let blocks: [(item: PlanItem, start: Date, end: Date)] = planned.flatMap { item in
             guard StudyKind.usesFocus(subject: item.subject, title: item.title),
                   let time = time(of: item, calendar: calendar)
             else { return [(item: PlanItem, start: Date, end: Date)]() }
-            let free = editedIds.contains(item.id) ? classes + breaks : classes
+            let free = item.source == "claude" ? breaks : classes
             return removing(free, from: time).map { (item: item, start: $0.start, end: $0.end) }
         }
         let spans = blocks.map { (start: $0.start, end: $0.end) }
@@ -269,7 +289,7 @@ enum FocusPlan {
                 guard isCovered(from: start, to: block.start, by: spans) else { return nil }
             }
             // 開始時刻も名前に入れる(予定の開始だけを直したときも、登録しなおされるように)
-            let id = "\(block.item.id.uuidString.prefix(8))-\(Int(block.start.timeIntervalSince1970))"
+            let id = "\(idPrefix(block.item.id))-\(Int(block.start.timeIntervalSince1970))"
             return Window(name: name(kind: "block", end: block.end, id: id), start: start, end: block.end)
         }
         return Array(windows.sorted { $0.start < $1.start }.prefix(maxBlockWindows))
@@ -344,10 +364,40 @@ enum FocusPlan {
         remainingWindows(saved, now: now).filter { $0.canBegin(at: now) }
     }
 
-    /// 新しく作った時間帯に、もう始まっている時間帯を足す。
-    /// 始まったあとに予定を消したり、時刻や科目を変えたりしても、元の終了時刻までは続けるため
-    static func keepingStarted(_ windows: [Window], saved: [Window], now: Date) -> [Window] {
-        let started = startedWindows(saved, now: now)
+    /// 名前に入れる、予定の id のはじめの8文字
+    private static func idPrefix(_ id: UUID) -> String { String(id.uuidString.prefix(8)) }
+
+    /// 自動の時間帯の名前が、どの予定から作ったものか(予定の id のはじめの8文字)
+    private static func itemPrefix(fromName name: String) -> String? {
+        name.split(separator: ".").dropFirst(3).first?.split(separator: "-").first.map(String.init)
+    }
+
+    /// 新しく作った時間帯(windows)に、もう始まっている時間帯(saved)のうち、残すものを足す。
+    ///   ・本人が変えたとき → 残す(消しても直しても、元の終了時刻まで続ける)
+    ///   ・Claude が変えたとき → 残さない(新しい予定に合わせる)
+    /// 見分け方(アプリで直すと、必ず source が "app" になり、直す前の内容が originals に残る):
+    ///   ・予定が今も Claude のもの、または直す前の内容が残っているもの → windows がもう Claude の予定どおりなので、残さない
+    ///   ・本人が足した予定・元がわからない予定 → 残す
+    ///   ・予定が一覧に無い → 同じ日に Claude の新しい予定が増えていれば、Claude の入れ直し。増えていなければ本人が消したとみて残す
+    /// planIds は、saved を登録したときの Claude の予定の id(わからなければ nil。消えた予定は残す)
+    static func keepingStarted(
+        _ windows: [Window],
+        saved: [Window],
+        items: [PlanItem],
+        originals: [FocusOriginal],
+        planIds: Set<UUID>?,
+        now: Date
+    ) -> [Window] {
+        let editedPrefixes = Set(originals.map { idPrefix($0.id) })
+        let sources = Dictionary(items.map { (idPrefix($0.id), $0.source) }, uniquingKeysWith: { first, _ in first })
+        let started = startedWindows(saved, now: now).filter { window in
+            guard let prefix = itemPrefix(fromName: window.name) else { return true }
+            if editedPrefixes.contains(prefix) { return false }
+            if let source = sources[prefix] { return source != "claude" }
+            guard let planIds else { return true }
+            let day = DayKey.today(now: window.start)
+            return !items.contains { $0.isBlock && $0.source == "claude" && $0.date == day && !planIds.contains($0.id) }
+        }
         let names = Set(started.map(\.name))
         let rest = windows.filter { !names.contains($0.name) }
         return Array((started + rest).prefix(maxBlockWindows)).sorted { $0.start < $1.start }
