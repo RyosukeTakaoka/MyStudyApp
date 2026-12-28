@@ -9,6 +9,8 @@ import GameController
 // ・キーワードが無いカードは自動判定なし。どのボタンもふつうに押せる
 // ・よくある間違い(紫)をまたして「もう一度」を押すと、くせ直しが始まる(AnkiHabitDrill):
 //   次は問題文の下に正しい言葉を見せて答える → 見て答えられたら、今日のうちに言葉なしでもう 1 回
+// ・問題文の右上の「問題文を直す」で、カードの表をその場で直せる(AnkiFrontEditorView)
+// ・答えの下の「まちがいを登録」で、自分のまちがいと正しい言葉を入れられる(AnkiMistakeEditorView)
 // ・上に 1 枚ごとの時間(答えを打つ時間 + 答えを見る時間)を出す。3 分を過ぎたら赤くなるだけで、止めたり鳴らしたりはしない
 // ・そのさらに上に、この画面を続けて開いている時間(連続記録)を出す。自己ベストを超えると金色になる
 //   (ほかの画面へ移る・アプリを閉じる・3 分さわらない で、ゼロに戻る)
@@ -34,6 +36,15 @@ struct AnkiStudyView: View {
     @State private var mistakeHits: [AnkiMistakes.Hit] = []
     /// 打たずに答えを見たとき、「また同じ間違いをした」と自分で押したもの
     @State private var markedMistakes: Set<UUID> = []
+    /// 今回、自分で登録したまちがい(打って答えたときも、「またした」の一覧に出す)
+    @State private var addedMistakes: Set<UUID> = []
+    /// 「問題文を直す」で開いているカード
+    @State private var editingFront: AnkiCard?
+    /// 「まちがいを登録」で開いているカードと、先に入れておく正しい言葉
+    @State private var mistakeForm: MistakeForm?
+    /// 問題文を直していた・まちがいを登録していた時間(カードにかけた時間に入れない)
+    @State private var editingMs = 0
+    @State private var editingSince: Date?
     /// くせ直しの途中なら、その続き(正しい言葉を見せる番・見せない番)
     @State private var drill: AnkiHabitDrill?
     @State private var usedAI = false
@@ -68,6 +79,12 @@ struct AnkiStudyView: View {
         var drafts: Int
     }
 
+    private struct MistakeForm: Identifiable {
+        let id = UUID()
+        var card: AnkiCard
+        var correct: String
+    }
+
     private struct Toast: Equatable, Identifiable {
         let id = UUID()
         var text: String
@@ -88,7 +105,11 @@ struct AnkiStudyView: View {
                     VStack(alignment: .leading, spacing: 14) {
                         countsHeader
                         planLabel
-                        deckPathLabel(card)
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            deckPathLabel(card)
+                            Spacer(minLength: 0)
+                            editFrontButton(card)
+                        }
                         AnkiCardHTML(html: note.front)
                         if let drill { habitBox(drill) }
                         Divider()
@@ -139,6 +160,18 @@ struct AnkiStudyView: View {
                             Button("閉じる") { clozeCard = nil }
                         }
                     }
+            }
+        }
+        .sheet(item: $editingFront, onDismiss: endEditing) { target in
+            AnkiFrontEditorView(store: store, card: target) {
+                showToast(Toast(text: "問題文を直しました", systemImage: "pencil.circle.fill", color: .appBlue))
+            }
+        }
+        .sheet(item: $mistakeForm, onDismiss: endEditing) { form in
+            AnkiMistakeEditorView(store: store, card: form.card, correct: form.correct) { mistake in
+                addedMistakes.insert(mistake.id)
+                markedMistakes.insert(mistake.id)
+                showToast(Toast(text: "まちがいを登録しました", systemImage: "exclamationmark.bubble.fill", color: .appPurple))
             }
         }
         .sheet(item: $splitParent) { parent in
@@ -261,6 +294,35 @@ struct AnkiStudyView: View {
         }
     }
 
+    /// 「問題文を直す」。答える前でも、答えを見たあとでも押せる
+    private func editFrontButton(_ card: AnkiCard) -> some View {
+        Button {
+            editingSince = Date()
+            editingFront = card
+        } label: {
+            Label("問題文を直す", systemImage: "pencil")
+                .font(.caption.weight(.semibold))
+        }
+        .buttonStyle(.borderless)
+        .fixedSize()
+    }
+
+    private func openMistakeForm(correct: String = "") {
+        guard let card else { return }
+        editingSince = Date()
+        mistakeForm = MistakeForm(card: card, correct: correct)
+    }
+
+    /// 直す画面を閉じたとき。直していた時間をのぞき、まちがいを足した・消したあとの紫をつけ直す
+    private func endEditing() {
+        if let since = editingSince { editingMs += Int(Date().timeIntervalSince(since) * 1000) }
+        editingSince = nil
+        markActivity()
+        if phase == .answer, let card, let note = store.note(for: card) {
+            mistakeHits = findMistakes(card: card, note: note)
+        }
+    }
+
     /// 今出ているカードの種類(新規 = 青、学習中・再学習中 = 赤、復習 = 緑)。上の数のどれに下線を引くか
     private var currentKind: AnkiQueue.TodayKind? {
         guard let card else { return nil }
@@ -357,7 +419,7 @@ struct AnkiStudyView: View {
         if phase == .answer, !mistakeHits.isEmpty {
             mistakeBox
         }
-        if phase == .answer, isUntyped {
+        if phase == .answer {
             let possible = possibleMistakes(note: note)
             if !possible.isEmpty { mistakeChooser(possible) }
         }
@@ -391,7 +453,16 @@ struct AnkiStudyView: View {
                 AnkiExplanationView(html: store.explanation(for: card))
             }
             highlightControls(note: note)
-            HStack(spacing: 8) {
+            // 小さい画面では入りきらないので、折り返す
+            AnkiFlowLayout(spacing: 8) {
+                Button {
+                    openMistakeForm()
+                } label: {
+                    Label("まちがいを登録", systemImage: "exclamationmark.bubble")
+                        .font(.subheadline)
+                }
+                .buttonStyle(.bordered)
+                .tint(.appPurple)
                 if let card {
                     lookupButton(card: card)
                 }
@@ -469,6 +540,14 @@ struct AnkiStudyView: View {
             .buttonStyle(.borderedProminent)
             .tint(Color(hex: 0xFFC94D))
             .foregroundStyle(.black)
+            Button {
+                openMistakeForm(correct: selection.word)
+            } label: {
+                Label("選んだところをまちがえた(登録する)", systemImage: "exclamationmark.bubble")
+                    .font(.subheadline)
+            }
+            .buttonStyle(.bordered)
+            .tint(.appPurple)
         } else if marks.isEmpty {
             Text("気をつけたいところは、答えを指でなぞって選ぶとハイライトできます(次にこのカードが出たときも残ります)")
                 .font(.caption2)
@@ -564,11 +643,22 @@ struct AnkiStudyView: View {
 
     private func possibleMistakes(note: AnkiNote) -> [AnkiMistake] {
         guard let card else { return [] }
-        return AnkiMistakes.possible(answer: AnkiHTML.plain(AnkiHTML.splitMemo(note.back).answer),
-                                     mistakes: store.mistakes(for: card))
+        let possible = AnkiMistakes.possible(answer: AnkiHTML.plain(AnkiHTML.splitMemo(note.back).answer),
+                                             mistakes: store.mistakes(for: card))
+        if isUntyped { return possible }
+        // 打って答えたときは、アプリが紫にしなかったもののうち、今自分で登録した分だけ
+        let hits = Set(mistakeHits.map(\.id))
+        return possible.filter { addedMistakes.contains($0.id) && !hits.contains($0.id) }
+    }
+
+    /// 打った答えの中の「よくある間違い」
+    private func findMistakes(card: AnkiCard, note: AnkiNote) -> [AnkiMistakes.Hit] {
+        AnkiMistakes.hits(typed: typed, answer: AnkiHTML.plain(AnkiHTML.splitMemo(note.back).answer),
+                          mistakes: store.mistakes(for: card), reading: AnkiReading.hiragana)
     }
 
     /// 打たずに答えを見たときは、アプリには間違いがわからない。またした間違いを自分で押してもらう
+    /// (打って答えたときは、今自分で登録した分だけが出る)
     private func mistakeChooser(_ mistakes: [AnkiMistake]) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Label("よくある間違い。またしたら押してください", systemImage: "exclamationmark.bubble")
@@ -770,6 +860,9 @@ struct AnkiStudyView: View {
         results = []
         mistakeHits = []
         markedMistakes = []
+        addedMistakes = []
+        editingMs = 0
+        editingSince = nil
         drill = next.flatMap(store.habitDrill(for:))
         usedAI = false
         autoRating = nil
@@ -806,15 +899,14 @@ struct AnkiStudyView: View {
         // 判定のあいだに別のカードへ移っていたら、何もしない
         guard self.card?.id == card.id else { return }
         results = judged
-        mistakeHits = AnkiMistakes.hits(typed: typed, answer: AnkiHTML.plain(AnkiHTML.splitMemo(note.back).answer),
-                                        mistakes: store.mistakes(for: card), reading: AnkiReading.hiragana)
+        mistakeHits = findMistakes(card: card, note: note)
         autoRating = AnkiJudge.autoRating(judged, elapsedMs: activeMs(until: checkedAt ?? Date()),
                                           slowMs: store.slowThresholdMs)
         phase = .answer
     }
 
     private func activeMs(until date: Date) -> Int {
-        max(Int(date.timeIntervalSince(shownAt) * 1000) - backgroundMs, 0)
+        max(Int(date.timeIntervalSince(shownAt) * 1000) - backgroundMs - editingMs, 0)
     }
 
     private func answer(_ outcome: AnkiOutcome) {

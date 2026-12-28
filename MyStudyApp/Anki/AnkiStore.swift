@@ -17,6 +17,10 @@ protocol AnkiAPI: Sendable {
     func setAnkiAnswerHighlights(_ changes: [AnkiClozeMarkChange]) async throws
     /// カードごとの「よくある間違い」を全部読む
     func fetchAnkiMistakes() async throws -> [AnkiMistake]
+    /// 「よくある間違い」を足す・直す・消す(anki_app_set_mistakes)
+    func setAnkiMistakes(_ changes: [AnkiMistakeChange]) async throws
+    /// 問題文(表)を直す(anki_app_edit_fronts)
+    func editAnkiFronts(_ edits: [AnkiFrontEdit]) async throws
     /// 「あとで調べる」を全部読む
     func fetchAnkiLookupMarks() async throws -> [AnkiLookupMark]
     /// 「あとで調べる」をつける・外す(anki_set_lookup_marks)
@@ -37,7 +41,7 @@ struct AnkiSnapshot: Codable, Equatable, Sendable {
     var answerHighlights: [AnkiClozeMark] = []
     /// 「あとで調べる」のしるし(答えを見て、あとで調べたいと思ったカード)
     var lookupMarks: [AnkiLookupMark] = []
-    /// カードごとの「よくある間違い」(チャットの Claude が決める。同じ間違いをしたら紫にする)
+    /// カードごとの「よくある間違い」(チャットの Claude か本人が決める。同じ間違いをしたら紫にする)
     var mistakes: [AnkiMistake] = []
 }
 
@@ -148,6 +152,10 @@ struct AnkiCache: Codable, Equatable {
     var pendingHighlights: [AnkiClozeMarkChange] = []
     /// まだサーバーに送っていない「あとで調べる」のつけ外し(古い順)
     var pendingLookups: [AnkiLookupMarkChange] = []
+    /// まだサーバーに送っていない「よくある間違い」の変更(古い順)
+    var pendingMistakes: [AnkiMistakeChange] = []
+    /// まだサーバーに送っていない問題文の直し(古い順)
+    var pendingFronts: [AnkiFrontEdit] = []
 }
 
 extension AnkiCache {
@@ -161,6 +169,8 @@ extension AnkiCache {
         pendingOps = try c.decodeIfPresent([AnkiChildOp].self, forKey: .pendingOps) ?? []
         pendingHighlights = try c.decodeIfPresent([AnkiClozeMarkChange].self, forKey: .pendingHighlights) ?? []
         pendingLookups = try c.decodeIfPresent([AnkiLookupMarkChange].self, forKey: .pendingLookups) ?? []
+        pendingMistakes = try c.decodeIfPresent([AnkiMistakeChange].self, forKey: .pendingMistakes) ?? []
+        pendingFronts = try c.decodeIfPresent([AnkiFrontEdit].self, forKey: .pendingFronts) ?? []
     }
 }
 
@@ -197,6 +207,10 @@ final class AnkiStore {
     private(set) var pendingHighlights: [AnkiClozeMarkChange]
     /// まだ送っていない「あとで調べる」のつけ外し
     private(set) var pendingLookups: [AnkiLookupMarkChange]
+    /// まだ送っていない「よくある間違い」の変更
+    private(set) var pendingMistakes: [AnkiMistakeChange]
+    /// まだ送っていない問題文の直し
+    private(set) var pendingFronts: [AnkiFrontEdit]
     private(set) var lastSyncedAt: Date?
     private(set) var isSyncing = false
     private(set) var problem: String?
@@ -237,6 +251,8 @@ final class AnkiStore {
         pendingOps = cache.pendingOps
         pendingHighlights = cache.pendingHighlights
         pendingLookups = cache.pendingLookups
+        pendingMistakes = cache.pendingMistakes
+        pendingFronts = cache.pendingFronts
         lastSyncedAt = cache.lastSyncedAt
     }
 
@@ -288,6 +304,41 @@ final class AnkiStore {
         var seen = Set<String>()
         return (own + others).filter { seen.insert($0.kind + AnkiJudge.normalize($0.text)).inserted }
     }
+
+    // MARK: 本人が直す(問題文・よくある間違い)
+
+    /// 問題文(表)を直す。端末ですぐ変えて、裏でサーバーに送る(電波がなければ、あとで送る)。
+    /// 変わるのはこのカードの表だけ(裏・覚え具合・出る日・親や子のカードはそのまま)
+    func editFront(noteId: UUID, html: String) {
+        guard let note = snapshot.notes.first(where: { $0.id == noteId }), note.front != html else { return }
+        let edit = AnkiFrontEdit(noteId: noteId, front: html, at: now())
+        AnkiFrontEdit.apply([edit], to: &snapshot.notes)
+        pendingFronts.removeAll { $0.noteId == noteId }
+        pendingFronts.append(edit)
+        if isSyncing { frontsDuringSync.append(edit) }
+        save()
+        Task { await push() }
+    }
+
+    /// 「よくある間違い」を足す・直す
+    func saveMistake(_ mistake: AnkiMistake) { changeMistake(mistake, on: true) }
+
+    /// 「よくある間違い」を消す(Claude が入れた分も消せる)
+    func removeMistake(_ mistake: AnkiMistake) { changeMistake(mistake, on: false) }
+
+    private func changeMistake(_ mistake: AnkiMistake, on: Bool) {
+        let change = AnkiMistakeChange(mistake: mistake, on: on, at: now())
+        AnkiMistakeChange.apply([change], to: &snapshot.mistakes)
+        pendingMistakes.removeAll { $0.mistake.id == mistake.id }
+        pendingMistakes.append(change)
+        if isSyncing { mistakesDuringSync.append(change) }
+        save()
+        Task { await push() }
+    }
+
+    /// サーバーから読んでいるあいだに直した分。読んだデータが直す前のものでも、直した内容を消さないため
+    private var frontsDuringSync: [AnkiFrontEdit] = []
+    private var mistakesDuringSync: [AnkiMistakeChange] = []
 
     // MARK: 予定の枚数
 
@@ -762,6 +813,8 @@ final class AnkiStore {
     func sync() async {
         guard !isSyncing else { return }
         isSyncing = true
+        frontsDuringSync = []
+        mistakesDuringSync = []
         defer { isSyncing = false }
         await push()
         do {
@@ -797,9 +850,12 @@ final class AnkiStore {
                 Self.applyLocally(pendingOps[opIndex], to: &fresh)
                 opIndex += 1
             }
+            // まだ送れていない直しと、読んでいるあいだに直した分をのせる(子カードを作ったあとに)
+            AnkiMistakeChange.apply(pendingMistakes + mistakesDuringSync, to: &fresh.mistakes)
+            AnkiFrontEdit.apply(pendingFronts + frontsDuringSync, to: &fresh.notes)
             snapshot = fresh
             lastSyncedAt = now()
-            problem = markProblem ?? highlightProblem ?? lookupProblem
+            problem = markProblem ?? highlightProblem ?? lookupProblem ?? editProblem
             save()
         } catch {
             if !ErrorText.isNetworkError(error) { problem = ErrorText.message(for: error) }
@@ -858,6 +914,8 @@ final class AnkiStore {
                 return
             }
         }
+        // 子カードは、作ったことを先に送ってから(作ったばかりの子の問題文を直したときのため)
+        await pushEdits()
         if needsRefresh {
             Task { await self.sync() }
         }
@@ -926,6 +984,32 @@ final class AnkiStore {
         }
     }
 
+    /// 問題文・よくある間違いを送れなかった理由(電波のせい以外)
+    private var editProblem: String?
+
+    /// 問題文の直しと「よくある間違い」の変更を送る
+    private func pushEdits() async {
+        guard !pendingFronts.isEmpty || !pendingMistakes.isEmpty else { editProblem = nil; return }
+        let fronts = pendingFronts, mistakes = pendingMistakes
+        do {
+            try await api.editAnkiFronts(fronts)
+            pendingFronts.removeAll { fronts.contains($0) }
+            save()
+            try await api.setAnkiMistakes(mistakes)
+            pendingMistakes.removeAll { mistakes.contains($0) }
+            editProblem = nil
+            save()
+            // 送っているあいだに、また直していたら続けて送る
+            if !pendingFronts.isEmpty || !pendingMistakes.isEmpty { await pushEdits() }
+        } catch {
+            if !ErrorText.isNetworkError(error) {
+                editProblem = "直した問題文・よくある間違いをサーバーに送れませんでした(この端末には残っています)。"
+                    + "SQL(20261228100000_anki_app_edit.sql)を実行したか確かめてください。"
+                problem = editProblem
+            }
+        }
+    }
+
     /// ログアウトしたとき
     func clear() {
         snapshot = AnkiSnapshot()
@@ -934,6 +1018,9 @@ final class AnkiStore {
         pendingOps = []
         pendingHighlights = []
         pendingLookups = []
+        pendingMistakes = []
+        pendingFronts = []
+        editProblem = nil
         markProblem = nil
         highlightProblem = nil
         lookupProblem = nil
@@ -948,7 +1035,8 @@ final class AnkiStore {
     private func save() {
         guard let fileURL else { return }
         let cache = AnkiCache(snapshot: snapshot, pending: pending, lastSyncedAt: lastSyncedAt, pendingMarks: pendingMarks,
-                              pendingOps: pendingOps, pendingHighlights: pendingHighlights, pendingLookups: pendingLookups)
+                              pendingOps: pendingOps, pendingHighlights: pendingHighlights, pendingLookups: pendingLookups,
+                              pendingMistakes: pendingMistakes, pendingFronts: pendingFronts)
         guard let data = try? JSONEncoder().encode(cache) else { return }
         try? FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? data.write(to: fileURL, options: .atomic)

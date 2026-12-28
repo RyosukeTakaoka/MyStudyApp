@@ -56,6 +56,8 @@ struct AnkiTodayNewView: View {
     @State private var done: Set<UUID> = []
     @State private var revealed: [UUID: Set<Int>] = [:]
     @State private var showDone = false
+    /// 「問題文を直す」で開いているカード
+    @State private var editing: AnkiCard?
     // しぼり込みは、画面を閉じても、アプリを終わらせても残るように、この端末に記憶する(ほかの端末とは共有しない)
     /// nil = 全部、それ以外はその種類だけ出す
     @AppStorage("anki.today.kind") private var filter: AnkiQueue.TodayKind?
@@ -152,6 +154,9 @@ struct AnkiTodayNewView: View {
             handleClozeURL(url) ? .handled : .systemAction
         })
         .onAppear { load() }
+        .sheet(item: $editing) { card in
+            AnkiFrontEditorView(store: store, card: card) { load() }
+        }
     }
 
     // MARK: 上の切りかえ
@@ -312,10 +317,18 @@ struct AnkiTodayNewView: View {
                 }
             }
             // どのデッキのカードか(「論点 › 流れ › …」。長いので問題文のすぐ上に 1 行とる)
-            Label(item.deckPath, systemImage: "folder")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Label(item.deckPath, systemImage: "folder")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Button("直す", systemImage: "pencil") { editing = store.card(id: item.id) }
+                    .font(.caption.weight(.semibold))
+                    .buttonStyle(.borderless)
+                    .fixedSize()
+                    .accessibilityLabel("問題文を直す")
+            }
             if item.frontNeedsWeb {
                 // 数式・表・画像のある表は、HTML のまま(太字の見出しらしさは残す)
                 AnkiCardHTML(html: "<div style=\"font-weight:600\">\(item.frontHTML)</div>", fontSize: Self.bodySize)

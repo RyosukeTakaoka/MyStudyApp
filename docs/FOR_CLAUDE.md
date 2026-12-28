@@ -888,7 +888,7 @@ Mac の Anki から **「鑑定評価基準」デッキ(子デッキもふくむ
 | `anki_notes` | ノート(`fields` に `{"Front":"…","Back":"…"}` の HTML、`tags`)。消したものは `deleted_at` が入る |
 | `anki_cards` | カード(`stage` = new / learning / review / relearning、`due_day` = 次の日、`stability`・`difficulty` = FSRS)。12/15 から子カードの列: `parent_card_id`(子なら親のカード)・`child_order`(何枚目の子か)・`child_state`(`active` = 覚えている途中 / `resting` = 親に戻ったので休み)・`parent_paused`(子を覚えているあいだ親が休んでいる)・`draft_parent_card_id`(前に分けた下書きの元のカード)・`again_streak`(続けて「もう一度」を押した回数) |
 | `anki_card_keywords` | カードごとのキーワード(`text`、`aliases` = 言いかえ、`match`、`required`) |
-| `anki_card_mistakes` | カードごとの **よくある間違い**(`kind` = wrong / missing、`text`、`aliases`、`correct`、`note`)。書くのは `anki_set_mistakes` だけ(下の「よくある間違いの決め方」) |
+| `anki_card_mistakes` | カードごとの **よくある間違い**(`kind` = wrong / missing、`text`、`aliases`、`correct`、`note`、`source` = `claude` / `app`(本人がアプリで入れた分))。Claude が書くのは `anki_set_mistakes` だけ(下の「よくある間違いの決め方」) |
 | `anki_reviews` | 答えた記録(打った文・判定・どのボタン・かかった時間・バックグラウンドの時間・貼り付けの量など) |
 | `anki_change_log` | 関数で変えた記録 |
 | `anki_cloze_marks` | 「今日覚える」の穴抜きで、ユーザーが **苦手(★)** とした言葉(`note_id`・`word`・`occurrence` = 裏の答えの中で何回目のその言葉か。0 から)。**読むだけ**。苦手な言葉を知るのに使える(マイグレーション `20261214000000_anki_cloze_marks.sql` のあとから) |
@@ -1081,7 +1081,7 @@ select * from anki_search('ユーザーのid', 'is:draft', 50);
 **同じ間違いをしたところに紫のマーカー**が引かれ、正しい言葉と説明が出ます。採点(ボタンのおすすめ)は変わりません。
 
 ```sql
--- そのカードの分は全部入れかわる([] で全部消す)
+-- そのカードの、Claude が入れた分が全部入れかわる([] で全部消す)。本人がアプリで入れた分(source = 'app')は変わらない
 select anki_set_mistakes('ユーザーのid', 'カードのid', '[
   {"wrong": "判断", "aliases": ["判定"], "correct": "意思決定", "note": "決めるところまで入るので「意思決定」"},
   {"missing": "利害関係者の"}
@@ -1109,6 +1109,25 @@ group by 1, 2, 3 having count(*) >= 2 order by count(*) desc limit 20;
 - 書き方だけのちがい(「取壊し/取り壊し」)や、「てにをは」だけのちがいは、入れない
 - カードの裏を直したら、よくある間違いも見直す。もうしなくなった間違いは、`anki_mistake_report` を見て外す
 - 親カードに入れた分は子カードでも、子カードに入れた分は親カードでも使われる(二重に入れなくてよい)
+
+### 本人がアプリで直したもの(問題文・よくある間違い。12/28 から)
+
+(マイグレーション `20261228100000_anki_app_edit.sql`)
+
+- **問題文**: 本人が勉強画面などの「問題文を直す」で、カードの表(`Front`)を直せる。変わるのは表だけ。
+  親カードと子カードの表は別々なので、片方を直しても、もう片方は変わらない
+- **よくある間違い**: 本人が「まちがいを登録」で、まちがえた言葉と正しい言葉を入れられる(打たずに空で答えたまちがいは、アプリにはわからないため)。
+  `anki_card_mistakes` の `source` が `app` になる。Claude が入れた分を本人が直したときも `app` になる
+- **本人が入れた・直した分を、頼まれずに書きかえない・消さない**。`anki_set_mistakes` は `app` の分を残し、同じ言葉は二重に入れない
+- 表を `anki_update_note` で直すときは、**直す直前に今の表を読む**(前に読んだ表で上書きすると、本人の直しが消える)
+- どちらも記録は `anki_change_log` に残る(`actor = 'app'`)
+
+```sql
+-- 本人が最近アプリで直したもの(before = 直す前、after = 直したあと)
+select at, function, args, before, after from anki_change_log
+where user_id = 'ユーザーのid' and actor = 'app' and function in ('anki_app_edit_fronts', 'anki_app_set_mistakes')
+order by at desc limit 50;
+```
 
 ### くせ直し(よくある間違いをまたしたカードを、その日のうちに直す。12/28 から)
 
