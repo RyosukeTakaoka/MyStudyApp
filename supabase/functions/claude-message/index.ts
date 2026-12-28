@@ -9,6 +9,6 @@ Deno.serve((request) =>
     serviceKey: Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
     publicKey: Deno.env.get("SUPABASE_ANON_KEY")!,
     fireUrl,
-    fireToken: Deno.env.get("CLAUDE_FIRE_TOKEN"),
+    fireToken: Deno.env.get("CLAUDE_FIRE_TOKEN")?.trim(),
   })
 );

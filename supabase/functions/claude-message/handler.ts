@@ -22,7 +22,9 @@ const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
 
 export async function handle(request: Request, env: Env, http: typeof fetch = fetch): Promise<Response> {
-  if (request.method !== "POST") return new Response(null, { status: 405, headers: { allow: "POST" } });
+  // 鍵が入っているかだけを確かめる(鍵そのものは返さない)
+  if (request.method === "GET") return json({ ready: Boolean(env.fireToken?.startsWith("sk-ant-")) });
+  if (request.method !== "POST") return new Response(null, { status: 405, headers: { allow: "GET, POST" } });
 
   const authorization = request.headers.get("authorization") ?? "";
   const who = await http(`${env.url}/auth/v1/user`, { headers: { apikey: env.publicKey, authorization } });
