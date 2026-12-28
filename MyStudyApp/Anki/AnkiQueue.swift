@@ -9,6 +9,7 @@ import Foundation
 // ・出す順: 時刻が来た学習中のカード → 復習(期日の古い順) → 新規(位置の小さい順) → 少し先の学習中のカード
 //   (プリセットの「1 周目は Again を最後に」がオンなら: 復習 → 新規 → 学習中のカード)
 // ・子カード: 子を覚えているあいだの親(parent_paused)と、親に戻ったあとの子(resting)は出さない。
+//   戻った親をまたまちがえて、子を「その日だけ」もう一度出したときは、次の日は子が残っていても親だけを出す
 //   子カードの新規は上限に数えず、作った日から出す(ほかの新規より先に、順番どおり)
 // ・「あとで調べる」を押したカード: 説明が入るまで出さない・数えない(waitingIds)。出る日や覚え具合は変えないので、
 //   止まっているあいだに期日がすぎていたら、説明が入った日に出る
@@ -52,7 +53,16 @@ struct AnkiQueue {
         if waitingIds.contains(card.id) { return false }
         if card.isChild, card.state.childState == AnkiCardState.childResting { return false }
         if let buried = card.state.buriedUntil, buried >= todayKey { return false }
+        if let parentId = card.parentCardId, let parent = cards.first(where: { $0.id == parentId }),
+           !AnkiFamily.canShow(childOf: parent.state, now: now) { return false }
         return true
+    }
+
+    /// 戻った親をまたまちがえて、「その日だけ」もう一度出している子か
+    private func isRecheckChild(_ card: AnkiCard) -> Bool {
+        guard let parentId = card.parentCardId, isAvailable(card),
+              let parent = cards.first(where: { $0.id == parentId }) else { return false }
+        return AnkiFamily.isRechecking(parent: parent.state, now: now)
     }
 
     /// selected の中で、カードのデッキまでの道のり(selected 自身もふくむ)
@@ -210,7 +220,7 @@ struct AnkiQueue {
             if isAvailable(card) {
                 let state = card.state
                 if state.stage == .new { continue }
-                if state.stage == .learning || state.stage == .relearning, let due = state.dueAt, due <= endOfDay { continue }
+                if state.stage == .learning || state.stage == .relearning, let due = state.dueAt, due < endOfDay { continue }
                 if state.dueAt == nil, let day = state.dueDay, day <= today { continue }
             }
             result.insert(id)
@@ -263,7 +273,7 @@ struct AnkiQueue {
 
     /// 時間のデッキの、これから出るカード(先頭が次のカード)。
     /// 種類が 2 つ以上あるとき(会計 → 民法)は、書いてある順に 1 つずつ終わらせる。
-    /// 「もう一度」で戻ったカードは、枚数(「約30枚」)に数えずに、その種類の最後に出す
+    /// 「もう一度」で戻ったカード(と、「その日だけ」もう一度出した子)は、枚数(「約30枚」)に数えずに、その種類の最後に出す
     func slotCards(_ parts: [AnkiPlanProgress.Part], hidden: Set<UUID> = []) -> [AnkiCard] {
         var seen = Set<UUID>()
         return parts.flatMap { slotCards($0, hidden: hidden) }.filter { seen.insert($0.id).inserted }
@@ -282,9 +292,12 @@ struct AnkiQueue {
             let (ids, byId) = queue.scope(deck)
             let again = queue.intradayLearning(in: ids, until: now.addingTimeInterval(Self.learnAheadSeconds))
             // 前の日から続いている学習中のカードは、今日の 1 枚として数える
-            let carried = again.filter { !answered.contains($0.id) }
-            let main = Self.mixed(reviews: queue.dueReviews(in: deck, ids: ids, byId: byId),
-                                  news: queue.newCards(in: deck, ids: ids, byId: byId), mix: preset(for: deck).newMix)
+            let carried = again.filter { !answered.contains($0.id) && !queue.isRecheckChild($0) }
+            let planned = Self.mixed(reviews: queue.dueReviews(in: deck, ids: ids, byId: byId),
+                                     news: queue.newCards(in: deck, ids: ids, byId: byId), mix: preset(for: deck).newMix)
+            // 「その日だけ」もう一度出した子は、枚数がそろっていても、この時間に全部出す
+            let recheck = planned.filter(queue.isRecheckChild)
+            let main = planned.filter { !queue.isRecheckChild($0) }
             let isDue = { (card: AnkiCard) in (card.state.dueAt ?? now) <= now }
             /// 「1 周目は Again を最後に」がオフなら、時刻の来た学習中のカードが先(ふつうのデッキと同じ)
             let learningFirst = !preset(for: deck).againAfterFirstPass
@@ -295,9 +308,10 @@ struct AnkiQueue {
                 left = rest - once.count
             }
             let allowed = Set(once.map(\.id))
-            let learning = again.filter { answered.contains($0.id) || allowed.contains($0.id) }
+            let learning = again.filter { answered.contains($0.id) || allowed.contains($0.id) || queue.isRecheckChild($0) }
             if learningFirst { out += learning.filter(isDue) }
             out += main.filter { allowed.contains($0.id) }
+            out += recheck
             out += learningFirst ? learning.filter { !isDue($0) } : learning
         }
         return out
@@ -305,7 +319,8 @@ struct AnkiQueue {
 
     /// その種類のカードのうち、今日もう答えて、今日のうちに(次の日の 4:00 までに)また出るもの。
     /// 時間のデッキの赤い数字。これが残っているあいだは、予定を完了にしない。
-    /// カードが決まっている分では、途中で分けた子カードの、まだ答えていない分もふくむ(それも同じ時間に出すため)
+    /// カードが決まっている分では、途中で分けた子カードの、まだ答えていない分もふくむ(それも同じ時間に出すため)。
+    /// 「その日だけ」もう一度出した子は、どちらの分でも、まだ答えていない分もふくむ
     func againToday(_ target: AnkiPlanTarget, hidden: Set<UUID> = []) -> [AnkiCard] {
         let answered = Set(validToday.compactMap(\.cardId))
         let endOfDay = Date(timeIntervalSince1970: Double(AnkiDay.number(of: now) + 1) * 86400 - 5 * 3600)
@@ -323,7 +338,8 @@ struct AnkiQueue {
             }
         }
         let deckIds = Set(decks.filter { target.includes(deckNamed: $0.name) }.map(\.id))
-        return cards.filter { deckIds.contains($0.deckId) && !hidden.contains($0.id) && isAvailable($0) && isBack($0) }
+        return cards.filter { deckIds.contains($0.deckId) && !hidden.contains($0.id) && isAvailable($0)
+                && (isBack($0) || (isRecheckChild($0) && isDueToday($0, answered: answered))) }
     }
 
     /// カードが決まっている分。書いてある順に出し、戻ったカード(と、途中で分けた子カード)は最後に出す

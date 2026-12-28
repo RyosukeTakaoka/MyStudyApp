@@ -468,7 +468,20 @@ final class AnkiStore {
             .sorted { ($0.childOrder ?? Int.max, $0.id.uuidString) < ($1.childOrder ?? Int.max, $1.id.uuidString) }
     }
 
-    /// 子の進み具合(「子 3 枚: 2 枚覚えた」)。覚えた = 復習になり、間隔がプリセットの日数以上
+    /// 戻った親をまたまちがえて、子を「その日だけ」もう一度出しているところか
+    func isRechecking(_ parent: AnkiCard) -> Bool {
+        AnkiFamily.isRechecking(parent: parent.state, now: now())
+            && !AnkiFamily.activeChildren(of: parent.id, in: snapshot.cards).isEmpty
+    }
+
+    /// その子がもう終わっているか。ふだん = 復習になり、間隔がプリセットの日数以上。
+    /// 「その日だけ」もう一度出しているとき = 今日もう言えた(休みになった)
+    func isChildDone(_ child: AnkiCard, of parent: AnkiCard) -> Bool {
+        if isRechecking(parent) { return child.state.childState == AnkiCardState.childResting }
+        return child.state.stage == .review && child.state.intervalDays >= preset(forCard: parent).childGraduateDays
+    }
+
+    /// 子の進み具合(「子 3 枚: 2 枚覚えた」)
     struct ChildProgress: Equatable {
         var total: Int
         var learned: Int
@@ -478,14 +491,20 @@ final class AnkiStore {
     func childProgress(of parent: AnkiCard) -> ChildProgress? {
         let kids = children(of: parent.id).filter { !$0.state.suspended }
         guard !kids.isEmpty else { return nil }
-        let days = preset(forCard: parent).childGraduateDays
-        let learned = kids.filter { $0.state.stage == .review && $0.state.intervalDays >= days }.count
-        return ChildProgress(total: kids.count, learned: learned)
+        return ChildProgress(total: kids.count, learned: kids.filter { isChildDone($0, of: parent) }.count)
     }
 
-    /// 子を覚えているあいだ休んでいる親
+    /// 子を覚えているあいだ休んでいる親と、子を「その日だけ」もう一度出している親
     var pausedParents: [AnkiCard] {
-        snapshot.cards.filter { $0.state.parentPaused && !$0.state.suspended }
+        let active = Set(snapshot.cards.filter {
+            !$0.state.suspended && $0.state.childState == AnkiCardState.childActive
+        }.compactMap(\.parentCardId))
+        let date = now()
+        return snapshot.cards.filter {
+            guard !$0.state.suspended else { return false }
+            return $0.state.parentPaused
+                || (active.contains($0.id) && AnkiFamily.isRechecking(parent: $0.state, now: date))
+        }
     }
 
     /// 子カードを作る。端末ですぐ作って(親は休む)、裏でサーバーに送る(電波がなければ、あとで送る)

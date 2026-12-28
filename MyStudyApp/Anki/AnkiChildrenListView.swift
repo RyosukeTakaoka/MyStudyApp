@@ -9,14 +9,15 @@ struct AnkiChildrenListView: View {
     var body: some View {
         List {
             Section {
-                Text("子を全部覚える(全部「復習」になって、次が \(days) 日以上あとになる)と、親のカードが次の日に戻ってきます。")
+                Text("子を全部覚える(全部「復習」になって、次が \(days) 日以上あとになる)と、親のカードが次の日に戻ってきます。"
+                     + "戻った親をまた続けてまちがえたときは、子が今日だけもう1回ずつ出て、次の日はまた親が出ます。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
             ForEach(store.pausedParents) { parent in
                 Section {
                     ForEach(store.children(of: parent.id)) { child in
-                        childRow(child)
+                        childRow(child, parent: parent)
                     }
                 } header: {
                     VStack(alignment: .leading, spacing: 2) {
@@ -32,7 +33,9 @@ struct AnkiChildrenListView: View {
                                 .textCase(nil)
                         }
                         if let progress = store.childProgress(of: parent) {
-                            Text("子 \(progress.total) 枚: \(progress.learned) 枚覚えた(あと \(progress.remaining) 枚)")
+                            Text(store.isRechecking(parent)
+                                 ? "今日だけもう1回: \(progress.total) 枚のうち \(progress.learned) 枚できた(明日は親)"
+                                 : "子 \(progress.total) 枚: \(progress.learned) 枚覚えた(あと \(progress.remaining) 枚)")
                                 .font(.caption)
                                 .textCase(nil)
                         }
@@ -49,8 +52,8 @@ struct AnkiChildrenListView: View {
         store.pausedParents.first.map { store.preset(forCard: $0).childGraduateDays } ?? 2
     }
 
-    private func childRow(_ child: AnkiCard) -> some View {
-        let learned = child.state.stage == .review && child.state.intervalDays >= days
+    private func childRow(_ child: AnkiCard, parent: AnkiCard) -> some View {
+        let learned = store.isChildDone(child, of: parent)
         return HStack(alignment: .top, spacing: 8) {
             Image(systemName: learned ? "checkmark.circle.fill" : "circle")
                 .foregroundStyle(learned ? Color.appGreen : Color.secondary)

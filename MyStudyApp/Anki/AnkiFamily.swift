@@ -7,7 +7,11 @@ import Foundation
 //   ② 子を覚えているあいだ、親 A は休む(出さない)。親の FSRS の記録は一切変えない
 //   ③ 休んでいない子が全部「復習」になり、間隔が 2 日以上になったら、親が次の日に戻る(出る日だけ変える)
 //   ④ 親が戻ったら子は休む(子の記録は残す)
-//   ⑤ 親でまた「もう一度」が 2 回続いたら、休んでいた子がその日のうちにもう一度出る。親はまた休む
+//   ⑤ 戻った親でまた「もう一度」が 2 回続いたら、休んでいた子が「その日だけ」もう一度出る(12/28 本人の希望)。
+//      ・子は 1 枚ずつ、その日に言えたら(= 今日はもう出なくなったら)休む。間隔が何日かは見ない
+//      ・次の日に出るのは、子ではなく親。その日に子が全部終わらなくても、次の日は親だけにする
+//      ・親は休み(parentPaused)にせず、出る日だけを次の日にする。
+//        「親が休みでないのに子が active」= この「その日だけもう 1 回」の途中、という見分けになる
 // 「2 回」「2 日」はプリセットの値。
 //
 // ここは「答えたら、ほかのどのカードがどう変わるか」を決めるだけ(画面やサーバーには関係しない)。
@@ -32,10 +36,12 @@ struct AnkiFamilyChange: Codable, Equatable, Sendable {
 enum AnkiAnswerEvent: Equatable, Sendable {
     /// ① 「もう一度」が続いた。子カードを作るかたずねる(drafts = 前に分けた下書きの枚数)
     case suggestChildren(parentId: UUID, drafts: Int)
-    /// ⑤ 休んでいた子をもう一度出す。親は休む
+    /// ⑤ 休んでいた子を、その日だけもう一度出す。親は次の日に出る
     case childrenWoken(count: Int)
     /// ③ 子を覚えたので、親が次の日に戻る
     case parentReturns
+    /// ⑤ もう一度出した子が、その日に全部終わった
+    case recheckDone
 }
 
 enum AnkiFamily {
@@ -57,10 +63,15 @@ enum AnkiFamily {
 
         if let parentId = card.parentCardId {
             // 子カードに答えた → ③④ 親が戻るか
-            guard let parent = cards.first(where: { $0.id == parentId }), parent.state.parentPaused else { return result }
-            let kids = cards.filter {
-                $0.parentCardId == parentId && !$0.state.suspended
-                    && ($0.state.childState ?? AnkiCardState.childActive) == AnkiCardState.childActive
+            guard let parent = cards.first(where: { $0.id == parentId }) else { return result }
+            let kids = activeChildren(of: parentId, in: cards)
+            guard parent.state.parentPaused else {
+                // ⑤ の途中: 言えた子から 1 枚ずつ休む(「もう一度」などで今日また出る子は、まだ休まない)
+                guard isRechecking(parent: parent.state, now: now), result.state.stage == .review,
+                      kids.contains(where: { $0.id == card.id }) else { return result }
+                result.state.childState = AnkiCardState.childResting
+                if kids.count == 1 { result.event = .recheckDone }
+                return result
             }
             let learned = kids.allSatisfy { kid in
                 let s = kid.id == card.id ? result.state : kid.state
@@ -76,26 +87,24 @@ enum AnkiFamily {
                     result.changes.append(AnkiFamilyChange(cardId: kid.id, before: kid.state, after: after))
                 }
             }
-            var after = parent.state
-            after.parentPaused = false
-            after.againStreak = 0
-            // 出る日だけ変える(次の日)。FSRS の記録はそのまま
-            let tomorrow = AnkiDay.number(of: now) + 1
-            switch after.stage {
-            case .review:
-                after.dueDay = AnkiDay.key(number: tomorrow)
-            case .learning, .relearning:
-                after.dueAt = startOf(day: tomorrow)
-            case .new:
-                break
-            }
+            let after = returningTomorrow(parent.state, now: now)
             result.changes.append(AnkiFamilyChange(cardId: parent.id, before: parent.state, after: after))
             result.event = .parentReturns
             return result
         }
 
         // 親になりうるカードに答えた → ①⑤
-        guard rating == 1, result.state.againStreak >= preset.childAgainThreshold else { return result }
+        guard rating == 1, result.state.againStreak >= preset.childAgainThreshold else {
+            // ⑤ でその日に終わらなかった子が残っていたら、親に答えたところで休ませる
+            if !card.state.parentPaused {
+                for kid in activeChildren(of: card.id, in: cards) {
+                    var after = kid.state
+                    after.childState = AnkiCardState.childResting
+                    result.changes.append(AnkiFamilyChange(cardId: kid.id, before: kid.state, after: after))
+                }
+            }
+            return result
+        }
         let kids = cards.filter { $0.parentCardId == card.id && !$0.state.suspended }
         if kids.isEmpty {
             // ① ちょうど回数に届いたときだけ知らせる(何度も出てうるさくならないように)
@@ -105,7 +114,7 @@ enum AnkiFamily {
             }
             return result
         }
-        // ⑤ 子をもう一度出す(その日のうちに)。親は休む
+        // ⑤ 子を、その日だけもう一度出す。親は次の日に出る
         let today = AnkiDay.key(of: now)
         for kid in kids {
             var after = kid.state
@@ -122,10 +131,48 @@ enum AnkiFamily {
                 result.changes.append(AnkiFamilyChange(cardId: kid.id, before: kid.state, after: after))
             }
         }
-        result.state.parentPaused = true
-        result.state.againStreak = 0
+        result.state = returningTomorrow(result.state, now: now)
         result.event = .childrenWoken(count: kids.count)
         return result
+    }
+
+    /// 休んでいない子(一時停止したものはのぞく)
+    static func activeChildren(of parentId: UUID, in cards: [AnkiCard]) -> [AnkiCard] {
+        cards.filter {
+            $0.parentCardId == parentId && !$0.state.suspended
+                && ($0.state.childState ?? AnkiCardState.childActive) == AnkiCardState.childActive
+        }
+    }
+
+    /// 親を次の日に出す。変えるのは出る日だけで、FSRS の記録はそのまま
+    private static func returningTomorrow(_ state: AnkiCardState, now: Date) -> AnkiCardState {
+        var after = state
+        after.parentPaused = false
+        after.againStreak = 0
+        let tomorrow = AnkiDay.number(of: now) + 1
+        switch after.stage {
+        case .review:
+            after.dueDay = AnkiDay.key(number: tomorrow)
+        case .learning, .relearning:
+            after.dueAt = startOf(day: tomorrow)
+        case .new:
+            break
+        }
+        return after
+    }
+
+    /// ⑤ の途中(子を「その日だけ」もう一度出しているあいだ)か。親が出る番になったら(次の日の 4:00)終わり
+    static func isRechecking(parent: AnkiCardState, now: Date) -> Bool {
+        guard !parent.parentPaused else { return false }
+        if let dueAt = parent.dueAt { return now < dueAt }
+        if let dueDay = parent.dueDay { return AnkiDay.key(of: now) < dueDay }
+        return false
+    }
+
+    /// 休んでいない子を、今出してよいか。親が戻っているときは、⑤ の途中だけ出す
+    /// (親が一時停止・新規のときは、子を止めると両方とも出なくなるので、そのまま出す)
+    static func canShow(childOf parent: AnkiCardState, now: Date) -> Bool {
+        parent.parentPaused || parent.suspended || parent.stage == .new || isRechecking(parent: parent, now: now)
     }
 
     /// Anki の日 day のはじまり(日本時間の 4:00)
