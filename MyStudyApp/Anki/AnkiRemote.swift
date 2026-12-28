@@ -2,7 +2,7 @@ import Foundation
 import Supabase
 
 // Anki のテーブルを読む・答えを送る(Supabase との通信)。
-// 読むのは「自分の行だけ」(RLS)。書くのは anki_submit_reviews という関数だけで、テーブルに直接は書きません。
+// 読むのは「自分の行だけ」(RLS)。書くのは anki_submit_reviews などの関数だけで、テーブルに直接は書きません。
 extension RemoteAPI: AnkiAPI {
     func fetchAnkiSnapshot(todayKey: String) async throws -> AnkiSnapshot {
         async let presets: [AnkiPreset] = fetchAllRows("anki_presets")
@@ -53,6 +53,28 @@ extension RemoteAPI: AnkiAPI {
     func fetchAnkiMistakes() async throws -> [AnkiMistake] {
         try await fetchAllRows("anki_card_mistakes",
                                columns: "id, card_id, kind, text, aliases, correct, note, sort_order")
+    }
+
+    func setAnkiMistakes(_ changes: [AnkiMistakeChange]) async throws {
+        guard !changes.isEmpty else { return }
+        try await supabase
+            .rpc("anki_app_set_mistakes", params: MistakeParams(p_changes: changes))
+            .execute()
+    }
+
+    func editAnkiFronts(_ edits: [AnkiFrontEdit]) async throws {
+        guard !edits.isEmpty else { return }
+        try await supabase
+            .rpc("anki_app_edit_fronts", params: FrontParams(p_edits: edits))
+            .execute()
+    }
+
+    private struct MistakeParams: Encodable, Sendable {
+        let p_changes: [AnkiMistakeChange]
+    }
+
+    private struct FrontParams: Encodable, Sendable {
+        let p_edits: [AnkiFrontEdit]
     }
 
     func fetchAnkiLookupMarks() async throws -> [AnkiLookupMark] {

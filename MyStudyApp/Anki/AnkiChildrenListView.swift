@@ -5,6 +5,8 @@ struct AnkiChildrenRoute: Hashable {}
 // 「子カードを覚えている親」の一覧。どのカードが苦手で、子をどこまで覚えたかを見る画面
 struct AnkiChildrenListView: View {
     let store: AnkiStore
+    /// 「問題文を直す」で開いているカード(休んでいる親・子も、ここから直せる)
+    @State private var editing: AnkiCard?
 
     var body: some View {
         List {
@@ -39,6 +41,8 @@ struct AnkiChildrenListView: View {
                                 .font(.caption)
                                 .textCase(nil)
                         }
+                        editButton(parent, title: "親の問題文を直す")
+                            .textCase(nil)
                     }
                 }
             }
@@ -46,6 +50,18 @@ struct AnkiChildrenListView: View {
         .themedList()
         .navigationTitle("子カード")
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(item: $editing) { card in
+            AnkiFrontEditorView(store: store, card: card)
+        }
+    }
+
+    private func editButton(_ card: AnkiCard, title: String) -> some View {
+        Button {
+            editing = card
+        } label: {
+            Label(title, systemImage: "pencil").font(.caption.weight(.semibold))
+        }
+        .buttonStyle(.borderless)
     }
 
     private var days: Int {
@@ -69,6 +85,7 @@ struct AnkiChildrenListView: View {
                 Text(status(child))
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                editButton(child, title: "この子の問題文を直す")
             }
         }
     }

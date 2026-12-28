@@ -1,6 +1,7 @@
 import Foundation
 
-/// カードごとの「よくある間違い」1 つ(チャットの Claude が anki_set_mistakes で決める。アプリは読むだけ)
+/// カードごとの「よくある間違い」1 つ。
+/// チャットの Claude が anki_set_mistakes で決めるほか、本人もアプリで足す・直す・消すことができる(AnkiMistakeEditorView)
 struct AnkiMistake: Codable, Equatable, Identifiable, Sendable {
     let id: UUID
     var cardId: UUID
