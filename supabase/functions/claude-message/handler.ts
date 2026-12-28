@@ -3,17 +3,16 @@
 //   アプリが send_claude_message でメッセージを保存したあとに、{ "id": "…" } を送ってくる。
 //   1. ログインの鍵から「だれか」を調べる
 //   2. 写真を開くための、期限つきのリンクを作る
-//   3. Claude の自動タスクに合図を送る(送るのはメッセージの id だけ。文と写真は送らない)
+//   3. Claude の自動タスクに合図を送る(送るのはメッセージの id だけ。文と写真は送らない)。
+//      自動タスクは、返事がまだのメッセージを自分で探して読む
 //
-//   合図の送り先と鍵は、Supabase の Secrets からだけ読む(ここにもアプリにも書かない)
-//     CLAUDE_FIRE_URL   … https://api.anthropic.com/v1/claude_code/routines/trig_…/fire
-//     CLAUDE_FIRE_TOKEN … その自動タスク専用の鍵
+//   合図の鍵(CLAUDE_FIRE_TOKEN)は、Supabase の Secrets からだけ読む(ここにもアプリにも書かない)
 
 export interface Env {
   url: string;
   serviceKey: string;
   publicKey: string;
-  fireUrl?: string;
+  fireUrl: string;
   fireToken?: string;
 }
 
@@ -33,7 +32,7 @@ export async function handle(request: Request, env: Env, http: typeof fetch = fe
 
   const id = String((await request.json().catch(() => null))?.id ?? "").toLowerCase();
   if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id)) return json({ error: "id が正しくありません" }, 400);
-  if (!env.fireUrl?.startsWith("https://api.anthropic.com/") || !env.fireToken) return json({ status: "not_ready" });
+  if (!env.fireToken) return json({ status: "not_ready" });
 
   const admin = { "content-type": "application/json", apikey: env.serviceKey, authorization: `Bearer ${env.serviceKey}` };
   const rpc = async (name: string, args: Record<string, unknown>) => {
@@ -63,7 +62,12 @@ export async function handle(request: Request, env: Env, http: typeof fetch = fe
 
     const fired = await http(env.fireUrl, {
       method: "POST",
-      headers: { "content-type": "application/json", "anthropic-version": "2023-06-01", authorization: `Bearer ${env.fireToken}` },
+      headers: {
+        "content-type": "application/json",
+        "anthropic-version": "2023-06-01",
+        "anthropic-beta": "experimental-cc-routine-2026-04-01",
+        authorization: `Bearer ${env.fireToken}`,
+      },
       body: JSON.stringify({ text: `message_id: ${id}` }),
     });
     if (!fired.ok) throw new Error(`fire ${fired.status}`);

@@ -1153,4 +1153,4 @@ select id, kind, body, created_at at time zone 'Asia/Tokyo' as sent from public.
 - `claude_pull_forward` で動かせるのは、終わった予定よりあとの、`source = 'claude'`・未チェックの予定だけ(`授業` `睡眠` はのぞく)。早くする方向だけで、今より前にはできない
 - 写真のリンクは7日で切れる(写真そのものは、非公開の置き場所 `claude-photos` に残る)
 - 送れるのは24時間で20回まで。送れる人は `claude_inbox_users` に入っている人だけ
-- 合図のしくみ: Edge Function `claude-message` が、メッセージの id だけを自動タスクに送る。送り先と鍵は Supabase の Secrets(`CLAUDE_FIRE_URL` `CLAUDE_FIRE_TOKEN`)にある
+- 合図のしくみ: Edge Function `claude-message` が、メッセージの id だけを自動タスクに送る。自動タスクは、返事がまだのメッセージを自分で探して読む。鍵は Supabase の Secrets(`CLAUDE_FIRE_TOKEN`)にある

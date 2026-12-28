@@ -958,7 +958,7 @@ Apple のスクリーンタイムの仕組みは iPhone・iPad 用なので、Ma
 
 ## Claude に送る(制限中でも、文と写真を送れる)
 
-- 「今日」タブの **Claude に送る** を開くと、制限中でも Claude に文と写真を送れます。返事は同じ画面に出ます(1〜数分かかります)
+- 「今日」タブの **Claude に送る** を開くと、制限中でも Claude に文と写真を送れます。返事は同じ画面に出ます(ふつう1〜3分)
 - **早く終わった**: 終わった予定を選び、答案を撮って送ります。Claude が写真を見て、次の予定を前に詰めます。ほかのアプリの制限は、元の終わりの時刻まで続きます
 - **質問・そのほか**: 予定は動きません。返事だけが届きます
 - 追加の料金はかかりませんが、Claude の契約の使用量を使います(24時間で20回まで)
@@ -968,8 +968,8 @@ Apple のスクリーンタイムの仕組みは iPhone・iPad 用なので、Ma
 Claude を起こすための鍵を、Supabase に入れます。鍵はパスワードと同じなので、チャットやメモに貼らないでください。
 
 1. パソコンのブラウザで https://claude.ai/code/routines を開き、「アプリからのメッセージに返事をする」を開く
-2. **Edit** →「Trigger」の **+** → **API** を選び、**Generate token** を押す。出てきた URL と鍵をコピーする(鍵は1回しか表示されません)
-3. Supabase の Edge Functions → **Secrets** に、`CLAUDE_FIRE_URL`(URL)と `CLAUDE_FIRE_TOKEN`(鍵)の名前で入れる
+2. **Edit** →「Trigger」の **+** → **API** を選び、**Generate token** を押す。出てきた鍵をコピーする(1回しか表示されません)
+3. Supabase の Edge Functions → **Secrets** で、Name に `CLAUDE_FIRE_TOKEN`、Value に鍵を入れて保存する
 
 鍵が外にもれたと思ったら、同じ画面で作り直して、`CLAUDE_FIRE_TOKEN` を入れ直してください。
 
