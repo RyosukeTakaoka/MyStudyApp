@@ -838,11 +838,14 @@ struct AnkiStudyView: View {
         case .suggestChildren(let parentId, let drafts):
             if let parent = store.card(id: parentId) { suggestion = Suggestion(parent: parent, drafts: drafts) }
         case .childrenWoken(let count):
-            showToast(Toast(text: "子カード \(count) 枚をもう一度出します(このカードはお休み)",
+            showToast(Toast(text: "子カード \(count) 枚を今日だけもう1回出します(このカードは明日)",
                             systemImage: "square.split.2x1", color: .appOrange))
         case .parentReturns:
             showToast(Toast(text: "子を全部覚えました。元のカードが明日もどります", systemImage: "arrow.uturn.left.circle.fill",
                             color: .appGreen))
+        case .recheckDone:
+            showToast(Toast(text: "子をもう1回、全部言えました。明日は元のカードが出ます",
+                            systemImage: "arrow.uturn.left.circle.fill", color: .appGreen))
         case nil:
             showHabitToast(from: previousDrill, to: nextDrill, rating: outcome.rating)
         }
