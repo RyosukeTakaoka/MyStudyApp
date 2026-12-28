@@ -371,14 +371,18 @@ final class ScreenTimeController {
         // (起動してすぐは、許可してあっても「まだ」と返ることがあるので、登録ずみのものも消さない)
         guard isReady else { return }
         let now = Date()
-        // もう始まっている時間帯は、予定を消したり直したりしても、元の終了時刻まで残す
+        // もう始まっている時間帯は、本人が予定を消したり直したりしても、元の終了時刻まで残す。
+        // Claude が予定を変えたときは、始まったあとでも新しい予定に合わせる
         let windows = FocusPlan.keepingStarted(FocusPlan.blockWindows(items: items, originals: originals, now: now),
-                                               saved: FocusBlockStore.load(AppGroup.defaults), now: now)
+                                               saved: FocusBlockStore.load(AppGroup.defaults),
+                                               items: items, originals: originals,
+                                               planIds: FocusBlockStore.loadPlanIds(AppGroup.defaults), now: now)
         let newNames = windows.map(\.name)
 
         // 監視の登録は裏の列で行う(係の返事を画面で待たない)。ここでは、登録できたものとして先に進める。
         // 登録できなかったものがあれば、あとで(列の中で)記録から外し、理由を画面に出す
         FocusBlockStore.save(windows, AppGroup.defaults)
+        FocusBlockStore.savePlanIds(items, AppGroup.defaults)
         DeviceActivityQueue.async { center in
             // 前に登録した名前は、列の中で読む・書く(続けて呼ばれても、前の登録の結果を見てから決められる)
             let oldNames = AppGroup.defaults.stringArray(forKey: Self.scheduledKey) ?? []
@@ -417,7 +421,7 @@ final class ScreenTimeController {
             }
         }
 
-        // 前の版でかかった自動の集中モード(23:59 まで続く形)は、今の形の時間帯に切りかえる
+        // 今かかっている時間帯が無くなったら(Claude が予定を変えた・前の版の形)、今の時間帯に切りかえる。無ければ外れる
         if let active = flags.windowName, FocusPlan.kind(fromName: active) == "block", !newNames.contains(active) {
             flags.finish(name: active, now: now, blocks: windows)
         }
@@ -453,6 +457,7 @@ final class ScreenTimeController {
         flags.beginCoveringBlock(now: now, blocks: kept)
         FocusFlagsStore.save(flags, AppGroup.defaults)
         FocusBlockStore.save(kept, AppGroup.defaults)
+        FocusBlockStore.forgetPlanIds(AppGroup.defaults)   // ほかのアカウントの予定を「Claude の入れ直し」とみなさないように
         FocusClassStore.save([], AppGroup.defaults)
         FocusShield.sync()
         // 1日の使用上限: 監視は上の stopMonitoring で止まる。止め方を外し、次の refresh() で登録しなおされるようにする。

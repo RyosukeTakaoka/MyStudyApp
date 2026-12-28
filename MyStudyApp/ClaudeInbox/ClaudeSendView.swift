@@ -113,7 +113,7 @@ struct ClaudeSendView: View {
         if let end = selectedItem?.endMinutes {
             // 集中モードが、選んだ予定より長く続くこともある
             let focus = focusUntil.map { max(end, DayKey.minutesOfDay($0)) } ?? end
-            text += "ほかのアプリの制限は、\(ClockText.text(focus)) まで続きます。"
+            text += "ほかのアプリの制限は、今は \(ClockText.text(focus)) までです。Claude が予定を変えたら、制限も新しい予定に合わせて変わります。"
         }
         return text
     }

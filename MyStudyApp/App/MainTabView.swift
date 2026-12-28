@@ -171,7 +171,7 @@ struct MainTabView: View {
         guard let first = replied.first else { return }
         PlanBannerPresenter.shared.show(PlanNotice(kind: .completed, heading: "Claude から返事が届きました",
                                                    title: first.reply ?? "", detail: nil))
-        if replied.contains(where: { $0.moves?.isEmpty == false }) { dayStore.requestSync() }
+        dayStore.requestSync()   // Claude が予定を変えていたら、予定と集中モードの時間もすぐ合わせる
     }
 
     private func openMonth() {
