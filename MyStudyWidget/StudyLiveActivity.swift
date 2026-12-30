@@ -53,7 +53,9 @@ struct StudyLiveActivity: Widget {
                     .font(.system(size: 15, weight: .semibold).monospacedDigit())
                     .onIsland()
             } minimal: {
-                ProgressRing(face: face, size: 20, line: 3).onIsland()
+                // ほかのアプリが音楽・動画を流していると、こちらは小さい丸だけになる。
+                // 輪だけだと、始めたばかりのときに何も出ていないように見えるので、時間の数字を出す
+                MinimalTime(face: face).onIsland()
             }
             .keylineTint(Color(hex: face.isOver ? 0xFF8A3D : 0x5B8CFF))
         }
@@ -145,6 +147,26 @@ private struct BigTime: View {
         if let paused = face.state.pausedElapsed { return paused >= 3600 ? 60 : 44 }
         let elapsed = Date().timeIntervalSince(face.state.startedAt)
         return elapsed >= 45 * 60 || (face.state.plannedMinutes ?? 0) > 60 ? 60 : 44
+    }
+}
+
+/// 小さい丸に出す、経過した時間(一時停止中は「‖」)
+private struct MinimalTime: View {
+    let face: Face
+
+    var body: some View {
+        if face.isPaused {
+            ProgressRing(face: face, size: 20, line: 3)
+        } else {
+            // 自動で進む時間の文字は、幅を決めないと広がってしまう。「1:02:03」のときは、縮めて入れる
+            Text(face.state.startedAt, style: .timer)
+                .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                .foregroundStyle(face.color)
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+                .multilineTextAlignment(.center)
+                .frame(width: 34)
+        }
     }
 }
 
