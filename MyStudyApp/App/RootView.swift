@@ -51,6 +51,7 @@ struct RootView: View {
                         WidgetBridge.clear()
                         LiveActivityController.endAll()
                         AnkiAwayActivityController.endAll()
+                        AnkiAwayActivityController.clearSynced()
                         AnkiAwayLog().clear()
                         StudyTimer().cancelAll()
                         ScreenTimeController.resetAll()

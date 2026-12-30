@@ -76,18 +76,37 @@ struct AnkiAwayLog {
         return seconds
     }
 
-    /// その日(0時〜24時)の離脱の合計(秒)。日をまたいだ回は、その日の分だけ数える。
-    /// 今離れている最中の分は入れない(戻ったときに足す)
-    func totalSeconds(on dayKey: String, calendar: Calendar = DayKey.gregorian()) -> TimeInterval {
-        // DayKey.date は「その日の正午」を返すので、0時にそろえる
-        guard let noon = DayKey.date(from: dayKey, calendar: calendar) else { return 0 }
-        let dayStart = calendar.startOfDay(for: noon)
-        guard let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart) else { return 0 }
-        return entries.reduce(0) { sum, entry in
-            let start = max(entry.start, dayStart)
-            let end = min(entry.end, dayEnd)
-            return sum + max(0, end.timeIntervalSince(start))
+    /// from〜to のあいだの離脱の合計(秒)。今離れている最中の分は入れない。
+    /// synced: サーバーから読んだ離脱の記録(ほかの端末の分)。重なっている分は1回だけ数える
+    func totalSeconds(from: Date, to: Date, synced: [StudySession] = []) -> TimeInterval {
+        let pieces = (entries + synced.map { Entry(start: $0.startedAt, end: $0.endedAt) })
+            .map { (start: max($0.start, from), end: min($0.end, to)) }
+            .filter { $0.end > $0.start }
+            .sorted { $0.start < $1.start }
+        var total: TimeInterval = 0
+        var counted = from   // ここまでは数え終わった
+        for piece in pieces {
+            total += max(0, piece.end.timeIntervalSince(max(piece.start, counted)))
+            counted = max(counted, piece.end)
         }
+        return total
+    }
+
+    /// ダイナミックアイランドに出す「今日の離脱」を数え始める時刻と、次に 0 に戻す時刻。
+    /// 区切りは 0時ではなく、その日の起きる時刻にする(寝ている時間が入ると、朝から何時間もの離脱になるため)。
+    /// 起きる時刻の決め方はアラームと同じ(予定の「起きる」→ 前の夜の睡眠の予定 → 設定の起きる時刻)
+    static func dayRange(now: Date, items: [PlanItem], sleeps: [SleepPlan], fallbackMinutes: Int,
+                         calendar: Calendar = DayKey.gregorian()) -> (start: Date, next: Date) {
+        let today = DayKey.today(now: now, calendar: calendar)
+        func wake(_ offset: Int) -> Date {
+            let day = DayKey.adding(offset, to: today, calendar: calendar)
+            return AlarmPlanner.wakeTime(day: day, items: items, sleeps: sleeps,
+                                         fallbackMinutes: fallbackMinutes, calendar: calendar)
+                ?? calendar.startOfDay(for: now.addingTimeInterval(Double(offset) * 24 * 3600))
+        }
+        // 今日の起きる時刻より前(夜中)は、まだ前の日の続き
+        let wakeToday = wake(0)
+        return now < wakeToday ? (wake(-1), wakeToday) : (wakeToday, wake(1))
     }
 
     /// その日の離脱の回数(その日に始まった回)

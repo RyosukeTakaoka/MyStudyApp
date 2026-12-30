@@ -67,6 +67,7 @@ struct MainTabView: View {
             AnkiAwayActivityController.becameActive()
             await reconcileAway()
             AnkiAwayActivityController.prepare()
+            await AnkiAwayActivityController.loadSynced()
         }
         // Anki タブを開いている時間を数える(タブを切りかえた・開いたデッキが変わった・アプリを閉じた で区切る)
         .onChange(of: tab) { _, newTab in
@@ -107,7 +108,11 @@ struct MainTabView: View {
                 // 離脱していたら、離れていた分を記録に入れてサーバーに送る(勉強画面が「おかえりなさい」を出す)。
                 // ほかの端末で閉じた離脱も、ここで終わりにする
                 AnkiAwayActivityController.becameActive()
-                Task { await reconcileAway() }
+                Task {
+                    await reconcileAway()
+                    // 今日の離脱の合計に、ほかの端末の分も入れるため
+                    await AnkiAwayActivityController.loadSynced()
+                }
                 // 次に閉じたときのために、離脱タイマーの表示を用意しておく
                 AnkiAwayActivityController.prepare()
             }
