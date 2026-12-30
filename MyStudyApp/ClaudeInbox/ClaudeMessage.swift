@@ -80,6 +80,8 @@ extension ClaudeMessage.Status {
 }
 
 enum ClaudeInboxRules {
+    /// やりとりを一度に読む件数
+    static let pageSize = 10
     static let maxPhotos = 8
     static let maxBodyLength = 2000
 
