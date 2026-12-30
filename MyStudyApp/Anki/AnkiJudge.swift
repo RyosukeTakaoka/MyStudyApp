@@ -152,11 +152,11 @@ struct AnkiTypingStats: Equatable, Sendable {
 
 /// カードの HTML を、ふつうの文にする(データベースの anki_plain と同じ考え方)
 enum AnkiHTML {
-    /// メモの目印(自分で書いた 📝、チャットの Claude が anki_append_memo で書く【間違いメモ】)
+    /// 裏に書いてあるメモの目印(📝・【間違いメモ】)。12/30 から、メモは「解説」に書く。ここは前の書き方で残っているもの用
     static let memoMarks = ["📝", "【間違いメモ】"]
 
     /// 裏を「答え」と「メモ」に分ける。メモは、線(<hr>)のあとに目印をつけて書いた部分(答練でまちがえた記録など)。
-    /// メモは採点(色・AI)に使わず、そのまま見せるだけにする
+    /// メモは採点(色・AI)に使わず、答えにも出さない(「解説」の枠に出す)
     static func splitMemo(_ html: String) -> (answer: String, memo: String) {
         var searchStart = html.startIndex
         while let hr = html.range(of: "<hr", options: .caseInsensitive, range: searchStart..<html.endIndex) {
@@ -167,6 +167,13 @@ enum AnkiHTML {
             searchStart = hr.upperBound
         }
         return (html, "")
+    }
+
+    /// 裏に残っているメモを、「解説」の枠に出す形にする(先頭の線は外す)。メモが無ければ空
+    static func memoForExplanation(_ back: String) -> String {
+        let memo = splitMemo(back).memo
+            .replacingOccurrences(of: "^<hr[^>]*>", with: "", options: [.regularExpression, .caseInsensitive])
+        return memo.isEmpty ? "" : "<div style=\"margin:0 0 1em\">\(memo)</div>"
     }
 
     static func plain(_ html: String) -> String {

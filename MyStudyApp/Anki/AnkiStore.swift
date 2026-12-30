@@ -283,8 +283,13 @@ final class AnkiStore {
 
     func note(for card: AnkiCard) -> AnkiNote? { snapshot.notes.first { $0.id == card.noteId } }
 
-    /// カードの解説(HTML)。子カードで自分の解説が空なら、親カードのノートの解説を使う
+    /// カードの解説(HTML)。裏の線の下に間違いメモが残っていたら、答えの下ではなく、ここ(解説のいちばん上)に出す
     func explanation(for card: AnkiCard) -> String {
+        AnkiHTML.memoForExplanation(note(for: card)?.back ?? "") + ownOrParentExplanation(for: card)
+    }
+
+    /// 子カードで自分の解説が空なら、親カードのノートの解説を使う
+    private func ownOrParentExplanation(for card: AnkiCard) -> String {
         let own = note(for: card)?.explanation ?? ""
         if !AnkiExplanationView.isBlank(own) { return own }
         guard let parentId = card.parentCardId, let parent = self.card(id: parentId) else { return own }
@@ -295,14 +300,20 @@ final class AnkiStore {
         snapshot.keywords.filter { $0.cardId == card.id }.sorted { $0.sortOrder < $1.sortOrder }
     }
 
-    /// カードの「よくある間違い」。親カードと子カードの分もふくむ(同じ言葉は 1 つだけ。自分の分を先に)
+    /// カードの「よくある間違い」。親カードと子カードの分もふくむ(同じ言葉は 1 つだけ)。このカードの答えに出てくる順
     func mistakes(for card: AnkiCard) -> [AnkiMistake] {
         guard !snapshot.mistakes.isEmpty else { return [] }
         let family = Set(snapshot.cards.filter { $0.parentCardId == card.id || $0.id == card.parentCardId }.map(\.id))
         let own = snapshot.mistakes.filter { $0.cardId == card.id }.sorted { $0.sortOrder < $1.sortOrder }
         let others = snapshot.mistakes.filter { family.contains($0.cardId) }.sorted { $0.sortOrder < $1.sortOrder }
         var seen = Set<String>()
-        return (own + others).filter { seen.insert($0.kind + AnkiJudge.normalize($0.text)).inserted }
+        let unique = (own + others).filter { seen.insert($0.kind + AnkiJudge.normalize($0.text)).inserted }
+        return AnkiMistakes.inAnswerOrder(unique, answer: answerText(for: card))
+    }
+
+    /// 裏の答えを、ふつうの文にしたもの(メモは入れない)
+    func answerText(for card: AnkiCard) -> String {
+        AnkiHTML.plain(AnkiHTML.splitMemo(note(for: card)?.back ?? "").answer)
     }
 
     // MARK: 本人が直す(問題文・よくある間違い)

@@ -169,7 +169,7 @@ Mac の Anki ──(移行スクリプト scripts/anki_migrate/)──▶ Supaba
 | `anki_add_notes(user, notes, options)` | ★1 | カードを足す(重複・似ているは止める。下の決まり。`fields` に `解説` があれば一緒に入れる) |
 | `anki_find_similar(user, text, deck, limit)` | ★1 | 足す前に被りを探す |
 | `anki_update_note(user, note_id, fields, tags_add, tags_remove)` | ★1 | 中身・タグを直す(もとから無いフィールドは書けない。ただし `解説` だけは足せる・`""` で消せる。12/21) |
-| `anki_append_memo(user, note_id, memo)` | ★1 | 間違いメモを足す |
+| `anki_append_memo(user, note_id, memo)` | ★1 | 間違いメモを「解説」に足す(12/30 から。裏には書かない) |
 | `anki_set_keywords(user, card_id, keywords)` / `_bulk` | ★1 | キーワードを入れる |
 | `anki_set_suspended(user, card_ids, bool)` | ★1 | 一時停止・解除 |
 | `anki_set_due(user, card_ids, spec)` | ★1 | 出題日を変える(`0` `1` `3-7` `!`) |
@@ -362,7 +362,7 @@ Mac の Anki ──(移行スクリプト scripts/anki_migrate/)──▶ Supaba
 - 12/21 に 323 枚へ入れ済み(表・裏から出典などを移したもの)
 - アプリ: `AnkiNote.explanation`(`fields["解説"]`)。`AnkiStore.explanation(for:)` は、子カードで自分の解説が空なら親カードのノートの解説を返す
 - 表示: 共通の部品 `AnkiExplanationView`(見出し「解説」・薄い背景の角丸の枠・中身は `AnkiCardHTML` なので数式・太字・`<br>`・画像が使える。空なら何も出さない)
-  - 勉強画面: 答えを見たあとだけ、答えとメモのすぐ下・ハイライトの操作の上
+  - 勉強画面: 答えを見たあとだけ、答えのすぐ下・ハイライトの操作の上
   - 今日覚えるカード: 裏の下(この画面は裏がいつも見えているので、全文・穴抜きのどちらでも出る)
   - あとで調べる: 「答えを見る」で開いたとき、答えの下
     (「あとで調べる」を押したカードは、説明が入るまで `AnkiQueue` が出さない・数えない。説明が入った = `anki_lookup_marks.explained_at`。`20261223000000_anki_lookup_hold.sql`)
@@ -371,7 +371,7 @@ Mac の Anki ──(移行スクリプト scripts/anki_migrate/)──▶ Supaba
 - 関数(`20261221000000_anki_explanation.sql`): `anki_update_note` は `解説` だけ無くても足せる・空文字で消す。`anki_add_notes` は `解説` も入れる。
   `anki_children_add` は前から表と裏だけを入れる(子のノートに解説は入れない)。`anki_card_detail` は `fields` をそのまま返す
 - 検索: ふつうの言葉は `fields::text` を見るので解説の中も見つかる。`解説:*言葉*` で解説だけを探せる(`*` が無いと「ぴったり同じ」)
-- 📝・【間違いメモ】(裏の線の下)はこれまでどおり。解説とは別のもの
+- 📝・【間違いメモ】も「解説」に入れる(12/30 本人の希望。`20261230060000_anki_memo_to_explanation.sql`)。裏の線の下に残っているものは、アプリが「解説」の枠に出す
 
 ---
 
