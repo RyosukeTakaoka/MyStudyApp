@@ -45,6 +45,14 @@ struct ClaudeSendView: View {
                                 Task { await inbox.nudge(message) }
                             }
                         }
+                        if inbox.hasOlder {
+                            Button {
+                                Task { await inbox.loadOlder() }
+                            } label: {
+                                if inbox.isLoadingOlder { ProgressView() } else { Text("前のやりとりを見る") }
+                            }
+                            .disabled(inbox.isLoadingOlder)
+                        }
                     }
                 }
             }
@@ -65,6 +73,7 @@ struct ClaudeSendView: View {
                 if inbox.draft.isEmpty { inbox.draft.kind = finishable.isEmpty ? .question : .finished }
                 await inbox.refresh()
             }
+            .onDisappear { if !showsCamera { inbox.forgetOlder() } }
             // 返事を見たら、「新しい返事」のしるしを消す
             .task(id: inbox.unseenCount) { await inbox.markSeen() }
             .fullScreenCover(isPresented: $showsCamera) {
@@ -224,9 +233,13 @@ private struct ClaudeMessageRow: View {
     let onNudge: () -> Void
 
     var body: some View {
-        // 時間がたつと「返事がまだありません」に変わるので、30秒ごとに見直す
-        TimelineView(.periodic(from: .now, by: 30)) { context in
-            content(message.status(now: context.date))
+        if message.repliedAt != nil {
+            content(.replied)
+        } else {
+            // 時間がたつと「返事がまだありません」に変わるので、30秒ごとに見直す(返事が届いた分は、もう変わらない)
+            TimelineView(.periodic(from: .now, by: 30)) { context in
+                content(message.status(now: context.date))
+            }
         }
     }
 

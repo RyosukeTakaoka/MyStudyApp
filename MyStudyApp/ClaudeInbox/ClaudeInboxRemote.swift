@@ -4,7 +4,8 @@ import Supabase
 /// 「Claude に送る」の通信(本物は RemoteAPI。テストではニセモノに差しかえる)
 protocol ClaudeInboxAPI: Sendable {
     func canUseClaudeInbox() async throws -> Bool
-    func fetchClaudeMessages() async throws -> [ClaudeMessage]
+    /// 新しい順に limit 件だけ読む(写真は枚数だけで、中身は読まない)
+    func fetchClaudeMessages(limit: Int) async throws -> [ClaudeMessage]
     func uploadClaudePhoto(_ data: Data, path: String) async throws
     func sendClaudeMessage(id: UUID, kind: ClaudeMessage.Kind, body: String, photos: [String], itemId: UUID?) async throws
     /// Claude に合図を送る。返るのは notified / already / not_ready / failed
@@ -19,12 +20,12 @@ extension RemoteAPI: ClaudeInboxAPI {
         return !rows.isEmpty
     }
 
-    func fetchClaudeMessages() async throws -> [ClaudeMessage] {
+    func fetchClaudeMessages(limit: Int) async throws -> [ClaudeMessage] {
         try await supabase
             .from("claude_messages")
             .select("id, kind, body, photos, created_at, notified_at, opened_at, moves, reply, replied_at, seen_at")
             .order("created_at", ascending: false)
-            .limit(30)
+            .limit(limit)
             .execute()
             .value
     }

@@ -24,7 +24,11 @@ final class ClaudeInboxStore {
 
     /// この人が使えるか(使えなければ、入り口を出さない)
     private(set) var isAvailable: Bool
+    /// 新しい順。たまっても重くならないように、最近の分(shownLimit 件)だけ持つ
     private(set) var messages: [ClaudeMessage] = []
+    /// まだ読んでいない、もっと前のやりとりがあるか
+    private(set) var hasOlder = false
+    private(set) var isLoadingOlder = false
     private(set) var isSending = false
     /// 画面に出すお知らせ(送れなかった理由など)
     private(set) var problem: String?
@@ -34,6 +38,8 @@ final class ClaudeInboxStore {
 
     private let userId: UUID
     private let api: ClaudeInboxAPI
+    /// 今、何件まで読むか。「前のやりとりを見る」で増やし、画面を閉じたら元に戻す
+    private var shownLimit = ClaudeInboxRules.pageSize
     private nonisolated static let availableKey = "claudeInbox.available"
 
     init(userId: UUID, api: ClaudeInboxAPI = RemoteAPI()) {
@@ -56,13 +62,39 @@ final class ClaudeInboxStore {
             isAvailable = try await api.canUseClaudeInbox()
             UserDefaults.standard.set(isAvailable, forKey: Self.availableKey)
             guard isAvailable else { return }
+            let limit = shownLimit
+            // 1件多く読んで、もっと前の分があるかを知る
+            let fetched = try await api.fetchClaudeMessages(limit: limit + 1)
+            // 読んでいるあいだに件数が変わっていたら、使わない(新しい件数で読んだ分を消さないように)
+            guard limit == shownLimit else { return }
+            let latest = Array(fetched.prefix(limit))
+            hasOlder = fetched.count > limit
             let before = Set(messages.filter { $0.repliedAt == nil }.map(\.id))
-            messages = try await api.fetchClaudeMessages()
+            // 変わっていなければ入れ直さない(待っているあいだ10秒ごとに読むので、画面のむだな描き直しを防ぐ)
+            guard latest != messages else { return }
+            messages = latest
             let replied = messages.filter { $0.repliedAt != nil && before.contains($0.id) }
             if !replied.isEmpty { onReplied?(replied) }
         } catch {
             // 電波がないときなど。前に読んだ分をそのまま出しておく
         }
+    }
+
+    /// もっと前のやりとりも読む
+    func loadOlder() async {
+        guard hasOlder, !isLoadingOlder else { return }
+        isLoadingOlder = true
+        defer { isLoadingOlder = false }
+        shownLimit += ClaudeInboxRules.pageSize
+        await refresh()
+    }
+
+    /// 画面を閉じたら、最近の分だけに戻す
+    func forgetOlder() {
+        shownLimit = ClaudeInboxRules.pageSize
+        guard messages.count > shownLimit else { return }
+        messages = Array(messages.prefix(shownLimit))
+        hasOlder = true
     }
 
     /// 書いた内容を送る。送れたら true
