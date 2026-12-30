@@ -95,6 +95,19 @@ struct MainTabView: View {
                 }
             }
         }
+        // タイマーを始めた・止めたら、すぐ離脱タイマーの表示を消す・用意する
+        // (30秒ごとの確かめを待つと、止めてすぐ閉じたときに、ダイナミックアイランドに離脱が出ない)
+        .onChange(of: hub.timer.timers) { _, _ in
+            if appIsActive { AnkiAwayActivityController.prepare() }
+        }
+        // アプリを閉じたまま、ダイナミックアイランドのボタンでタイマーを再開したら、離脱をそこで終わりにする
+        // (止めたときに数え始めるのは MyStudyAppApp。画面が開いていないときでも動くように)
+        .onReceive(NotificationCenter.default.publisher(for: .studyTimerChangedFromWidget)) { _ in
+            guard scenePhase == .background else { return }
+            AnkiAwayActivityController.timerResumedWhileClosed { session in
+                dayStore.recordSession(session)
+            }
+        }
         .onChange(of: scenePhase) { _, phase in
             appIsActive = phase == .active
             updateAnkiRecording()

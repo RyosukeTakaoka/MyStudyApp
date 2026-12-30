@@ -19,7 +19,10 @@ import UIKit
 //   2. アプリを閉じると、その日の離脱の合計の続きから数え始める(12/30 本人の希望。前は毎回 0 から)。
 //      「その日」は起きる時刻から次の起きる時刻まで(寝ている時間を入れないため)。今回の分は、長押し・ロック画面に出す
 //   3. 戻ってきたら、離れていた時間を今日の「離脱」に足して、表示を「勉強中」に戻す
-//   4. タイマーが動いているときは、表示を消す(タイマーの表示を出すため)
+//   4. タイマーが動いているときは、表示を消す(タイマーの表示を出すため)。タイマーが止まったら、すぐ用意し直す
+//   5. アプリを閉じたまま、ダイナミックアイランドのボタンでタイマーを終わりにした・一時停止したときも、そこから数え始める
+//   ライブアクティビティは、始めてから 8 時間で iOS が終わりにする。終わった表示は直せないので、
+//   アプリを開くたびに、古くなった表示は作り直す(refreshAfter)
 @MainActor
 enum AnkiAwayActivityController {
     /// ほかのタイマーの表示(動いているとき 100)より大きくして、ダイナミックアイランドにはこちらを先に出す
@@ -29,7 +32,12 @@ enum AnkiAwayActivityController {
 
     private static var log: AnkiAwayLog { AnkiAwayLog() }
 
-    /// サーバーから読んだ、ほかの端末の分もふくむ離脱の記録(前の日の起きる時刻から)
+    /// 表示を作ってからこれだけたったら、アプリが前に出ているあいだに作り直す(8 時間の期限を、閉じたときに長く残すため)
+    private static let refreshAfter: TimeInterval = 30 * 60
+    /// 今の表示を作った時刻(アプリが終了しても残るように保存する)
+    private static let requestedKey = "anki.away.activity.requested"
+
+    /// サーバーから読んだ記録(全部の科目。離脱から睡眠・生活に変えた分を見分けるため)
     private static var synced: [StudySession] = []
 
     /// 今日の区切り(起きる時刻)
@@ -59,8 +67,10 @@ enum AnkiAwayActivityController {
 
     /// ほかの端末で数えた離脱も、今日の合計に入れられるように読んでおく(読めなければ、前に読んだ分とこの端末の分だけで数える)
     static func loadSynced(now: Date = Date()) async {
-        guard let sessions = try? await RemoteAPI().fetchSessions(from: dayRange(now: now).start, to: now) else { return }
-        synced = sessions.filter { $0.subject == DayTimeline.awaySubject }
+        // 起きる時刻をまたいだ記録も見分けられるように、1日前から読む
+        let from = dayRange(now: now).start.addingTimeInterval(-24 * 3600)
+        guard let sessions = try? await RemoteAPI().fetchSessions(from: from, to: now) else { return }
+        synced = sessions
     }
 
     /// 動いている(一時停止していない)予定のタイマーを始めた時刻
@@ -103,23 +113,56 @@ enum AnkiAwayActivityController {
         }
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         let state = makeState(awayStart: nil)
-        let activities = Activity<AnkiAwayActivityAttributes>.activities
-        if let current = activities.first {
-            update(current, state)
-            // 2つ以上あれば、残りは消す
-            for extra in activities.dropFirst() {
-                Task { await extra.end(nil, dismissalPolicy: .immediate) }
-            }
-            return
+        let requested = UserDefaults.standard.object(forKey: requestedKey) as? Date
+        let isFresh = requested.map { abs(Date().timeIntervalSince($0)) < refreshAfter } ?? false
+        let current = isFresh ? liveActivity : nil
+        // 使わない表示(終わったもの・古いもの・2つ目から)は消す
+        for extra in Activity<AnkiAwayActivityAttributes>.activities where extra.id != current?.id {
+            Task { await extra.end(nil, dismissalPolicy: .immediate) }
         }
+        if let current {
+            update(current, state)
+        } else {
+            request(state)
+        }
+    }
+
+    /// まだ動いている表示(8 時間で終わったもの・ロック画面で払ったものは、直しても出ないので使わない)
+    private static var liveActivity: Activity<AnkiAwayActivityAttributes>? {
+        Activity<AnkiAwayActivityAttributes>.activities.first {
+            $0.activityState == .active || $0.activityState == .stale
+        }
+    }
+
+    /// 新しい表示を始める(アプリが前に出ているあいだか、ダイナミックアイランドのボタンの処理の中でだけ始められる)
+    private static func request(_ state: AnkiAwayActivityAttributes.ContentState) {
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         do {
             _ = try Activity.request(
                 attributes: AnkiAwayActivityAttributes(deckName: activityName),
                 content: content(state),
                 pushType: nil
             )
+            UserDefaults.standard.set(Date(), forKey: requestedKey)
         } catch {
             print("離脱タイマーの表示を始められませんでした: \(error)")
+        }
+    }
+
+    /// アプリを閉じたまま、ダイナミックアイランド・ウィジェットのボタンでタイマーを止めたとき(MyStudyAppApp が呼ぶ)。
+    /// 動いているタイマーがなくなったら、そこから離脱として数え始める
+    static func timerStoppedWhileClosed() {
+        guard runningTimerStarts().isEmpty else { return }
+        left(place: nil)
+    }
+
+    /// アプリを閉じたまま、ボタンでタイマーを再開したとき(MainTabView が呼ぶ)。離脱をそこで終わりにする
+    static func timerResumedWhileClosed(record: @escaping (StudySession) -> Void) {
+        guard !runningTimerStarts().isEmpty, log.pendingSince != nil else { return }
+        let task = UIApplication.shared.beginBackgroundTask(withName: "app-away-resume")
+        Task {
+            await reconcile(record: record)
+            if task != .invalid { UIApplication.shared.endBackgroundTask(task) }
         }
     }
 
@@ -143,11 +186,12 @@ enum AnkiAwayActivityController {
         let since = log.pendingSince ?? now
         let state = makeState(awayStart: since, place: place, now: now)
         let device = deviceName
+        let current = liveActivity
+        // 用意してある表示がなければ、ここで始めてみる(ボタンの処理の中なら始められる)
+        if current == nil { request(state) }
         // アプリが後ろに下がっても、表示を直し終わる・サーバーに書き終わるまで少しだけ動かしてもらう
         Task {
-            for activity in Activity<AnkiAwayActivityAttributes>.activities {
-                await activity.update(content(state))
-            }
+            await current?.update(content(state))
             try? await RemoteAPI().startAwayState(since: since, device: device)
             if task != .invalid { UIApplication.shared.endBackgroundTask(task) }
         }

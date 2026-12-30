@@ -37,6 +37,10 @@ struct MyStudyAppApp: App {
                 controller.endForTimer()
             }
             NotificationCenter.default.post(name: .studyTimerChangedFromWidget, object: nil)
+            // アプリが裏にあるまま止めたら、その時刻から離脱として数え始める(表示もここで出す)
+            if event.action != .resume, UIApplication.shared.applicationState != .active {
+                AnkiAwayActivityController.timerStoppedWhileClosed()
+            }
             // 離れたら知らせる通知: 再開したら取り消す。アプリが裏にあるまま止めたら、その時刻から予約し直す
             Task { @MainActor in
                 if event.action == .resume {

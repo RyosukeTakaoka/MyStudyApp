@@ -77,9 +77,14 @@ struct AnkiAwayLog {
     }
 
     /// from〜to のあいだの離脱の合計(秒)。今離れている最中の分は入れない。
-    /// synced: サーバーから読んだ離脱の記録(ほかの端末の分)。重なっている分は1回だけ数える
+    /// synced: サーバーから読んだ記録(全部の科目)。離脱だけを数え、重なっている分は1回だけ数える。
+    /// 同じ id の記録がサーバーにあれば、サーバーのほうを使う(あとから睡眠・生活に変えた分を、離脱に数えないため)
     func totalSeconds(from: Date, to: Date, synced: [StudySession] = []) -> TimeInterval {
-        let pieces = (entries + synced.map { Entry(start: $0.startedAt, end: $0.endedAt) })
+        let syncedIds = Set(synced.map(\.id))
+        let local = entries.filter { !syncedIds.contains(Self.sessionId(start: $0.start)) }
+        let remote = synced.filter { $0.subject == DayTimeline.awaySubject }
+            .map { Entry(start: $0.startedAt, end: $0.endedAt) }
+        let pieces = (local + remote)
             .map { (start: max($0.start, from), end: min($0.end, to)) }
             .filter { $0.end > $0.start }
             .sorted { $0.start < $1.start }
