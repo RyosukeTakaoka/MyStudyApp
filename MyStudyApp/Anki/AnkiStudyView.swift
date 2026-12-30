@@ -429,7 +429,7 @@ struct AnkiStudyView: View {
             }
         }
         if phase == .answer {
-            // 📝 のメモ(線の下)は採点に使わない。色をつけずに、そのまま下に出す
+            // 📝 のメモは答えに出さない(下の「解説」の枠に出す。store.explanation)
             let parts = AnkiHTML.splitMemo(note.back)
             if typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 answerHeader("正しい答え")
@@ -439,14 +439,13 @@ struct AnkiStudyView: View {
                         html,
                         found: results.filter(\.found).map(\.keyword),
                         missing: results.filter { !$0.found }.map(\.keyword))
-                }), memo: parts.memo)
+                }))
             } else {
                 // Anki の「入力して答える」と同じように、打てたところ = 緑、抜けたところ = 赤
                 let missed = mistakeHits.filter(\.isMissing).flatMap(\.phrases)
                 answerHeader(missed.isEmpty ? "正しい答え(緑 = 打てた / 赤 = 抜けた)"
                                             : "正しい答え(緑 = 打てた / 赤 = 抜けた / 紫 = いつも抜ける)")
-                answerHTML(note: note, AnkiMath.protecting(parts.answer, { AnkiDiff.markHTML($0, typed: typed, mistakes: missed) }),
-                           memo: parts.memo)
+                answerHTML(note: note, AnkiMath.protecting(parts.answer, { AnkiDiff.markHTML($0, typed: typed, mistakes: missed) }))
             }
             // 解説(出典・考え方など)。答えの下の別の枠。採点・色・ハイライトには使わない
             if let card {
@@ -505,8 +504,8 @@ struct AnkiStudyView: View {
     // MARK: 答えのハイライト(気をつけようと思ったところ)
 
     /// 正しい答え。指でなぞって選ぶと、黄色のハイライトをつけられる(次にこのカードが出たときも残る)
-    private func answerHTML(note: AnkiNote, _ answer: String, memo: String) -> some View {
-        AnkiCardHTML(html: AnkiAnswerHighlight.wrap(answer) + memo,
+    private func answerHTML(note: AnkiNote, _ answer: String) -> some View {
+        AnkiCardHTML(html: AnkiAnswerHighlight.wrap(answer),
                      script: AnkiAnswerHighlight.state(store.answerHighlights(noteId: note.id)),
                      onSelection: { word in highlightSelection = word },
                      onHighlightMenu: { addHighlight(note: note) })
@@ -704,7 +703,9 @@ struct AnkiStudyView: View {
                 Label("くせ直し。この言葉を使って答える", systemImage: "wand.and.stars")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.appPurple)
-                ForEach(drill.words, id: \.self) { word in
+                // 答えに出てくる順(前の回の言葉に、今回の言葉を足していることがあるため、ここで並べる)
+                let words = AnkiMistakes.inAnswerOrder(drill.words, answer: card.map(store.answerText(for:)) ?? "") { $0 }
+                ForEach(words, id: \.self) { word in
                     Text(word).font(.title3.weight(.bold)).foregroundStyle(.appPurple)
                 }
             }

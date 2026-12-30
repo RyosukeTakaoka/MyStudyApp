@@ -77,6 +77,23 @@ enum AnkiMistakes {
         }
     }
 
+    /// 正しい答えに出てくる順(上から下)に並べる(12/30 本人の希望。登録した順は関係ない)。
+    /// 場所は「正しい言葉」で決める。答えに見つからないものは、元の順のまま最後に置く
+    static func inAnswerOrder(_ mistakes: [AnkiMistake], answer: String) -> [AnkiMistake] {
+        inAnswerOrder(mistakes, answer: answer) { $0.kind == "missing" ? $0.text : $0.correct ?? "" }
+    }
+
+    static func inAnswerOrder<Item>(_ items: [Item], answer: String, word: (Item) -> String) -> [Item] {
+        guard items.count > 1 else { return items }
+        let answerNorm = AnkiJudge.normalize(answer)
+        let keyed = items.enumerated().map { index, item -> (position: Int, index: Int, item: Item) in
+            let n = AnkiJudge.normalize(word(item))
+            guard !n.isEmpty, let range = answerNorm.range(of: n) else { return (Int.max, index, item) }
+            return (answerNorm.distance(from: answerNorm.startIndex, to: range.lowerBound), index, item)
+        }
+        return keyed.sorted { ($0.position, $0.index) < ($1.position, $1.index) }.map(\.item)
+    }
+
     /// 打った答えの色分けに、紫(.mistake)を重ねる
     static func mark(_ segments: [AnkiDiff.Segment], phrases: [String]) -> [AnkiDiff.Segment] {
         let units = segments.flatMap { s in AnkiDiff.units(s.text).map { (unit: $0, kind: s.kind) } }
