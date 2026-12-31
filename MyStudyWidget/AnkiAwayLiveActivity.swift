@@ -4,7 +4,8 @@ import WidgetKit
 
 // 離脱タイマー: アプリを閉じて(予定のタイマーなしで)離れている時間を、ダイナミックアイランドとロック画面に出します。
 // 睡眠・生活の予定のあいだは、数字を止めます(どこで止めるかは、アプリが先に決めて渡します)。
-// 大きい数字は、その日(起きる時刻から)の離脱の合計。今回の分は、長押しで広げたときとロック画面に、小さく出します。
+// ダイナミックアイランドは、左が今の離脱、右がその日(起きる時刻から)の離脱の合計です。
+// ロック画面は、大きい数字が今日の合計、小さい数字が今回の分です。
 // 数字は表示側が自動で進めるので、アプリが後ろに下がっていても動きます。
 struct AnkiAwayLiveActivity: Widget {
     var body: some WidgetConfiguration {
@@ -14,51 +15,57 @@ struct AnkiAwayLiveActivity: Widget {
                 .padding()
         } dynamicIsland: { context in
             DynamicIsland {
+                // 閉じているときと同じ並び: 左 = 今の離脱、右 = 今日の合計
                 DynamicIslandExpandedRegion(.leading) {
-                    Label(context.state.awayStart == nil ? "勉強中" : "今日の離脱",
-                          systemImage: AwayStyle.icon(context.state, isStale: context.isStale))
-                        .font(.caption.bold())
-                        .foregroundStyle(AwayStyle.color(context.state))
-                        .lineLimit(1)
-                        .onIsland()
+                    if context.state.awayStart == nil {
+                        Label("勉強中", systemImage: AwayStyle.icon(context.state, isStale: context.isStale))
+                            .font(.caption.bold())
+                            .foregroundStyle(AwayStyle.color(context.state))
+                            .lineLimit(1)
+                            .onIsland()
+                    } else {
+                        AwayExpandedNumber(title: "今の離脱", state: context.state, isStale: context.isStale, isTotal: false)
+                    }
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    AwayTotalText(state: context.state, isStale: context.isStale)
-                        .font(.title3.bold().monospacedDigit())
-                        .foregroundStyle(AwayStyle.color(context.state))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                        .multilineTextAlignment(.trailing)
-                        .frame(maxWidth: 100)
-                        .onIsland()
+                    if context.state.awayStart != nil {
+                        AwayExpandedNumber(title: "今日の合計", state: context.state, isStale: context.isStale, isTotal: true)
+                    }
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(AwayStyle.placeText(context.state))
                             .font(.headline)
                             .lineLimit(1)
-                        AwayCurrentLine(state: context.state, isStale: context.isStale)
+                        // 今の離脱は左上に出しているので、ここは止めているわけ・今日の合計だけ
+                        if context.state.awayStart == nil || AwayStyle.isPaused(context.state, isStale: context.isStale) {
+                            AwayCurrentLine(state: context.state, isStale: context.isStale)
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .onIsland()
                 }
             } compactLeading: {
-                // タイマーとまちがえないように、ことばでも書く
-                HStack(spacing: 3) {
-                    Image(systemName: AwayStyle.icon(context.state, isStale: context.isStale)).font(.system(size: 12))
-                    if context.state.awayStart != nil { Text("離脱").font(.system(size: 13, weight: .semibold)) }
+                // 左 = 今の離脱(12/31 本人の希望)。どちらの数字かわかるように、小さい見出しをつける
+                if context.state.awayStart == nil {
+                    Image(systemName: AwayStyle.icon(context.state, isStale: context.isStale))
+                        .font(.system(size: 12))
+                        .foregroundStyle(AwayStyle.color(context.state))
+                        .onIsland()
+                } else {
+                    AwayCompactNumber(title: AwayStyle.isPaused(context.state, isStale: context.isStale) ? "予定の時間" : "今の離脱",
+                                      state: context.state, isStale: context.isStale, isTotal: false)
                 }
-                .foregroundStyle(AwayStyle.color(context.state))
-                .onIsland()
             } compactTrailing: {
-                AwayTotalText(state: context.state, isStale: context.isStale)
-                    .font(.system(size: 15, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(AwayStyle.color(context.state))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .multilineTextAlignment(.trailing)
-                    .frame(width: AwayStyle.compactWidth(context.state, isStale: context.isStale), alignment: .trailing)
-                    .onIsland()
+                // 右 = 今日の合計
+                if context.state.awayStart == nil {
+                    Text("勉強中")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(AwayStyle.color(context.state))
+                        .onIsland()
+                } else {
+                    AwayCompactNumber(title: "今日の合計", state: context.state, isStale: context.isStale, isTotal: true)
+                }
             } minimal: {
                 // ほかのアプリが音楽・動画を流していると、小さい丸だけになる。そのときも合計の数字を出す
                 if context.state.awayStart == nil {
@@ -91,12 +98,9 @@ private enum AwayStyle {
         return count.pausedTitle == nil ? "figure.walk.departure" : "pause.fill"
     }
 
-    /// 自動で進む時間の文字は、幅を決めないと広がってしまう。
-    /// 表示のとちゅうで1時間をこえても入るように、1時間をこえそうなら「1:00:00」の幅にしておく
-    static func compactWidth(_ state: AnkiAwayActivityAttributes.ContentState, isStale: Bool) -> CGFloat {
-        guard let count = state.count(isStale: isStale) else { return 48 }   // 「勉強中」
-        let seconds = count.totalBase.map { Date().timeIntervalSince($0) } ?? count.seconds
-        return seconds >= (count.from == nil ? 60 : 45) * 60 ? 60 : 44
+    /// 睡眠・生活の予定で、数字を止めているか
+    static func isPaused(_ state: AnkiAwayActivityAttributes.ContentState, isStale: Bool) -> Bool {
+        state.count(isStale: isStale)?.pausedTitle != nil
     }
 
     /// 「Anki・民法 で閉じました」など
@@ -117,6 +121,69 @@ private struct AwayTotalText: View {
         } else {
             Text("勉強中")
         }
+    }
+}
+
+/// 今の離脱(今回の分)。睡眠・生活の予定のあいだは止まる
+private struct AwayCurrentText: View {
+    let state: AnkiAwayActivityAttributes.ContentState
+    let isStale: Bool
+
+    var body: some View {
+        if let count = state.count(isStale: isStale) {
+            AwayTimerText(base: count.currentBase, until: count.until, seconds: count.currentSeconds)
+        }
+    }
+}
+
+/// ダイナミックアイランドの片側: 小さい見出しと数字。
+/// 自動で進む時間の文字は、幅を決めないと広がってしまう。閉じているあいだに1時間をこえても入るように、
+/// はじめから「1:00:00」が入る幅にしておく(小さい iPhone の片側の幅 52 に合わせる)
+private struct AwayCompactNumber: View {
+    let title: String
+    let state: AnkiAwayActivityAttributes.ContentState
+    let isStale: Bool
+    /// true = 今日の合計 / false = 今の離脱
+    let isTotal: Bool
+
+    var body: some View {
+        VStack(spacing: -1) {
+            Text(title).font(.system(size: 8, weight: .semibold)).opacity(0.85)
+            Group {
+                if isTotal { AwayTotalText(state: state, isStale: isStale) } else { AwayCurrentText(state: state, isStale: isStale) }
+            }
+            .font(.system(size: 13, weight: .semibold).monospacedDigit())
+            .minimumScaleFactor(0.7)
+            .multilineTextAlignment(.center)
+        }
+        .lineLimit(1)
+        .foregroundStyle(AwayStyle.color(state))
+        .frame(width: 52)
+        .onIsland()
+    }
+}
+
+/// 長押しで広げたときの、見出しと大きい数字
+private struct AwayExpandedNumber: View {
+    let title: String
+    let state: AnkiAwayActivityAttributes.ContentState
+    let isStale: Bool
+    let isTotal: Bool
+
+    var body: some View {
+        VStack(alignment: isTotal ? .trailing : .leading, spacing: 0) {
+            Text(title).font(.caption.bold())
+            Group {
+                if isTotal { AwayTotalText(state: state, isStale: isStale) } else { AwayCurrentText(state: state, isStale: isStale) }
+            }
+            .font(.title3.bold().monospacedDigit())
+            .minimumScaleFactor(0.7)
+            .multilineTextAlignment(isTotal ? .trailing : .leading)
+        }
+        .lineLimit(1)
+        .foregroundStyle(AwayStyle.color(state))
+        .frame(maxWidth: 100, alignment: isTotal ? .trailing : .leading)
+        .onIsland()
     }
 }
 
