@@ -67,6 +67,7 @@ struct MainTabView: View {
             AnkiAwayActivityController.becameActive()
             await reconcileAway()
             AnkiAwayActivityController.prepare()
+            await AnkiAwayActivityController.loadSynced()
         }
         // Anki タブを開いている時間を数える(タブを切りかえた・開いたデッキが変わった・アプリを閉じた で区切る)
         .onChange(of: tab) { _, newTab in
@@ -94,6 +95,19 @@ struct MainTabView: View {
                 }
             }
         }
+        // タイマーを始めた・止めたら、すぐ離脱タイマーの表示を消す・用意する
+        // (30秒ごとの確かめを待つと、止めてすぐ閉じたときに、ダイナミックアイランドに離脱が出ない)
+        .onChange(of: hub.timer.timers) { _, _ in
+            if appIsActive { AnkiAwayActivityController.prepare() }
+        }
+        // アプリを閉じたまま、ダイナミックアイランドのボタンでタイマーを再開したら、離脱をそこで終わりにする
+        // (止めたときに数え始めるのは MyStudyAppApp。画面が開いていないときでも動くように)
+        .onReceive(NotificationCenter.default.publisher(for: .studyTimerChangedFromWidget)) { _ in
+            guard scenePhase == .background else { return }
+            AnkiAwayActivityController.timerResumedWhileClosed { session in
+                dayStore.recordSession(session)
+            }
+        }
         .onChange(of: scenePhase) { _, phase in
             appIsActive = phase == .active
             updateAnkiRecording()
@@ -107,7 +121,11 @@ struct MainTabView: View {
                 // 離脱していたら、離れていた分を記録に入れてサーバーに送る(勉強画面が「おかえりなさい」を出す)。
                 // ほかの端末で閉じた離脱も、ここで終わりにする
                 AnkiAwayActivityController.becameActive()
-                Task { await reconcileAway() }
+                Task {
+                    await reconcileAway()
+                    // 今日の離脱の合計に、ほかの端末の分も入れるため
+                    await AnkiAwayActivityController.loadSynced()
+                }
                 // 次に閉じたときのために、離脱タイマーの表示を用意しておく
                 AnkiAwayActivityController.prepare()
             }
