@@ -10,6 +10,10 @@ import Observation
 final class ScreenTimeController {
     /// スクリーンタイムの使用が許可されているか
     private(set) var isAuthorized = false
+    /// 使っていた端末で、許可が外れているか(iPhone の設定で OFF にされた など)。「今日」の画面に赤く出す
+    private(set) var hasLostAuthorization = false
+    /// 許可が外れているかを、少し待ってから確かめ直している最中か
+    @ObservationIgnored private var isCheckingAuthorization = false
     /// 使ってよいアプリの選択(変えるのは changeSelection から)
     private(set) var selection = FocusSelectionStore.load() {
         didSet {
@@ -112,8 +116,41 @@ final class ScreenTimeController {
             """
         }
         isAuthorized = AuthorizationCenter.shared.authorizationStatus == .approved
-        refreshDailyLimits()
-        applyPermanentBlock()
+        if isAuthorized, hasLostAuthorization {
+            authorizationReturned()
+        } else {
+            refreshDailyLimits()
+            applyPermanentBlock()
+        }
+    }
+
+    /// 前は使えていたのに許可が外れていれば、記録する(「今日」の画面が赤く知らせる)。
+    /// 起動してすぐは、許可してあっても「まだ」と返ることがあるので、少し待って、もう一度見てから決める
+    private func checkLostAuthorization() {
+        guard hasChosenApps, !isAuthorized else {
+            if hasLostAuthorization { authorizationReturned() }   // iPhone の設定でオンに戻したとき
+            return
+        }
+        guard !hasLostAuthorization, !isCheckingAuthorization else { return }
+        isCheckingAuthorization = true
+        Task {
+            try? await Task.sleep(for: .seconds(3))
+            isCheckingAuthorization = false
+            isAuthorized = AuthorizationCenter.shared.authorizationStatus == .approved
+            hasLostAuthorization = !isAuthorized
+        }
+    }
+
+    /// 許可が戻ったとき: 制限をかけ直す。
+    /// 許可が外れているあいだに iPhone から消えた監視は「登録ずみ」の記録からも外し、次の同期で登録しなおされるようにする
+    private func authorizationReturned() {
+        hasLostAuthorization = false
+        DeviceActivityQueue.async { center in
+            let alive = Set(center.activities.map(\.rawValue))
+            let names = AppGroup.defaults.stringArray(forKey: Self.scheduledKey) ?? []
+            AppGroup.defaults.set(names.filter { alive.contains($0) }, forKey: Self.scheduledKey)
+        }
+        refresh()
     }
 
     // MARK: - 状態の読み直し
@@ -121,6 +158,7 @@ final class ScreenTimeController {
     /// アプリを開いたときなどに呼ぶ(拡張機能が記録を書きかえているかもしれないため)
     func refresh() {
         isAuthorized = AuthorizationCenter.shared.authorizationStatus == .approved
+        checkLostAuthorization()
         flags = FocusFlagsStore.load(AppGroup.defaults)
         // 終わりの時刻を過ぎていたら外す(拡張機能が動かなかったときの保険)。
         // まだ続いている自動の時間帯があれば、そちらに切りかえる
