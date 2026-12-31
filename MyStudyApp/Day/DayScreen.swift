@@ -493,6 +493,23 @@ struct DayScreen: View {
     @ViewBuilder
     private var focusSection: some View {
         LeaveLockSection { leaveSkip = $0 }
+        // 使っていたのに許可が外れた端末では、制限が全部止まっている。気づけるように赤く出す
+        if !isGuest, !DeviceKind.isMac, screenTime.hasLostAuthorization {
+            Section {
+                Button {
+                    Task {
+                        await screenTime.requestAuthorization()
+                        // 許可が戻ったら、予定の時間の制限も登録しなおす
+                        if screenTime.isAuthorized { hub.rescheduleFocus() }
+                    }
+                } label: {
+                    Label("スクリーンタイムの許可が外れているので、集中モードがかかっていません。ここを押して、もう一度許可してください",
+                          systemImage: "exclamationmark.triangle.fill")
+                        .font(.footnote.bold())
+                        .foregroundStyle(Color.appRed)
+                }
+            }
+        }
         // 許可したのにアプリを選んでいない端末では、何も止まらない。気づけるように出す
         if !isGuest, !DeviceKind.isMac, screenTime.isAuthorized, !screenTime.hasChosenApps {
             Section {
