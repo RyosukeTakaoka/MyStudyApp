@@ -18,7 +18,8 @@ import UIKit
 //       自分のアプリの表示はダイナミックアイランドに出ないので、じゃまにならない)
 //   2. アプリを閉じると、その日の離脱の合計の続きから数え始める(12/30 本人の希望。前は毎回 0 から)。
 //      「その日」は起きる時刻から次の起きる時刻まで(寝ている時間を入れないため)。今回の分は、長押し・ロック画面に出す
-//   3. 戻ってきたら、離れていた時間を今日の「離脱」に足して、表示を「勉強中」に戻す
+//      睡眠・生活の予定のあいだは、数字を止める(AnkiAwayPlan.counts。止めて動き出すのは1回だけ)
+//   3. 戻ってきたら、離れていた時間を予定に合わせて「睡眠」「生活」「離脱」に分けて記録し、表示を「勉強中」に戻す
 //   4. タイマーが動いているときは、表示を消す(タイマーの表示を出すため)。タイマーが止まったら、すぐ用意し直す
 //   5. アプリを閉じたまま、ダイナミックアイランドのボタンでタイマーを終わりにした・一時停止したときも、そこから数え始める
 //   ライブアクティビティは、始めてから 8 時間で iOS が終わりにする。終わった表示は直せないので、
@@ -49,20 +50,36 @@ enum AnkiAwayActivityController {
                                     fallbackMinutes: DayGoalPrefs.load().wake ?? 7 * 60)
     }
 
-    /// 今日の離脱の合計と区切りを入れた、表示の中身
+    /// from〜to にかかりそうな、離脱に数えない予定(睡眠・生活)
+    private static func plans(from: Date, to: Date) -> [AwayPlan] {
+        let days = DayKey.keys(from: DayKey.adding(-1, to: DayKey.today(now: from)),
+                               to: DayKey.adding(1, to: DayKey.today(now: to)))
+        return AnkiAwayPlan.plans(items: SwiftDataStore.shared.items(on: days).map(\.item), sleeps: SleepCache.load() ?? [])
+    }
+
+    /// 今日の離脱の合計と数え方を入れた、表示の中身
     private static func makeState(awayStart: Date?, place: String? = nil, now: Date = Date())
         -> AnkiAwayActivityAttributes.ContentState {
         let range = dayRange(now: now)
-        return AnkiAwayActivityAttributes.ContentState(
-            awayStart: awayStart,
-            todayAwaySeconds: log.totalSeconds(from: range.start, to: awayStart ?? now, synced: synced),
-            place: place, resetAt: range.next)
+        let today = log.totalSeconds(from: range.start, to: awayStart ?? now, synced: synced)
+        var state = AnkiAwayActivityAttributes.ContentState(awayStart: awayStart, todayAwaySeconds: today, place: place)
+        if let awayStart {
+            let pauses = plans(from: awayStart, to: now)
+            // 今回の、もうすぎた分(ふつうは 0。閉じたままタイマーのボタンを押したときなど)
+            let passed = AnkiAwayPlan.awaySeconds(
+                AnkiAwayPlan.split(start: max(awayStart, range.start), end: now, plans: pauses))
+            let counts = AnkiAwayPlan.counts(now: now, seconds: today + passed, carried: today, resetAt: range.next, plans: pauses)
+            state.first = counts.first
+            state.second = counts.second
+            state.switchAt = counts.switchAt
+        }
+        return state
     }
 
-    /// staleDate: 次の起きる時刻に表示を描き直して、合計を 0 に戻すため
+    /// staleDate: 予定が終わったとき・次の起きる時刻に、表示を描き直して数え方を切りかえるため
     private static func content(_ state: AnkiAwayActivityAttributes.ContentState)
         -> ActivityContent<AnkiAwayActivityAttributes.ContentState> {
-        ActivityContent(state: state, staleDate: state.resetAt, relevanceScore: relevance)
+        ActivityContent(state: state, staleDate: state.switchAt, relevanceScore: relevance)
     }
 
     /// ほかの端末で数えた離脱も、今日の合計に入れられるように読んでおく(読めなければ、前に読んだ分とこの端末の分だけで数える)
@@ -92,16 +109,18 @@ enum AnkiAwayActivityController {
     }
 
     /// 離れていた分を記録に入れ、サーバーに送る記録を返す(離れているあいだにタイマーを始めていたら、その時刻まで)
-    private static func closeLocal(end: Date) -> StudySession? {
-        guard let since = log.pendingSince else { return nil }
+    /// 睡眠・生活の予定と重なる時間は、その科目の記録に分ける
+    private static func closeLocal(end: Date) -> [StudySession] {
+        guard let since = log.pendingSince else { return [] }
         let endTime = AnkiAwayLog.returnTime(now: end, since: since, timerStarts: runningTimerStarts())
-        let seconds = log.markReturned(at: endTime)
-        guard seconds > 0 else { return nil }
-        notifyReturned(seconds)
-        return AnkiAwayLog.session(start: since, end: since.addingTimeInterval(seconds))
+        let sessions = log.markReturned(at: endTime, plans: plans(from: since, to: endTime))
+        notifyReturned(sessions)
+        return sessions
     }
 
-    private static func notifyReturned(_ seconds: TimeInterval) {
+    private static func notifyReturned(_ sessions: [StudySession]) {
+        let seconds = AnkiAwayPlan.awaySeconds(sessions)
+        guard seconds > 0 else { return }
         NotificationCenter.default.post(name: .ankiAwayReturned, object: nil, userInfo: ["seconds": seconds])
     }
 
@@ -211,7 +230,7 @@ enum AnkiAwayActivityController {
             server = try await RemoteAPI().fetchAwayState()
         } catch {
             // サーバーに届かない: この端末の分だけ終わりにする
-            if let session = closeLocal(end: back) { record(session) }
+            closeLocal(end: back).forEach(record)
             return
         }
         // 待っているあいだに、ほかの呼び出しが終わりにしていたら何もしない
@@ -223,26 +242,21 @@ enum AnkiAwayActivityController {
                 if let endedRaw = server.endedAt, let ended = try? StudySession.parseDate(endedRaw) {
                     // ほかの端末で、もう終わりにしてある: この端末では書かない(表示用に、この端末の記録にだけ足す)
                     log.discardPending()
-                    log.append(start: serverSince, end: ended)
+                    log.append(start: serverSince, end: ended, plans: plans(from: serverSince, to: ended))
                     return
                 }
-                if let session = closeLocal(end: back) {
-                    record(session)
-                    try? await RemoteAPI().endAwayState(sinceRaw: server.since, endedAt: session.endedAt)
-                } else {
-                    try? await RemoteAPI().endAwayState(sinceRaw: server.since, endedAt: back)
-                }
+                let sessions = closeLocal(end: back)
+                sessions.forEach(record)
+                try? await RemoteAPI().endAwayState(sinceRaw: server.since, endedAt: sessions.last?.endedAt ?? back)
                 return
             }
             if server.endedAt == nil {
                 // ほかの端末で閉じた離脱を、この端末で終わりにする
                 if back > serverSince {
                     let end = AnkiAwayLog.returnTime(now: back, since: serverSince, timerStarts: runningTimerStarts())
-                    let seconds = log.append(start: serverSince, end: end)
-                    if seconds > 0 {
-                        record(AnkiAwayLog.session(start: serverSince, end: end))
-                        notifyReturned(seconds)
-                    }
+                    let sessions = log.append(start: serverSince, end: end, plans: plans(from: serverSince, to: end))
+                    sessions.forEach(record)
+                    notifyReturned(sessions)
                     try? await RemoteAPI().endAwayState(sinceRaw: server.since, endedAt: end)
                 } else {
                     // この端末をその前から開いていた: 離脱ではない
@@ -253,14 +267,14 @@ enum AnkiAwayActivityController {
                 if serverSince > localSince {
                     // この端末の離脱のあとに、ほかの端末で閉じている: この端末の離脱は、ほかの端末が終わりにしてある
                     log.discardPending()
-                } else if let session = closeLocal(end: back) {
-                    record(session)
+                } else {
+                    closeLocal(end: back).forEach(record)
                 }
             }
             return
         }
         // サーバーに行が無い(送れていなかった): この端末の分だけ終わりにする
-        if let session = closeLocal(end: back) { record(session) }
+        closeLocal(end: back).forEach(record)
     }
 
     /// 表示を全部消す(ログアウトのときも使う)
@@ -281,6 +295,6 @@ enum AnkiAwayActivityController {
 }
 
 extension Notification.Name {
-    /// 離脱から戻ったとき(userInfo["seconds"] に離れていた秒数)。勉強画面が「おかえりなさい」を出す
+    /// 離脱から戻ったとき(userInfo["seconds"] に、離脱として数えた秒数。睡眠・生活の予定の分は入らない)。勉強画面が「おかえりなさい」を出す
     static let ankiAwayReturned = Notification.Name("ankiAwayReturned")
 }

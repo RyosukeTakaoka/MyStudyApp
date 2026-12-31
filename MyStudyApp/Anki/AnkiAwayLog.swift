@@ -6,11 +6,23 @@ import Foundation
 // 離脱の終わり: アプリに戻った時刻。ただし、離れているあいだに予定のタイマーを始めたら、その時刻で終わりにする。
 // ・1回ごとに「離れた時刻〜戻った時刻」を残し、日ごとの合計を出す(円グラフの下の「離脱」)
 // ・この端末の中だけに保存する(14日分)
-// ・1回の長さに上限はない(12/21 夜から。前は 60分まで)。寝ているあいだも離脱になる
+// ・1回の長さに上限はない(12/21 夜から。前は 60分まで)
+// ・睡眠・生活の予定と重なる時間は、離脱ではなく「睡眠」「生活」として残す(12/31 から。分け方は AnkiAwayPlan)
 struct AnkiAwayLog {
     struct Entry: Codable, Equatable {
         var start: Date
         var end: Date
+        /// 睡眠・生活の予定に合わせて分けたときだけ入る(nil = 前の版の記録。全部「離脱」)
+        var id: UUID? = nil
+        var subject: String? = nil
+        var title: String? = nil
+
+        /// 円グラフ・サーバーに送る形
+        var session: StudySession {
+            StudySession(id: id ?? AnkiAwayLog.sessionId(start: start), itemId: AnkiAwayLog.awayItemId,
+                         itemDate: DayKey.string(from: start), title: title ?? DayTimeline.awaySubject,
+                         subject: subject ?? DayTimeline.awaySubject, startedAt: start, endedAt: end, endReason: "stop")
+        }
     }
 
     /// これより短い離脱は数えない(通知を見て、すぐ戻ったときなど)
@@ -57,23 +69,28 @@ struct AnkiAwayLog {
         if let until { defaults.set(until, forKey: Self.untilKey) } else { defaults.removeObject(forKey: Self.untilKey) }
     }
 
-    /// 戻った。記録に足した秒数を返す(離れていなかった・短すぎたら 0)
+    /// 戻った。予定に合わせて分けて記録に足し、足した記録を返す(離れていなかった・短すぎたら空)
     @discardableResult
-    func markReturned(at date: Date) -> TimeInterval {
-        guard let since = pendingSince else { return 0 }
+    func markReturned(at date: Date, plans: [AwayPlan] = []) -> [StudySession] {
+        guard let since = pendingSince else { return [] }
         let until = pendingUntil ?? .distantFuture
         defaults.removeObject(forKey: Self.pendingKey)
         defaults.removeObject(forKey: Self.untilKey)
         let end = min(date, until)
-        let seconds = end.timeIntervalSince(since)
-        guard seconds >= Self.minSeconds else { return 0 }
-        var list = entries
-        list.append(Entry(start: since, end: end))
+        return add(start: since, end: end, plans: plans, to: entries)
+    }
+
+    private func add(start: Date, end: Date, plans: [AwayPlan], to old: [Entry]) -> [StudySession] {
+        guard end.timeIntervalSince(start) >= Self.minSeconds else { return [] }
+        let pieces = AnkiAwayPlan.split(start: start, end: end, plans: plans)
+        var list = old + pieces.map {
+            Entry(start: $0.startedAt, end: $0.endedAt, id: $0.id, subject: $0.subject, title: $0.title)
+        }
         // 古い記録は消す
-        let border = date.addingTimeInterval(-Double(Self.keepDays) * 24 * 3600)
+        let border = end.addingTimeInterval(-Double(Self.keepDays) * 24 * 3600)
         list.removeAll { $0.end < border }
         if let data = try? JSONEncoder().encode(list) { defaults.set(data, forKey: Self.entriesKey) }
-        return seconds
+        return pieces
     }
 
     /// from〜to のあいだの離脱の合計(秒)。今離れている最中の分は入れない。
@@ -81,11 +98,9 @@ struct AnkiAwayLog {
     /// 同じ id の記録がサーバーにあれば、サーバーのほうを使う(あとから睡眠・生活に変えた分を、離脱に数えないため)
     func totalSeconds(from: Date, to: Date, synced: [StudySession] = []) -> TimeInterval {
         let syncedIds = Set(synced.map(\.id))
-        let local = entries.filter { !syncedIds.contains(Self.sessionId(start: $0.start)) }
-        let remote = synced.filter { $0.subject == DayTimeline.awaySubject }
-            .map { Entry(start: $0.startedAt, end: $0.endedAt) }
-        let pieces = (local + remote)
-            .map { (start: max($0.start, from), end: min($0.end, to)) }
+        let pieces = (entries.map(\.session).filter { !syncedIds.contains($0.id) } + synced)
+            .filter { $0.subject == DayTimeline.awaySubject }
+            .map { (start: max($0.startedAt, from), end: min($0.endedAt, to)) }
             .filter { $0.end > $0.start }
             .sorted { $0.start < $1.start }
         var total: TimeInterval = 0
@@ -116,7 +131,8 @@ struct AnkiAwayLog {
 
     /// その日の離脱の回数(その日に始まった回)
     func count(on dayKey: String, calendar: Calendar = DayKey.gregorian()) -> Int {
-        entries.filter { DayKey.string(from: $0.start, calendar: calendar) == dayKey }.count
+        entries.filter { $0.session.subject == DayTimeline.awaySubject
+            && DayKey.string(from: $0.start, calendar: calendar) == dayKey }.count
     }
 
     /// 離れている最中の記録を、数えずに捨てる(ほかの端末で、もう終わりにして記録したとき)
@@ -127,23 +143,10 @@ struct AnkiAwayLog {
 
     /// ほかの端末で閉じた離脱を、この端末で終わりにしたときに足す(同じ始まりの記録がもうあれば足さない)
     @discardableResult
-    func append(start: Date, end: Date) -> TimeInterval {
-        let seconds = end.timeIntervalSince(start)
-        guard seconds >= Self.minSeconds else { return 0 }
-        var list = entries
-        guard !list.contains(where: { abs($0.start.timeIntervalSince(start)) < 0.001 }) else { return 0 }
-        list.append(Entry(start: start, end: end))
-        let border = end.addingTimeInterval(-Double(Self.keepDays) * 24 * 3600)
-        list.removeAll { $0.end < border }
-        if let data = try? JSONEncoder().encode(list) { defaults.set(data, forKey: Self.entriesKey) }
-        return seconds
-    }
-
-    /// 円グラフ・サーバーに送る形(題名・科目「離脱」。id は始まりの時刻から決めるので、どの端末で作っても同じ)
-    static func session(start: Date, end: Date) -> StudySession {
-        StudySession(id: sessionId(start: start), itemId: awayItemId, itemDate: DayKey.string(from: start),
-                     title: DayTimeline.awaySubject, subject: DayTimeline.awaySubject,
-                     startedAt: start, endedAt: end, endReason: "stop")
+    func append(start: Date, end: Date, plans: [AwayPlan] = []) -> [StudySession] {
+        let list = entries
+        guard !list.contains(where: { abs($0.start.timeIntervalSince(start)) < 0.001 }) else { return [] }
+        return add(start: start, end: end, plans: plans, to: list)
     }
 
     /// その日にかかっている離脱を、円グラフに描くための記録の形にする(この端末で数えた分)
@@ -153,17 +156,19 @@ struct AnkiAwayLog {
         guard let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart) else { return [] }
         return entries
             .filter { $0.end > dayStart && $0.start < dayEnd }
-            .map { Self.session(start: $0.start, end: $0.end) }
+            .map(\.session)
     }
 
     /// 離脱の記録につける予定の id(どの予定にもつながらない、決まった id)
     static let awayItemId = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
 
-    /// 離脱 1 回ごとの id(始まった時刻から決める。読みこみ直しても同じ id になる)
-    static func sessionId(start: Date) -> UUID {
+    /// 離脱 1 回ごとの id(始まった時刻から決める。読みこみ直しても、どの端末で作っても同じ id になる)。
+    /// part: 予定に合わせて分けたときの何番目か(0 = 1つ目)。2つ目からは a17b で始まり、番号が入る
+    static func sessionId(start: Date, part: Int = 0) -> UUID {
         var ms = UInt64(max(0, start.timeIntervalSince1970 * 1000))
         var bytes = [UInt8](repeating: 0, count: 16)
-        bytes[0] = 0xA1; bytes[1] = 0x7A
+        bytes[0] = 0xA1; bytes[1] = part == 0 ? 0x7A : 0x7B
+        if part > 0 { bytes[2] = UInt8((part + 1) >> 8 & 0xFF); bytes[3] = UInt8((part + 1) & 0xFF) }
         for i in (8..<16).reversed() { bytes[i] = UInt8(ms & 0xFF); ms >>= 8 }
         return UUID(uuid: (bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
                            bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]))
