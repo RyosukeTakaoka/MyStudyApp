@@ -29,7 +29,7 @@ struct IdleNudgeSettingsView: View {
                 } header: {
                     Text("何分で知らせるか")
                 } footer: {
-                    Text("勉強の予定の時間に、タイマーが止まったまま(または Anki を開いたまま別のアプリへ)○分たったら、通知で「戻りますか?」と聞きます。戻らなければ、\(IdleNudge.secondAfterMinutes)分後にもう1回だけ知らせます(合わせて2回まで)。")
+                    Text("勉強の予定の時間に、タイマーが止まったまま(または Anki を開いたまま別のアプリへ)○分たったら、通知で「戻りますか?」と聞きます。戻らなければ、\(IdleNudge.secondAfterMinutes)分後にもう1回だけ知らせます(合わせて2回まで)。ごはんや休憩のあいだに閉じていたときは、次の勉強の予定が始まってから数えます。")
                 }
 
                 if minutes > 0 {

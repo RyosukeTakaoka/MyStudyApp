@@ -66,6 +66,9 @@ enum IdleNudge {
 
     /// アプリが裏に回ったときに予約する通知(多くて2つ)。
     /// 知らせるのは、(a) Anki の勉強の画面を開いたまま裏に回った、または (b) 勉強のタイマーが1つも動いていない とき。
+    /// - 勉強の予定の途中で離れた: 離れてから minutes 分後と、その5分後
+    /// - ごはん・休憩などのあいだに離れた: 次の勉強の予定が始まってから minutes 分後と、その5分後
+    ///   (ごはんが40分あると「離れて3分・8分」はどちらもごはんの中で、そのあと一度も知らせがなかったため)
     /// それぞれの時刻に勉強の予定の中にいなければ、その分は出さない
     /// - minutes: 何分で知らせるか(nil・0 = 知らせない)
     static func plan(now: Date, items: [PlanItem], sleeps: [SleepPlan], timers: [RunningTimer],
@@ -74,13 +77,39 @@ enum IdleNudge {
         let studyTimerRunning = timers.contains { !$0.isPaused && StudyKind.isStudy(subject: $0.subject, title: $0.title) }
         guard ankiStudyOpen || !studyTimerRunning else { return [] }
         let steps = [minutes, minutes + secondAfterMinutes]
-        return steps.enumerated().compactMap { index, after in
-            let fire = now.addingTimeInterval(Double(after) * 60)
-            guard let block = focusBlock(at: fire, items: items, sleeps: sleeps, calendar: calendar) else { return nil }
-            return Nudge(id: "\(idPrefix)\(index)", fire: fire,
-                         title: "\(after)分止まっています",
-                         body: "戻りますか?(いまの予定:\(block.title))")
+
+        /// base から数えて知らせる。title は「何分」を受け取って見出しを作る
+        func nudges(from base: Date, title: (Int) -> String) -> [Nudge] {
+            steps.enumerated().compactMap { index, after in
+                let fire = base.addingTimeInterval(Double(after) * 60)
+                guard let block = focusBlock(at: fire, items: items, sleeps: sleeps, calendar: calendar) else { return nil }
+                return Nudge(id: "\(idPrefix)\(index)", fire: fire, title: title(after),
+                             body: "戻りますか?(いまの予定:\(block.title))")
+            }
         }
+
+        let fromNow = nudges(from: now) { "\($0)分止まっています" }
+        // 2つとも出せる(「休憩 2分」など)か、勉強の途中で離れて1つは出せるなら、離れてからの時間で知らせる
+        let isStudying = focusBlock(at: now, items: items, sleeps: sleeps, calendar: calendar) != nil
+        if fromNow.count == steps.count || (isStudying && !fromNow.isEmpty) { return fromNow }
+        guard let start = nextFocusStart(after: now, items: items, sleeps: sleeps, calendar: calendar) else { return fromNow }
+        let fromStart = nudges(from: start) { "予定が始まって\($0)分たちました" }
+        return fromStart.isEmpty ? fromNow : fromStart
+    }
+
+    /// ごはん・休憩・睡眠が終わって、次に勉強の予定に入る時刻(その日のうちだけ)。
+    /// 勉強の予定の始まり、または生活の予定の終わりが、その時刻になる
+    static func nextFocusStart(after now: Date, items: [PlanItem], sleeps: [SleepPlan],
+                               calendar: Calendar = DayKey.gregorian()) -> Date? {
+        let day = DayKey.today(now: now, calendar: calendar)
+        let edges = items.filter { $0.date == day }.flatMap { item -> [Int] in
+            if IdleRules.isFocusBlock(item) { return [item.startMinutes].compactMap { $0 } }
+            if IdleRules.isRestBlock(item) { return [item.endMinutes].compactMap { $0 } }
+            return []
+        }
+        return Set(edges).sorted()
+            .compactMap { DayKey.date(dayKey: day, minutes: $0, calendar: calendar) }
+            .first { $0 > now && focusBlock(at: $0, items: items, sleeps: sleeps, calendar: calendar) != nil }
     }
 }
 
