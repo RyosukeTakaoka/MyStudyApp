@@ -56,6 +56,8 @@ struct AnkiDecksScreen: View {
                     Menu {
                         Toggle("時間がかかったら「難しい」をすすめる", isOn: $suggestHardWhenSlow)
                         Button("今すぐ同期", systemImage: "arrow.triangle.2.circlepath") { Task { await store.sync() } }
+                        // ふだんの同期は変わった分だけ。表示がおかしいときに、全部読み直す
+                        Button("カードを全部読み直す", systemImage: "arrow.clockwise.icloud") { Task { await store.sync(full: true) } }
                     } label: {
                         Image(systemName: "ellipsis.circle")
                     }

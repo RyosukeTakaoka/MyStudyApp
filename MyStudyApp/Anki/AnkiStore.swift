@@ -3,7 +3,8 @@ import Observation
 
 /// Anki のデータの読み書き(本物は RemoteAPI。テストではニセモノに差しかえる)
 protocol AnkiAPI: Sendable {
-    func fetchAnkiSnapshot(todayKey: String) async throws -> AnkiSnapshot
+    /// base があれば、変わった分だけ読んで重ねる(nil なら全部読む)
+    func fetchAnkiSnapshot(todayKey: String, base: AnkiFetchBase?) async throws -> AnkiFetched
     func submitAnkiReviews(_ reviews: [AnkiReviewUpload]) async throws -> [AnkiSubmitResult]
     /// 穴抜きの ★ を全部読む
     func fetchAnkiClozeMarks() async throws -> [AnkiClozeMark]
@@ -156,6 +157,10 @@ struct AnkiCache: Codable, Equatable {
     var pendingMistakes: [AnkiMistakeChange] = []
     /// まだサーバーに送っていない問題文の直し(古い順)
     var pendingFronts: [AnkiFrontEdit] = []
+    /// 前に読んだときのしるし(無ければ、次は全部読む)
+    var syncMark: AnkiSyncMark?
+    /// 端末で先に変えて、まだサーバーの行と確かめていないもの
+    var touched = AnkiTouched()
 }
 
 extension AnkiCache {
@@ -171,6 +176,8 @@ extension AnkiCache {
         pendingLookups = try c.decodeIfPresent([AnkiLookupMarkChange].self, forKey: .pendingLookups) ?? []
         pendingMistakes = try c.decodeIfPresent([AnkiMistakeChange].self, forKey: .pendingMistakes) ?? []
         pendingFronts = try c.decodeIfPresent([AnkiFrontEdit].self, forKey: .pendingFronts) ?? []
+        syncMark = try c.decodeIfPresent(AnkiSyncMark.self, forKey: .syncMark)
+        touched = try c.decodeIfPresent(AnkiTouched.self, forKey: .touched) ?? AnkiTouched()
     }
 }
 
@@ -232,6 +239,13 @@ final class AnkiStore {
     /// 進み具合を計算したときの予定(答えた直後に、計算し直すため)
     private var planItems: [PlanItem] = []
 
+    /// 前にサーバーから読んだときのしるし
+    private var syncMark: AnkiSyncMark?
+    /// 端末で先に変えたカード・ノート(次の同期で、サーバーの行を読んで確かめる)
+    private var touched = AnkiTouched()
+    /// 今の同期で確かめている分(同期に失敗したら touched にもどす)
+    private var checking = AnkiTouched()
+
     private let api: AnkiAPI
     private let fileURL: URL?
     private let now: () -> Date
@@ -254,6 +268,8 @@ final class AnkiStore {
         pendingMistakes = cache.pendingMistakes
         pendingFronts = cache.pendingFronts
         lastSyncedAt = cache.lastSyncedAt
+        syncMark = cache.syncMark
+        touched = cache.touched
     }
 
     nonisolated static var defaultFileURL: URL? {
@@ -326,6 +342,7 @@ final class AnkiStore {
         AnkiFrontEdit.apply([edit], to: &snapshot.notes)
         pendingFronts.removeAll { $0.noteId == noteId }
         pendingFronts.append(edit)
+        touched.notes.insert(noteId)
         if isSyncing { frontsDuringSync.append(edit) }
         save()
         Task { await push() }
@@ -573,6 +590,7 @@ final class AnkiStore {
     func makeChildren(parent: AnkiCard, parts: [AnkiChildPart]) {
         guard !parts.isEmpty, snapshot.cards.contains(where: { $0.id == parent.id }) else { return }
         let op = AnkiChildOp(id: UUID(), kind: .makeChildren, at: now(), parentCardId: parent.id, parts: parts)
+        touched.insert(op, in: snapshot)
         Self.applyLocally(op, to: &snapshot)
         pendingOps.append(op)
         save()
@@ -583,6 +601,7 @@ final class AnkiStore {
     func useDrafts(parent: AnkiCard) {
         guard !drafts(of: parent.id).isEmpty else { return }
         let op = AnkiChildOp(id: UUID(), kind: .useDrafts, at: now(), parentCardId: parent.id)
+        touched.insert(op, in: snapshot)
         Self.applyLocally(op, to: &snapshot)
         pendingOps.append(op)
         save()
@@ -707,6 +726,7 @@ final class AnkiStore {
             if let n = snapshot.notes.firstIndex(where: { $0.id == card.noteId }),
                !snapshot.notes[n].tags.contains("leech") {
                 snapshot.notes[n].tags.append("leech")
+                touched.notes.insert(card.noteId)
             }
         }
         snapshot.cards[index].state = family.state
@@ -716,6 +736,7 @@ final class AnkiStore {
             reviewedAt: date, msTotal: details.msTotal, beforeStage: before.stage, undoesReviewId: nil,
             note: upload.note))
         pending.append(upload)
+        touched.insert(upload)
         undoStack.insert(upload.id, at: 0)
         save()
         Task { await push() }
@@ -759,6 +780,7 @@ final class AnkiStore {
             id: upload.id, cardId: cardId, deckId: original.deckId, kind: "undo", rating: 0,
             reviewedAt: date, msTotal: nil, beforeStage: current.stage, undoesReviewId: target))
         pending.append(upload)
+        touched.insert(upload)
         save()
         Task { await push() }
         return snapshot.cards[index]
@@ -820,16 +842,29 @@ final class AnkiStore {
 
     // MARK: 同期
 
-    /// まだ送っていない答えを送ってから、サーバーの最新を読む
-    func sync() async {
+    /// まだ送っていない答えを送ってから、サーバーの最新を読む。
+    /// ふだんは前に読んだときから変わった分だけ。full = true なら、カードを全部読み直す
+    func sync(full: Bool = false) async {
         guard !isSyncing else { return }
         isSyncing = true
         frontsDuringSync = []
         mistakesDuringSync = []
         defer { isSyncing = false }
         await push()
+        // まだ送れていない分は、サーバーの行がこのあと変わるので、次の同期でも確かめる
+        var unsent = AnkiTouched()
+        for upload in pending { unsent.insert(upload) }
+        for op in pendingOps { unsent.insert(op, in: snapshot) }
+        unsent.notes.formUnion(pendingFronts.map(\.noteId))
+        checking = touched
+        touched = unsent
         do {
-            var fresh = try await api.fetchAnkiSnapshot(todayKey: AnkiDay.key(of: now()))
+            var base: AnkiFetchBase?
+            if !full, hasData, let mark = syncMark, mark.canReadChanges(at: now(), build: appVersion) {
+                base = AnkiFetchBase(snapshot: snapshot, since: mark.since, touched: checking)
+            }
+            let fetched = try await api.fetchAnkiSnapshot(todayKey: AnkiDay.key(of: now()), base: base)
+            var fresh = fetched.snapshot
             // ★ は別に読む(SQL をまだ実行していないなどで読めなくても、ほかのデータは使えるように)
             let marks = (try? await api.fetchAnkiClozeMarks()) ?? snapshot.clozeMarks
             fresh.clozeMarks = Self.applying(pendingMarks, to: marks)
@@ -866,9 +901,16 @@ final class AnkiStore {
             AnkiFrontEdit.apply(pendingFronts + frontsDuringSync, to: &fresh.notes)
             snapshot = fresh
             lastSyncedAt = now()
+            syncMark = fetched.readAt.map {
+                AnkiSyncMark(since: $0.addingTimeInterval(-AnkiSyncMark.overlap),
+                             fullAt: base == nil ? now() : syncMark?.fullAt ?? now(), build: appVersion)
+            }
+            checking = AnkiTouched()
             problem = markProblem ?? highlightProblem ?? lookupProblem ?? editProblem
             save()
         } catch {
+            touched.formUnion(checking)
+            checking = AnkiTouched()
             if !ErrorText.isNetworkError(error) { problem = ErrorText.message(for: error) }
         }
     }
@@ -1036,6 +1078,9 @@ final class AnkiStore {
         highlightProblem = nil
         lookupProblem = nil
         lastSyncedAt = nil
+        syncMark = nil
+        touched = AnkiTouched()
+        checking = AnkiTouched()
         undoStack = []
         planProgress = [:]
         planLines = []
@@ -1045,9 +1090,13 @@ final class AnkiStore {
 
     private func save() {
         guard let fileURL else { return }
+        // 同期の途中でアプリが終わっても、確かめている分を忘れないように、いっしょに残す
+        var unchecked = touched
+        unchecked.formUnion(checking)
         let cache = AnkiCache(snapshot: snapshot, pending: pending, lastSyncedAt: lastSyncedAt, pendingMarks: pendingMarks,
                               pendingOps: pendingOps, pendingHighlights: pendingHighlights, pendingLookups: pendingLookups,
-                              pendingMistakes: pendingMistakes, pendingFronts: pendingFronts)
+                              pendingMistakes: pendingMistakes, pendingFronts: pendingFronts,
+                              syncMark: syncMark, touched: unchecked)
         guard let data = try? JSONEncoder().encode(cache) else { return }
         try? FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? data.write(to: fileURL, options: .atomic)
